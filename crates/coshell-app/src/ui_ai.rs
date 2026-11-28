@@ -5,7 +5,7 @@ use coshell_ai::profile::KeySource;
 use coshell_ai::{AuthStyle, Format, Role, chat_url, models_url};
 use iced::widget::text::Span;
 use iced::widget::text_editor;
-use iced::widget::{Space, button, column, container, pick_list, rich_text, row, span, text, text_input};
+use iced::widget::{Space, button, column, container, pick_list, row, span, text, text_input};
 use iced::{Alignment, Background, Border, Color, Font, Length, Padding};
 
 use crate::ai::{Exec, ExecState, Settings, Turn};
@@ -13,6 +13,7 @@ use crate::app::{CoShell, Message, Phase, Tab, TabId};
 use crate::assist::{self, Risk, Segment};
 use crate::theme::{self, alpha};
 use crate::icons::{CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, COPY, PAPERCLIP, PENCIL, PLUS, X};
+use crate::selectable::Selectable;
 use crate::ui::{Btn, El, SEMIBOLD, btn, icon_btn, input_style, mono, muted, tip};
 
 /// The first code block's run button (tests click it by this id).
@@ -327,12 +328,29 @@ fn chip<'a>(label: String) -> El<'a> {
         .into()
 }
 
+type Spans<'a> = Vec<Span<'a, (), Font>>;
+
+/// Text the reader can drag over and copy (⌘C), one span list per line.
+fn selectable<'a>(lines: Vec<Spans<'a>>, font: Font, size: f32, line_height: f32) -> El<'a> {
+    Selectable::new(lines, Message::AiCopy).font(font).size(size).line_height(line_height).selection(alpha(theme::ACCENT, 0.35)).into()
+}
+
+/// Plain `s` in one colour, selectable.
+fn plain<'a>(s: &str, font: Font, size: f32, line_height: f32, color: Color) -> El<'a> {
+    selectable(s.lines().map(|l| vec![span(l.to_string()).color(color)]).collect(), font, size, line_height)
+}
+
+/// Monospace output, selectable.
+fn mono_sel<'a>(s: &str, size: f32, color: Color) -> El<'a> {
+    plain(s, crate::fonts::MONO, size, (size * 1.4).round(), color)
+}
+
 fn user_turn(t: &Turn) -> El<'_> {
     let mut col = column![].spacing(6);
     if let Some(a) = &t.attachment {
         col = col.push(chip(a.to_string()));
     }
-    col = col.push(text(t.text.clone()).size(13).color(theme::TEXT).line_height(1.625));
+    col = col.push(plain(&t.text, crate::fonts::SANS, 13.0, 13.0 * 1.625, theme::TEXT));
     // A question: a box across the conversation, the reply's timeline under it.
     container(col)
         .padding([10, 14])
@@ -375,7 +393,7 @@ fn inline<'a>(s: &str, size: f32, bold_all: bool) -> El<'a> {
             });
         }
     }
-    rich_text(spans).size(size).line_height(1.625).into()
+    selectable(vec![spans], crate::fonts::SANS, size, size * 1.625)
 }
 
 fn table_cells(line: &str) -> Vec<String> {
@@ -520,9 +538,9 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
         ));
     }
     head = head.push(text(status).size(11).font(crate::ui::MEDIUM).color(color));
-    // What went in and what came out, each under a small grey label.
-    let label = |s: &'static str| container(mono(s, 10.5, theme::TEXT_3)).width(IO_LABEL_W);
-    let input = row![label("IN"), container(mono(e.cmd.clone(), 11.5, theme::TEXT)).width(Length::Fill)].padding([8, 12]);
+    // What went in and what came out, each under a small grey label; both can be selected.
+    let label = |s: &'static str| container(text(s).size(10.5).font(crate::fonts::MONO).color(theme::TEXT_3)).width(IO_LABEL_W);
+    let input = row![label("IN"), container(mono_sel(&e.cmd, 11.5, theme::TEXT)).width(Length::Fill)].padding([8, 12]);
     let out_text = match &e.state {
         ExecState::Done { output, .. } if output.trim().is_empty() => tr("(출력 없음)").to_string(),
         ExecState::Done { output, .. } => output.trim_end().to_string(),
@@ -531,20 +549,23 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
         ExecState::Typed => tr("터미널에 입력함").to_string(),
     };
     let lines = out_text.lines().count();
-    let shown = if e.open || lines <= OUT_PREVIEW { out_text } else { format!("{}\n… {}", out_text.lines().take(OUT_PREVIEW).collect::<Vec<_>>().join("\n"), tf("{0}줄 더", &[&(lines - OUT_PREVIEW)])) };
-    let out_body: El<'a> = if e.open {
-        container(crate::ui::scroll(container(mono(shown, 11.0, theme::SLATE_300)).width(Length::Fill)).height(Length::Shrink)).max_height(EXEC_OUTPUT_MAX_H).into()
+    let more = lines > OUT_PREVIEW;
+    let shown = if e.open || !more { out_text } else { out_text.lines().take(OUT_PREVIEW).collect::<Vec<_>>().join("\n") };
+    let mut out_body = column![if e.open {
+        container(crate::ui::scroll(container(mono_sel(&shown, 11.0, theme::SLATE_300)).width(Length::Fill)).height(Length::Shrink)).max_height(EXEC_OUTPUT_MAX_H).into()
     } else {
-        mono(shown, 11.0, theme::SLATE_300)
-    };
-    let output = button(row![label("OUT"), container(out_body).width(Length::Fill)])
-        .width(Length::Fill)
-        .padding([8, 12])
-        .on_press(Message::AgentToggle(tab.id, index, run))
-        .style(|_, st| button::Style {
-            background: matches!(st, button::Status::Hovered).then_some(Background::Color(alpha(Color::WHITE, 0.03))),
+        mono_sel(&shown, 11.0, theme::SLATE_300)
+    }]
+    .spacing(4);
+    // Opening and closing is its own link, so dragging over the output only selects.
+    if more {
+        let toggle = if e.open { tr("접기").to_string() } else { format!("… {}", tf("{0}줄 더", &[&(lines - OUT_PREVIEW)])) };
+        out_body = out_body.push(button(text(toggle).size(11).font(crate::fonts::MONO)).padding(0).on_press(Message::AgentToggle(tab.id, index, run)).style(|_, st| button::Style {
+            text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::ACCENT_HI } else { theme::TEXT_3 },
             ..Default::default()
-        });
+        }));
+    }
+    let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill).padding([8, 12]);
     let panel = container(column![input, crate::ui::rule(true), output]).width(Length::Fill).clip(true).style(cmd_card_style(theme::LINE));
     let mut col = column![head, panel].spacing(8);
     let waiting = tab.env == crate::hosts::Env::Prod && !e.sent && matches!(e.state, ExecState::Done { .. } | ExecState::Failed(_));
@@ -766,7 +787,7 @@ fn run_button<'a>(tab: &'a Tab, index: usize, cmd: &str, enabled: bool, multilin
 fn error_card<'a>(id: TabId, e: &'a str) -> El<'a> {
     container(
         column![
-            text(e.to_string()).size(12).color(theme::ERR_TX),
+            plain(e, crate::fonts::SANS, 12.0, 17.0, theme::ERR_TX),
             row![btn(tr("다시 시도"), Btn::Plain, Some(Message::AiRetry(id))), btn(tr("AI 설정"), Btn::Ghost, Some(Message::AiSettingsOpen))]
                 .spacing(6),
         ]

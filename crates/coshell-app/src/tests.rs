@@ -1820,7 +1820,27 @@ fn agent_runs_a_read_only_command_reads_it_and_carries_on() {
     assert!(ui.find("<command_result").is_err());
     drop(ui);
     let _ = app.update(Message::AgentToggle(id, 1, 0));
-    simulator(ui::view(&app)).find("devora-ai\ndevora-gateway\napi_key=••••••••").expect("output shown");
+    let mut ui = simulator(ui::view(&app));
+    ui.find("api_key=••••••••").expect("output shown");
+    // The output can be selected and copied like terminal text: a triple click takes a line.
+    use iced::keyboard::{self, Key, Modifiers, key};
+    use iced::{Event, Point, mouse};
+    let line = ui.find("devora-gateway").expect("output line").bounds();
+    ui.point_at(Point::new(line.x + 4.0, line.center_y()));
+    let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    let copy = Event::Keyboard(keyboard::Event::KeyPressed {
+        key: Key::Character("c".into()),
+        modified_key: Key::Character("c".into()),
+        physical_key: key::Physical::Code(key::Code::KeyC),
+        location: keyboard::Location::Standard,
+        modifiers: if cfg!(target_os = "macos") { Modifiers::LOGO } else { Modifiers::CTRL | Modifiers::SHIFT },
+        text: None,
+        repeat: false,
+    });
+    ui.simulate([press.clone(), release.clone(), press.clone(), release.clone(), press.clone(), release.clone(), copy.clone()]);
+    let copied: Vec<String> = ui.into_messages().filter_map(|m| if let Message::AiCopy(t) = m { Some(t) } else { None }).collect();
+    assert_eq!(copied, vec!["devora-gateway".to_string()]);
     let _ = app.update(Message::AgentToggle(id, 1, 0));
 
     // The model answers from the result, in Markdown; no command, so nothing more runs.
@@ -1828,7 +1848,16 @@ fn agent_runs_a_read_only_command_reads_it_and_carries_on() {
     let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Delta(summary.into()))));
     let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Done { stop_reason: None })));
     assert!(chat_of(&app, id).turns.last().unwrap().execs.is_empty());
-    // Rich text is not searchable by the simulator; the snapshot shows the table and bold text.
+    // The reply's prose can be selected and copied too (a tall window, so the sheet does not scroll).
+    let _ = app.update(Message::WindowResized(iced::Size::new(1024.0, 1600.0)));
+    let settings = iced::Settings { default_font: crate::fonts::SANS, ..Default::default() };
+    let mut ui = iced_test::Simulator::with_size(settings, (1024.0, 1600.0), ui::view(&app));
+    let line = ui.find("안쪽 폴더도 볼까요?").expect("reply text").bounds();
+    ui.point_at(Point::new(line.x + 4.0, line.center_y()));
+    ui.simulate([press.clone(), release.clone(), press.clone(), release.clone(), press, release, copy]);
+    let copied: Vec<String> = ui.into_messages().filter_map(|m| if let Message::AiCopy(t) = m { Some(t) } else { None }).collect();
+    assert_eq!(copied, vec!["안쪽 폴더도 볼까요?".to_string()]);
+    let _ = app.update(Message::WindowResized(iced::Size::new(1024.0, 768.0)));
     let mut ui = simulator(ui::view(&app));
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
         let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("ai-agent"));
