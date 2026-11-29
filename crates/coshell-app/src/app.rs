@@ -2322,8 +2322,10 @@ impl CoShell {
                 self.update_busy = false;
                 match r.and_then(|bundle| crate::update::relaunch(&bundle)) {
                     Ok(()) => {
+                        // Quit for good, now: the new version opens only once this process is
+                        // gone, and nothing is saved at exit beyond the settings.
                         self.persist_settings();
-                        iced::exit()
+                        std::process::exit(0)
                     }
                     Err(e) => {
                         self.update_confirm = false;

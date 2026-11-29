@@ -199,11 +199,15 @@ fn swap_in(dmg: &Path, mount: &Path, target: &Path) -> Result<(), String> {
 ///
 /// Launched while the old one still runs (`open -n`), the new one would be a second instance
 /// with a Dock tile of its own, left beside the pinned one after the old quits. So a small
-/// helper waits for this process to be gone (at most ~30 s), then opens the bundle as usual.
+/// helper waits for this process to be gone, then opens the bundle as usual.
 #[cfg(unix)]
 pub fn relaunch(bundle: &Path) -> Result<(), String> {
-    relaunch_after("/usr/bin/open", std::process::id(), bundle).spawn().map(|_| ()).map_err(|e| e.to_string())
+    relaunch_after("/usr/bin/open", std::process::id(), bundle, RELAUNCH_GRACE_TICKS).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
+
+/// How long (in 0.2 s ticks) the old process gets to quit before it is killed: 10 s.
+#[cfg(unix)]
+const RELAUNCH_GRACE_TICKS: u32 = 50;
 
 /// Only a macOS bundle is installed in place.
 #[cfg(not(unix))]
@@ -211,13 +215,16 @@ pub fn relaunch(_bundle: &Path) -> Result<(), String> {
     Err("relaunch: macOS only".into())
 }
 
-/// `opener bundle`, run once process `pid` has exited, detached from this one.
+/// `opener bundle`, run once process `pid` has exited, detached from this one. A process still
+/// there after `grace` ticks of 0.2 s is killed: opening the bundle while the old version runs
+/// would only bring that one to the front.
 #[cfg(unix)]
-fn relaunch_after(opener: &str, pid: u32, bundle: &Path) -> std::process::Command {
+fn relaunch_after(opener: &str, pid: u32, bundle: &Path, grace: u32) -> std::process::Command {
     use std::os::unix::process::CommandExt;
-    const SCRIPT: &str = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done; exec "$0" "$2""#;
+    // Then a moment for the system to see it gone before the app is opened again.
+    const SCRIPT: &str = r#"i=0; while kill -0 "$1" 2>/dev/null; do i=$((i+1)); [ $i -gt "$3" ] && kill -9 "$1" 2>/dev/null; [ $i -gt $(($3 + 10)) ] && break; sleep 0.2; done; sleep 0.3; exec "$0" "$2""#;
     let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.arg("-c").arg(SCRIPT).arg(opener).arg(pid.to_string()).arg(bundle);
+    cmd.arg("-c").arg(SCRIPT).arg(opener).arg(pid.to_string()).arg(bundle).arg(grace.to_string());
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     cmd.process_group(0); // not taken down with the app
     cmd
@@ -303,12 +310,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("opened");
         let mut old = std::process::Command::new("/bin/sleep").arg("0.6").spawn().unwrap();
-        let mut helper = relaunch_after("/usr/bin/touch", old.id(), &marker).spawn().unwrap();
+        let mut helper = relaunch_after("/usr/bin/touch", old.id(), &marker, RELAUNCH_GRACE_TICKS).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!marker.exists(), "opened while the old one still runs");
         old.wait().unwrap();
         helper.wait().unwrap();
         assert!(marker.exists(), "opened once it quit");
+    }
+
+    /// An old process that does not quit is killed, so the new version still opens.
+    #[test]
+    #[cfg(unix)]
+    fn relaunch_kills_an_old_process_that_hangs() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("opened");
+        let mut old = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let started = std::time::Instant::now();
+        let mut helper = relaunch_after("/usr/bin/touch", old.id(), &marker, 3).spawn().unwrap();
+        let status = old.wait().unwrap(); // reaped here, as launchd reaps the app
+        helper.wait().unwrap();
+        assert!(!status.success(), "killed, not finished");
+        assert!(marker.exists(), "opened after the kill");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]
