@@ -195,9 +195,32 @@ fn swap_in(dmg: &Path, mount: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Start the freshly installed bundle (the caller then exits).
+/// Start the freshly installed bundle once this process has quit (the caller then exits).
+///
+/// Launched while the old one still runs (`open -n`), the new one would be a second instance
+/// with a Dock tile of its own, left beside the pinned one after the old quits. So a small
+/// helper waits for this process to be gone (at most ~30 s), then opens the bundle as usual.
+#[cfg(unix)]
 pub fn relaunch(bundle: &Path) -> Result<(), String> {
-    std::process::Command::new("open").arg("-n").arg(bundle).spawn().map(|_| ()).map_err(|e| e.to_string())
+    relaunch_after("/usr/bin/open", std::process::id(), bundle).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Only a macOS bundle is installed in place.
+#[cfg(not(unix))]
+pub fn relaunch(_bundle: &Path) -> Result<(), String> {
+    Err("relaunch: macOS only".into())
+}
+
+/// `opener bundle`, run once process `pid` has exited, detached from this one.
+#[cfg(unix)]
+fn relaunch_after(opener: &str, pid: u32, bundle: &Path) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    const SCRIPT: &str = r#"i=0; while kill -0 "$1" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done; exec "$0" "$2""#;
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg("-c").arg(SCRIPT).arg(opener).arg(pid.to_string()).arg(bundle);
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    cmd.process_group(0); // not taken down with the app
+    cmd
 }
 
 #[cfg(test)]
@@ -271,6 +294,21 @@ mod tests {
         assert!(!dir.path().join(".CoShell-old.app").exists() && !dir.path().join(".CoShell-update.app").exists());
         let sig = std::process::Command::new("codesign").arg("-v").arg(&target).status().unwrap();
         assert!(sig.success(), "signature intact after the copy");
+    }
+
+    /// The new app is opened only after the old process is gone, so it is one app in the Dock.
+    #[test]
+    #[cfg(unix)]
+    fn relaunch_waits_for_the_old_process_to_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("opened");
+        let mut old = std::process::Command::new("/bin/sleep").arg("0.6").spawn().unwrap();
+        let mut helper = relaunch_after("/usr/bin/touch", old.id(), &marker).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "opened while the old one still runs");
+        old.wait().unwrap();
+        helper.wait().unwrap();
+        assert!(marker.exists(), "opened once it quit");
     }
 
     #[test]
