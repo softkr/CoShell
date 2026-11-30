@@ -155,6 +155,8 @@ pub enum Source {
 /// What CoShell knows about a command it saw start: shown on the matching block.
 #[derive(Clone, Debug)]
 pub struct Meta {
+    /// Its number among the commands this tab saw start (`Tab::push_meta`).
+    pub seq: u64,
     pub cmd: String,
     pub source: Source,
     /// Local wall-clock time it started (HH:MM:SS).
@@ -166,7 +168,7 @@ pub struct Meta {
 
 impl Meta {
     pub fn new(cmd: &str, source: Source) -> Self {
-        Self { cmd: cmd.trim().to_string(), source, time: clock_now(), started: Instant::now(), took: None, exit: None }
+        Self { seq: 0, cmd: cmd.trim().to_string(), source, time: clock_now(), started: Instant::now(), took: None, exit: None }
     }
 }
 

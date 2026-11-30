@@ -470,11 +470,6 @@ pub fn view(app: &CoShell) -> El<'_> {
     }
     let main: El<'_> = main.into();
     let mut layers = vec![main];
-    // A snippet's command on its way into the dock, over everything else in the window.
-    if let (Some(f), Some(progress)) = (&app.flight, app.flight_progress()) {
-        let flight = crate::motion::Flight { from: f.from, to: f.to, cmd: f.cmd.clone(), progress };
-        layers.push(iced::widget::canvas(flight).width(Length::Fill).height(Length::Fill).into());
-    }
     if let Some(n) = &app.notice {
         layers.push(toast(n));
     }
@@ -487,9 +482,6 @@ pub fn view(app: &CoShell) -> El<'_> {
     }
     if let Some(k) = &app.key_import {
         layers.push(modal(crate::ui_keys::import_dialog(k, app.composing)));
-    }
-    if let Some(ed) = &app.snippet_editor {
-        layers.push(modal(crate::ui_sidebar::snippet_editor(ed)));
     }
     if let Some(ed) = &app.editor {
         layers.push(modal(crate::ui_hosts::editor(app, ed)));
@@ -511,6 +503,9 @@ pub fn view(app: &CoShell) -> El<'_> {
     }
     if let Some(alias) = &app.delete_confirm {
         layers.push(modal(delete_dialog(app, alias)));
+    }
+    if let Some(tab) = app.full_confirm.and_then(|id| app.tabs.iter().find(|t| t.id == id)) {
+        layers.push(modal(full_allow_dialog(tab)));
     }
     if let Some(tab) = app.active_tab()
         && let Some(c) = &tab.files.confirm
@@ -836,6 +831,27 @@ fn target_line(t: &Tab) -> String {
     }
 }
 
+/// Width of a load figure's bar in the status bar.
+const LOAD_BAR_W: f32 = 28.0;
+
+/// One load figure in the status bar: what it is, how much, and a small bar of it. High
+/// values (85 % and up) take the warning colour.
+fn load_figure<'a>(label: String, mark: Option<Color>, v: u8) -> El<'a> {
+    let colour = crate::ui_sidebar::load_colour(v);
+    let mut r = row![].spacing(5).align_y(Alignment::Center);
+    if let Some(m) = mark {
+        r = r.push(dot(m, 5.0));
+    }
+    r.push(text(label).size(10.5).color(theme::TEXT_3))
+        .push(text(format!("{v}%")).size(11).font(crate::fonts::MONO).color(if v >= 85 { colour } else { theme::SLATE_300 }))
+        .push(container(crate::ui_sidebar::meter(v, colour)).height(3).width(LOAD_BAR_W).clip(true).style(|_| container::Style {
+            background: Some(Background::Color(alpha(Color::WHITE, 0.09))),
+            border: Border { radius: 2.0.into(), ..Default::default() },
+            ..Default::default()
+        }))
+        .into()
+}
+
 fn status_bar(app: &CoShell) -> El<'_> {
     let sep = || -> El<'_> { container(Space::new()).width(1).height(10).style(fill(theme::LINE_2)).into() };
     let small = |s: String, c: Color| -> El<'_> { text(s).size(11).color(c).into() };
@@ -881,6 +897,15 @@ fn status_bar(app: &CoShell) -> El<'_> {
                     format!("{}ms", total.as_millis())
                 });
                 right.push(row![small(tr("지연시간: ").into(), theme::TEXT_2), small(ms, theme::OK)].into());
+                right.push(sep());
+            }
+            // The session's load, wherever the sidebar is: the latest CPU, memory and disk.
+            if let Some(st) = t.stats.as_ref().filter(|_| matches!(t.phase, Phase::Live(_)) && !t.exited) {
+                let mount = if st.disk_mount.is_empty() { "/" } else { st.disk_mount.as_str() };
+                let figures = [("CPU".to_string(), Some(crate::ui_sidebar::CPU_COLOUR), st.cpu), ("MEM".to_string(), Some(crate::ui_sidebar::MEM_COLOUR), st.mem), (format!("DISK {mount}"), None, st.disk)];
+                for (label, mark, v) in figures {
+                    right.push(load_figure(label, mark, v));
+                }
                 right.push(sep());
             }
             right.push(small("UTF-8".into(), theme::TEXT_2));
@@ -946,10 +971,11 @@ fn body(app: &CoShell) -> El<'_> {
                 return stack![term, opaque(crate::ui_term::view(app, tab, screen))].into();
             }
             let mut layers = vec![term];
-            // No block view (a full-screen program has the terminal): the chat still opens over it.
-            if let Some(chat) = crate::ui_term::chat_overlay(app, tab) {
-                layers.extend(crate::ui_term::scrim(app, tab.id));
-                layers.push(chat);
+            // No block view (a full-screen program has the terminal): the conversation covers it while asked for.
+            match crate::ui_term::talk_only(app, tab) {
+                Some(talk) => layers.push(talk),
+                // No dock here: what the assistant is doing (and its stop button) floats at the bottom.
+                None => layers.extend(crate::ui_term::ai_strip(app, tab).map(|s| container(s).align_bottom(Length::Fill).padding(Padding { bottom: 12.0, ..Padding::ZERO }).into())),
             }
             if tab.exited {
                 layers.push(exited_banner(tab));
@@ -1061,6 +1087,21 @@ fn search_bar(s: &Search) -> El<'_> {
         ..Default::default()
     });
     container(opaque(card)).width(Length::Fill).align_right(Length::Fill).padding(Padding { top: SEARCH_BAR_TOP, right: 16.0, bottom: 0.0, left: 16.0 }).into()
+}
+
+/// Before full allow goes on for a tab: what it means, said plainly.
+fn full_allow_dialog(tab: &Tab) -> El<'_> {
+    let line = |s: &'static str| row![container(dot(theme::WARN, 5.0)).padding(Padding { top: 6.0, ..Padding::ZERO }), container(text(s).size(12).color(theme::TEXT)).width(Length::Fill)].spacing(8);
+    let col = column![
+        column![text(tr("완전 허용을 켤까요?")).size(14).font(SEMIBOLD), text(tab.display_name().to_string()).size(11).color(theme::TEXT_3)].spacing(2),
+        line(tr("AI가 변경·삭제 명령까지 묻지 않고 실행합니다.")),
+        line(tr("명령 출력에 섞인 글이 AI를 속여 명령을 실행시킬 수 있습니다.")),
+        line(tr("이 탭에만 적용되고, 탭을 닫거나 앱을 다시 켜면 꺼집니다.")),
+        Space::new().height(4),
+        row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8),
+    ]
+    .spacing(10);
+    container(col).padding(20).width(MODAL_W - 60.0).style(card_style(alpha(theme::WARN, 0.6))).into()
 }
 
 fn close_dialog(tab: &Tab) -> El<'_> {

@@ -46,8 +46,14 @@ const NOTICE_TTL: Duration = Duration::from_secs(10);
 const TERMINAL_MIN_W: f32 = 320.0;
 /// Commands the assistant may run in a row before the user speaks again.
 const AGENT_MAX_STEPS: usize = 4;
+/// The same under full allow: a real job (install, configure, check) takes more steps.
+const AGENT_MAX_STEPS_FULL: usize = 20;
 /// The assistant stops waiting for a command after this (the command itself keeps running).
 const AGENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// A command that is not on screen while the shell sits at a prompt is given this long to show up.
+const AGENT_LOST: std::time::Duration = std::time::Duration::from_secs(2);
+/// The same under full allow: installs and builds take their time.
+const AGENT_TIMEOUT_FULL: std::time::Duration = std::time::Duration::from_secs(120);
 /// How often the terminal is checked while a command runs.
 const AGENT_POLL: std::time::Duration = std::time::Duration::from_millis(150);
 /// Terminal rows searched for the command and its output.
@@ -80,20 +86,9 @@ const SCROLLBAR_FADE_TICK: Duration = Duration::from_millis(16);
 /// The conversation's wave: how often it moves, how far each time (resting / while a reply
 /// is coming), and where its phase wraps (a common multiple of the ribbons' cycles).
 const WAVE_TICK: Duration = Duration::from_millis(33);
-/// How long the conversation takes to pour out of the dock, and to be drawn back into it.
-const CHAT_INTRO: Duration = Duration::from_millis(650);
-const CHAT_OUTRO: Duration = Duration::from_millis(520);
-/// Once the conversation has poured out, its glass comes up over this long.
+/// How long the question dock's light takes to settle once it opens.
 #[cfg_attr(test, allow(dead_code))]
-const GLASS_IN: Duration = Duration::from_millis(320);
-/// How quickly the conversation follows a new size (window, side panel, its sides dragged):
-/// the time constant of its glide (s).
-const SHEET_EASE: f32 = 0.09;
-/// The conversation steps aside while the assistant runs a command (so it can be watched in
-/// the terminal), stays aside at least `ASIDE_HOLD` once it has, and comes back.
-const ASIDE_IN: Duration = Duration::from_millis(380);
-const ASIDE_HOLD: Duration = Duration::from_millis(700);
-const ASIDE_OUT: Duration = Duration::from_millis(480);
+const CHAT_INTRO: Duration = Duration::from_millis(650);
 const WAVE_STEP: f32 = 0.035;
 const WAVE_STEP_BUSY: f32 = 0.12;
 const WAVE_PERIOD: f32 = std::f32::consts::TAU * 100.0;
@@ -107,12 +102,13 @@ const FOLD_RESTART: Duration = Duration::from_millis(250);
 /// How long a new shell has to show a prompt the block view recognises before the raw
 /// terminal is shown instead.
 const PROMPT_WAIT: Duration = Duration::from_secs(5);
-/// How often a lit snippet card's edge moves.
-const SNIPPET_GLOW_TICK: Duration = Duration::from_millis(33);
+/// How often a lit server card's edge moves.
+const CARD_GLOW_TICK: Duration = Duration::from_millis(33);
 /// How often to look again while waiting for it (so the raw terminal comes on time).
 const PROMPT_WAIT_TICK: Duration = Duration::from_millis(250);
 
 /// How much of something lasting `length` has played since `at`: 0 → 1.
+#[cfg_attr(test, allow(dead_code))]
 fn played(at: std::time::Instant, length: Duration) -> f32 {
     (at.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.0)
 }
@@ -261,12 +257,17 @@ pub struct Tab {
     pub(crate) save_passwords: Vec<(String, Zeroizing<String>)>,
     /// Commands seen starting here (who ran them, when, how long): shown on the blocks.
     pub metas: Vec<crate::blocks::Meta>,
+    /// The number the next command gets (`Meta::seq`); it never goes back, even when `metas` is cleared.
+    pub next_seq: u64,
+    /// Full allow: the assistant runs changing and destructive commands here by itself. Never
+    /// saved, never on a production server (`CoShell::agent_mode`).
+    pub full_allow: bool,
+    /// `next_seq` when the terminal was last cleared from the app: talk from before stays off screen.
+    pub cleared_seq: u64,
     /// How this session's prompt looks, once one has been seen.
     pub sig: Option<crate::blocks::Sig>,
     /// When the shell started (or the connection came up), while it is live.
     pub live_since: Option<std::time::Instant>,
-    /// Recent readings, for the resource card's graphs and gliding bars.
-    pub trend: crate::metrics::Trend,
     /// The server is being watched: its readings come in by themselves (`metrics::watch`).
     /// The watch holds the connection, so it ends with the tab or when the connection is let go.
     pub watch: Option<iced::task::Handle>,
@@ -281,6 +282,22 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Tag the tab's server (from its host entry).
+    /// A production server never has full allow, and does not get it back by being untagged.
+    pub fn set_env(&mut self, env: Env) {
+        if env == Env::Prod {
+            self.full_allow = false;
+        }
+        self.env = env;
+    }
+
+    /// Note a command starting here; returns its number.
+    pub fn push_meta(&mut self, cmd: &str, source: crate::blocks::Source) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.metas.push(crate::blocks::Meta { seq, ..crate::blocks::Meta::new(cmd, source) });
+        seq
+    }
     pub fn is_local(&self) -> bool {
         self.spec.is_none()
     }
@@ -360,22 +377,6 @@ pub enum TermTab {
     Compatibility,
 }
 
-/// The snippet editor: a new snippet, or the one at `index`.
-#[derive(Default)]
-pub struct SnippetEditor {
-    pub index: Option<usize>,
-    pub draft: settings::Snippet,
-    pub confirm_delete: bool,
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum SnippetField {
-    Title,
-    Category,
-    Cmd,
-}
-
 /// "Import key" dialog.
 pub struct KeyImport {
     pub name: String,
@@ -447,7 +448,6 @@ pub struct CoShell {
     /// Keys offered in the server editor and the settings' SSH keys page.
     pub keys: Vec<crate::keys::SshKey>,
     pub key_import: Option<KeyImport>,
-    pub snippet_editor: Option<SnippetEditor>,
     /// An input method is composing text (placeholders of multi-line editors step aside).
     pub composing: bool,
     /// A newer release, once found.
@@ -487,6 +487,8 @@ pub struct CoShell {
     pub search: Option<Search>,
     /// Connected SSH tab waiting for "close it?" confirmation.
     pub close_confirm: Option<TabId>,
+    /// Tab waiting for "turn full allow on?" confirmation.
+    pub full_confirm: Option<TabId>,
     /// Sidebar host whose right-click menu is open.
     pub host_menu: Option<String>,
     /// Sidebar host under the pointer: shows its connect / disconnect icon.
@@ -498,14 +500,12 @@ pub struct CoShell {
     last_tab_click: Option<(TabId, std::time::Instant)>,
     /// The divider being dragged (left sidebar or AI panel).
     resizing: Option<Divider>,
-    /// Left sidebar: servers or snippets.
+    /// Left sidebar: servers or files.
     pub sidebar_tab: SidebarTab,
     /// Collapsed server groups in the sidebar.
     pub collapsed_groups: Vec<String>,
     /// Block under the pointer in the block view.
     pub block_hover: Option<usize>,
-    /// Snippet card under the pointer, and since when (its lit edge turns from then).
-    pub snippet_hover: Option<(usize, std::time::Instant)>,
     /// When the side panel's list last made its entrance (a panel opened, the search changed).
     pub panel_shown: Option<std::time::Instant>,
     /// The panel and search last shown; none while the side panel is closed.
@@ -514,8 +514,6 @@ pub struct CoShell {
     pub group_fold: Option<(String, bool, std::time::Instant)>,
     /// Since when the pointer has been on the server row it is on (its lit edge turns from then).
     pub host_hover_since: Option<std::time::Instant>,
-    /// A command flying from its snippet card into the dock.
-    pub flight: Option<SnippetFlight>,
     /// Files are being dragged over the window (the file panel shows where they would go).
     pub file_drag: bool,
     /// A `#` question being typed at a block-view prompt (tab, text with its `#`). Typed
@@ -545,45 +543,21 @@ pub struct CoShell {
     light_at: Option<std::time::Instant>,
     /// The tab whose conversation is open, and since when (its entrance plays from then).
     chat_opened: Option<(TabId, std::time::Instant)>,
-    /// The tab whose conversation last closed, and since when (its exit plays from then).
-    chat_closed: Option<(TabId, std::time::Instant)>,
-    /// The conversation stepping aside for a command the assistant runs (true) or coming back
-    /// (false), for which tab, and since when.
-    aside: Option<(TabId, bool, std::time::Instant)>,
-    /// The conversation's width and height as drawn, gliding toward what the window and its
-    /// sides ask for, and when they last moved.
-    sheet_dims: Option<(f32, f32, std::time::Instant)>,
     /// A moment of the conversation's entrance to show (tests).
     #[cfg(test)]
     pub intro_at: Option<f32>,
-    /// A moment of the conversation's exit to show (tests); none: the exit is over.
-    #[cfg(test)]
-    pub outro_at: Option<f32>,
-}
-
-/// A command on its way from its snippet card into the dock.
-pub struct SnippetFlight {
-    /// Which card it left from (it lights up meanwhile).
-    pub card: usize,
-    pub cmd: String,
-    pub from: iced::Point,
-    pub to: iced::Point,
-    pub at: std::time::Instant,
 }
 
 /// A draggable divider between panes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divider {
     Sidebar,
-    /// A side of the AI conversation (it widens on both sides at once).
-    Chat,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SidebarTab {
     #[default]
     Servers,
-    Snippets,
     /// Remote files of the active SSH tab.
     Files,
 }
@@ -673,8 +647,6 @@ pub enum Message {
     TabRenameCancel,
     NoticeDismiss,
     SidebarResizeStart,
-    /// A side of the AI conversation is held.
-    ChatResizeStart,
     /// Cursor x while dragging a divider.
     AiResizeTo(f32),
     AiResizeEnd,
@@ -682,10 +654,6 @@ pub enum Message {
     SidebarToggle,
     /// A panel's button on the dock.
     DockTab(SidebarTab),
-    /// The pointer went onto (or off) a snippet card.
-    SnippetHover(Option<usize>),
-    /// Where snippet card `usize` and the dock are on screen: the command flies between them.
-    SnippetLaunch(usize, String, Option<iced::Rectangle>, Option<iced::Rectangle>),
     /// Next step of the conversation's wave.
     WaveTick,
     /// Show / hide the status bar.
@@ -693,17 +661,11 @@ pub enum Message {
     SidebarTab(SidebarTab),
     /// Fold / unfold a server group in the sidebar.
     GroupToggle(String),
-    /// A snippet: (index, run it = type + Enter; otherwise only type it).
-    Snippet(usize, bool),
-    SnippetNew,
-    SnippetEdit(usize),
-    SnippetField(SnippetField, String),
-    SnippetSave,
-    SnippetDeleteAsk,
-    SnippetDelete,
-    SnippetEditorClose,
     /// Type a command into the active terminal without running it.
     TermInsert(String),
+    /// A connected server's button in the dock: that server in front with its files, or the
+    /// side panel closed when they are already showing.
+    DockServer(TabId),
     /// Clear the active terminal screen (Ctrl+L).
     TermClear,
     /// Save the active session (screen text + AI chat) as Markdown.
@@ -870,7 +832,10 @@ pub enum Message {
     /// ▶ on a command card: (tab, turn index, command).
     AiRun(TabId, usize, String),
     /// Switch between running read-only commands automatically and only on ▶.
-    AiAutoRun,
+    /// Pick how much the assistant may do by itself (full allow asks first, and is this tab's only).
+    AiMode(TabId, assist::Agent),
+    FullAllowConfirm,
+    FullAllowCancel,
     /// A command the assistant ran in the background finished.
     AgentDone(TabId, Result<ScreenRun, String>),
     /// Production: the user lets a command result go to the model.
@@ -1018,7 +983,6 @@ impl CoShell {
             tunnel_form: TunnelForm::default(),
             keys: Vec::new(),
             key_import: None,
-            snippet_editor: None,
             composing: false,
             update: None,
             update_confirm: false,
@@ -1044,6 +1008,7 @@ impl CoShell {
             state_dirty: false,
             search: None,
             close_confirm: None,
+            full_confirm: None,
             host_menu: None,
             host_hover: None,
             delete_confirm: None,
@@ -1061,20 +1026,13 @@ impl CoShell {
             wave: 0.0,
             light_at: None,
             chat_opened: None,
-            chat_closed: None,
-            aside: None,
-            sheet_dims: None,
             #[cfg(test)]
             intro_at: None,
-            #[cfg(test)]
-            outro_at: None,
             block_hover: None,
-            snippet_hover: None,
             panel_shown: None,
             panel_seen: None,
             group_fold: None,
             host_hover_since: None,
-            flight: None,
             file_drag: false,
             ask: None,
             ask_joined: false,
@@ -1160,10 +1118,12 @@ impl CoShell {
             auto_forwards: Vec::new(),
             save_passwords: Vec::new(),
             metas: Vec::new(),
+            next_seq: 0,
+            full_allow: false,
+            cleared_seq: 0,
             git: Default::default(),
             sig: None,
             live_since: None,
-            trend: Default::default(),
             watch: None,
             exited_at: None,
             stats: None,
@@ -1224,6 +1184,7 @@ impl CoShell {
             && !self.update_confirm
             && self.search.is_none()
             && self.close_confirm.is_none()
+            && self.full_confirm.is_none()
             && self.settings_draft.is_none()
             && self.rename.is_none()
     }
@@ -1264,61 +1225,6 @@ impl CoShell {
 
     fn configure_session(&self, s: &Session) {
         s.configure(self.settings.scrollback, cursor_shape(self.settings.cursor));
-    }
-
-    /// The sidebar's snippets: the user's list, or the built-in set until it is edited.
-    pub fn snippets(&self) -> Vec<settings::Snippet> {
-        self.settings.snippets.clone().unwrap_or_else(crate::ui_sidebar::builtin_snippets)
-    }
-
-    fn update_snippet_editor(&mut self, m: Message) {
-        let Some(ed) = &mut self.snippet_editor else { return };
-        match m {
-            Message::SnippetField(f, v) => {
-                match f {
-                    SnippetField::Title => ed.draft.title = v,
-                    SnippetField::Category => ed.draft.category = v,
-                    SnippetField::Cmd => ed.draft.cmd = v,
-                }
-                ed.error = None;
-                ed.confirm_delete = false;
-            }
-            Message::SnippetDeleteAsk => ed.confirm_delete = true,
-            Message::SnippetDelete => {
-                let Some(i) = ed.index else { return };
-                let mut list = self.snippets();
-                if i < list.len() {
-                    list.remove(i);
-                }
-                self.store_snippets(list);
-            }
-            Message::SnippetSave => {
-                let Some(sn) = ed.draft.sanitize() else {
-                    ed.error = Some(tr("이름과 명령을 입력하세요").into());
-                    return;
-                };
-                let index = ed.index;
-                let mut list = self.snippets();
-                match index {
-                    Some(i) if i < list.len() => list[i] = sn,
-                    _ if list.len() >= settings::SNIPPETS_MAX => {
-                        if let Some(ed) = &mut self.snippet_editor {
-                            ed.error = Some(tf("스니펫은 {0}개까지 저장할 수 있습니다", &[&settings::SNIPPETS_MAX]));
-                        }
-                        return;
-                    }
-                    _ => list.push(sn),
-                }
-                self.store_snippets(list);
-            }
-            _ => {}
-        }
-    }
-
-    fn store_snippets(&mut self, list: Vec<settings::Snippet>) {
-        self.settings.snippets = Some(list);
-        self.snippet_editor = None;
-        self.persist_settings();
     }
 
     fn persist_settings(&mut self) {
@@ -1561,17 +1467,38 @@ impl CoShell {
             tab.live_since = matches!(phase, Phase::Live(_)).then(std::time::Instant::now);
             tab.phase = phase;
             tab.exited = false;
+            tab.full_allow = false;
+            tab.chat.stop();
             tab.title.clear();
         }
         task
     }
 
     fn focus_terminal(&mut self) -> Task<Message> {
-        if self.ask.as_ref().is_some_and(|(id, _)| Some(*id) == self.active) {
+        // While a command the assistant typed runs, the keyboard is the program's (a password,
+        // a [Y/n]), even with the question dock open.
+        let busy = self.active_tab().is_some_and(|t| self.program_has_dock(t));
+        if !busy && self.ask.as_ref().is_some_and(|(id, _)| Some(*id) == self.active) {
             return self.focus_ask();
         }
         self.term_focus = (self.term_focus.0 + 1, true);
         iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
+    }
+
+    /// A command the assistant typed is running in `tab` and the dock is that program's: its
+    /// input row instead of the question field. Not while a question is being typed there, so
+    /// the rest of a sentence never lands in the shell.
+    pub fn program_has_dock(&self, tab: &Tab) -> bool {
+        let typing = self.ask.as_ref().is_some_and(|(id, q)| *id == tab.id && !q.trim_start_matches('#').is_empty());
+        tab.chat.running_exec() && !typing
+    }
+
+    /// The assistant started or finished a command in tab `id`: the keyboard follows the dock,
+    /// but only in the tab in front and when no dialog or other field has it.
+    fn agent_focus(&mut self, id: TabId) -> Task<Message> {
+        let ours = self.active == Some(id) && self.active_tab().is_some_and(|t| self.terminal_active(t)) && self.rename.is_none() && self.run_input.is_none();
+        let typing = self.ask.as_ref().is_some_and(|(_, q)| !q.trim_start_matches('#').is_empty());
+        if ours && !typing { self.focus_terminal() } else { Task::none() }
     }
 
     fn focus_run(&mut self) -> Task<Message> {
@@ -1626,53 +1553,6 @@ impl CoShell {
         return self.intro_at.unwrap_or(1.0);
         #[cfg(not(test))]
         self.chat_opened.map_or(1.0, |(_, at)| played(at, CHAT_INTRO))
-    }
-
-    /// How far `tab`'s conversation has stepped aside for a command the assistant is running:
-    /// 0 in place, 1 out of the way.
-    pub fn chat_aside(&self, tab: TabId) -> f32 {
-        // Tests see it where it is going.
-        #[cfg(test)]
-        return match self.aside {
-            Some((id, going, _)) if id == tab && going => 1.0,
-            _ => 0.0,
-        };
-        #[cfg(not(test))]
-        match self.aside {
-            Some((id, true, at)) if id == tab => played(at, ASIDE_IN),
-            Some((id, false, at)) if id == tab => 1.0 - played(at, ASIDE_OUT),
-            _ => 0.0,
-        }
-    }
-
-    /// The conversation's width and height as drawn now.
-    pub fn sheet_size(&self) -> (f32, f32) {
-        #[cfg(test)]
-        return crate::ui_term::sheet_target(self);
-        #[cfg(not(test))]
-        self.sheet_dims.map_or_else(|| crate::ui_term::sheet_target(self), |(w, h, _)| (w, h))
-    }
-
-    /// How far the open conversation's glass has come up (0 → 1), once it has poured out.
-    pub fn chat_glass(&self) -> f32 {
-        #[cfg(test)]
-        return 1.0;
-        #[cfg(not(test))]
-        self.chat_opened.map_or(1.0, |(_, at)| played(at + CHAT_INTRO, GLASS_IN))
-    }
-
-    /// The conversation is moving aside or back.
-    fn aside_moving(&self) -> bool {
-        self.aside.is_some_and(|(_, going, at)| at.elapsed() < if going { ASIDE_IN } else { ASIDE_OUT } || at > std::time::Instant::now())
-    }
-
-    /// The tab whose conversation is on its way out, and how far its exit has played (0 → 1).
-    /// None once it is over.
-    pub fn chat_outro(&self) -> Option<(TabId, f32)> {
-        #[cfg(test)]
-        return self.outro_at.and_then(|o| self.chat_closed.map(|(id, _)| (id, o)));
-        #[cfg(not(test))]
-        self.chat_closed.map(|(id, at)| (id, played(at, CHAT_OUTRO))).filter(|(_, o)| *o < 1.0)
     }
 
     /// Show the conversation for `id`: the chat sheet over its terminal, with the dock in
@@ -1739,12 +1619,6 @@ impl CoShell {
         Some(screen)
     }
 
-    /// How far the snippet cards' entrance has played (s since it began); None once over.
-    pub fn snippets_intro(&self) -> Option<f32> {
-        let n = self.snippets().len();
-        self.panel_intro(SidebarTab::Snippets).filter(|e| *e < crate::motion::stagger_len(n))
-    }
-
     /// How far the server rows' entrance has played (s since it began); None once over.
     pub fn servers_intro(&self) -> Option<f32> {
         self.panel_intro(SidebarTab::Servers).filter(|e| *e < crate::motion::SLIDE_LEN)
@@ -1776,11 +1650,6 @@ impl CoShell {
         }
     }
 
-    /// How far the flying command is (0 → 1); None once it has landed.
-    pub fn flight_progress(&self) -> Option<f32> {
-        self.flight.as_ref().map(|f| f.at.elapsed().as_secs_f32() / crate::motion::FLIGHT).filter(|p| *p < 1.0)
-    }
-
     /// A live tab whose shell has not shown a prompt yet, within the time a prompt takes to come.
     pub fn awaiting_prompt(&self, tab: &Tab) -> bool {
         tab.sig.is_none() && tab.live_since.is_some_and(|at| at.elapsed() < PROMPT_WAIT)
@@ -1799,7 +1668,7 @@ impl CoShell {
         }
         let typed = screen.and_then(|s| s.current).map(|(_, typed)| typed);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-        let Tab { phase: Phase::Live(s), exited: false, metas, .. } = tab else { return Task::none() };
+        let Tab { phase: Phase::Live(s), exited: false, metas, next_seq, .. } = tab else { return Task::none() };
         let Some(typed) = typed else {
             s.write(&bytes);
             return Task::none();
@@ -1816,7 +1685,8 @@ impl CoShell {
                     return self.ask_from_terminal(id, q);
                 }
                 if !typed.trim().is_empty() {
-                    metas.push(crate::blocks::Meta::new(&typed, crate::blocks::Source::User));
+                    metas.push(crate::blocks::Meta { seq: *next_seq, ..crate::blocks::Meta::new(&typed, crate::blocks::Source::User) });
+                    *next_seq += 1;
                 }
                 s.write(&bytes);
             }
@@ -1869,7 +1739,7 @@ impl CoShell {
             Some(b) => {
                 s.write(&b);
                 if run && let Some(t) = self.active.and_then(|id| self.tab_mut(id)) {
-                    t.metas.push(crate::blocks::Meta::new(cmd, crate::blocks::Source::User));
+                    t.push_meta(cmd, crate::blocks::Source::User);
                 }
             }
             None => self.notice = Some(tr("여러 줄은 복사해서 사용").into()),
@@ -1877,10 +1747,25 @@ impl CoShell {
         self.focus_terminal()
     }
 
+    /// How much the assistant may do by itself in `tab`: the app-wide switch, and this tab's
+    /// full allow, which never applies on a production server.
+    pub fn agent_mode(&self, tab: &Tab) -> assist::Agent {
+        match (self.settings.ai_agent, tab.full_allow && tab.env != Env::Prod) {
+            (false, _) => assist::Agent::Off,
+            (true, true) => assist::Agent::Full,
+            (true, false) => assist::Agent::ReadOnly,
+        }
+    }
+
+    fn mode_of(&self, id: TabId) -> assist::Agent {
+        self.tabs.iter().find(|t| t.id == id).map_or(assist::Agent::Off, |t| self.agent_mode(t))
+    }
+
     fn ai_send(&mut self, id: TabId) -> Task<Message> {
+        let mode = self.mode_of(id);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
         let target = crate::ui_ai::target_label(tab);
-        self.ai.send(id, &mut tab.chat, &target, self.settings.ai_agent)
+        self.ai.send(id, &mut tab.chat, &target, mode, tab.next_seq)
     }
 
     fn new_local(&mut self) -> Task<Message> {
@@ -1912,10 +1797,12 @@ impl CoShell {
             auto_forwards: Vec::new(),
             save_passwords: Vec::new(),
             metas: Vec::new(),
+            next_seq: 0,
+            full_allow: false,
+            cleared_seq: 0,
             git: Default::default(),
             sig: None,
             live_since,
-            trend: Default::default(),
             watch: None,
             exited_at: None,
             stats: None,
@@ -1954,10 +1841,12 @@ impl CoShell {
             auto_forwards: forwards,
             save_passwords: Vec::new(),
             metas: Vec::new(),
+            next_seq: 0,
+            full_allow: false,
+            cleared_seq: 0,
             git: Default::default(),
             sig: None,
             live_since: None,
-            trend: Default::default(),
             watch: None,
             exited_at: None,
             stats: None,
@@ -1975,6 +1864,8 @@ impl CoShell {
         tab.route = chain.iter().map(HostSpec::label).collect();
         tab.steps = vec![Step::Wait; chain.len()];
         tab.exited = false;
+        tab.full_allow = false;
+        tab.chat.stop();
         tab.prompt = None;
         tab.conn = None;
         tab.watch = None;
@@ -2094,56 +1985,15 @@ impl CoShell {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
-        // The conversation just opened or closed for a tab (however that came about): its
-        // entrance or exit starts now. One that turns back half way goes back from where it got to.
+        // The question dock just opened for a tab (however that came about): its light's entrance starts now.
         let chatting = self.ask.as_ref().map(|(id, _)| *id);
-        let was = self.chat_opened.map(|(id, _)| id);
-        if chatting != was {
-            let now = std::time::Instant::now();
-            if let Some((old, at)) = self.chat_opened {
-                self.chat_closed = Some((old, now - CHAT_OUTRO.mul_f32(1.0 - played(at, CHAT_INTRO))));
-            }
-            self.chat_opened = chatting.map(|id| match self.chat_closed {
-                Some((closing, at)) if closing == id => {
-                    self.chat_closed = None;
-                    (id, now - CHAT_INTRO.mul_f32(1.0 - played(at, CHAT_OUTRO)))
-                }
-                _ => (id, now),
-            });
+        if chatting != self.chat_opened.map(|(id, _)| id) {
+            self.chat_opened = chatting.map(|id| (id, std::time::Instant::now()));
         }
-        // The conversation glides to the size the window and its sides ask for; closed, it
-        // simply takes it, so it opens at the right size.
-        let target = crate::ui_term::sheet_target(self);
-        let now = std::time::Instant::now();
-        let showing = self.ask.is_some() || self.chat_outro().is_some();
-        self.sheet_dims = Some(match self.sheet_dims {
-            Some((w, h, at)) if showing => {
-                let k = 1.0 - (-(now - at).as_secs_f32().min(0.1) / SHEET_EASE).exp();
-                (w + (target.0 - w) * k, h + (target.1 - h) * k, now)
-            }
-            _ => (target.0, target.1, now),
-        });
-        // A command the assistant typed is running in the open conversation's terminal: the
-        // conversation steps aside so it can be watched, and comes back when it is done.
-        let running = self.ask.as_ref().map(|(id, _)| *id).filter(|id| {
-            self.tabs.iter().any(|t| t.id == *id && t.chat.turns.iter().any(|turn| turn.execs.iter().any(|e| e.state == crate::ai::ExecState::Running)))
-        });
-        let aside_for = self.aside.and_then(|(id, going, _)| going.then_some(id));
-        if running != aside_for {
-            let now = std::time::Instant::now();
-            match (running, self.aside) {
-                // Going aside, from wherever it had got to on its way back.
-                (Some(id), _) => {
-                    let had = self.chat_aside(id);
-                    self.aside = Some((id, true, now - ASIDE_IN.mul_f32(had.clamp(0.0, 1.0))));
-                }
-                // Done: back once it has been aside a moment, so a quick command does not flicker.
-                (None, Some((id, true, at))) => {
-                    let back = (at + ASIDE_IN + ASIDE_HOLD).max(now);
-                    self.aside = Some((id, false, back));
-                }
-                (None, _) => {}
-            }
+        // Files belong to the server in front (its dock button): with no server there, or once
+        // its session has ended, the side panel goes back to the server list.
+        if self.sidebar_tab == SidebarTab::Files && !self.active_tab().is_some_and(|t| !t.is_local() && !t.exited) {
+            self.sidebar_tab = SidebarTab::Servers;
         }
         // The orb holds the conversation's wave: it rolls while the conversation is open, and
         // speaks while a reply comes.
@@ -2352,10 +2202,6 @@ impl CoShell {
                 self.resizing = Some(Divider::Sidebar);
                 Task::none()
             }
-            Message::ChatResizeStart => {
-                self.resizing = Some(Divider::Chat);
-                Task::none()
-            }
             Message::AiResizeTo(x) => {
                 let w = self.settings.window.width;
                 match self.resizing {
@@ -2365,15 +2211,6 @@ impl CoShell {
                         let room = (w - dock - TERMINAL_MIN_W).max(settings::SIDEBAR_W_MIN);
                         let max = settings::SIDEBAR_W_MAX.min(room);
                         self.settings.sidebar_width = (x - dock).clamp(settings::SIDEBAR_W_MIN, max);
-                    }
-                    Some(Divider::Chat) => {
-                        // Centred over the terminal: the side held is as far from the middle as
-                        // the other one.
-                        let (left, right) = crate::ui_term::chat_room(self);
-                        let middle = (left + right) / 2.0;
-                        let room = crate::ui_term::chat_span(left, right);
-                        let least = (settings::CHAT_W_MIN / room).max(settings::CHAT_PART_MIN);
-                        self.settings.chat_part = Some((2.0 * (x - middle).abs() / room).clamp(least.min(settings::CHAT_PART_MAX), settings::CHAT_PART_MAX));
                     }
                     None => return Task::none(),
                 }
@@ -2433,55 +2270,17 @@ impl CoShell {
                 self.group_fold = Some((g, opening, std::time::Instant::now()));
                 Task::none()
             }
-            Message::Snippet(i, run) => match self.snippets().get(i) {
-                Some(sn) => {
-                    let cmd = sn.cmd.clone();
-                    let typed = self.type_into_terminal(&cmd, run);
-                    // Where the card and the dock are, for the command's flight between them.
-                    let bounds = |id: String| iced::widget::selector::find(iced::widget::Id::from(id)).map(|t| t.and_then(|t| t.visible_bounds()));
-                    let launch = bounds(crate::ui_sidebar::snippet_card_id(i))
-                        .then(move |card| bounds(crate::ui_term::DOCK.to_string()).map(move |dock| (card, dock)))
-                        .map(move |(card, dock)| Message::SnippetLaunch(i, cmd.clone(), card, dock));
-                    Task::batch([typed, launch])
-                }
-                None => Task::none(),
-            },
-            Message::SnippetHover(h) => {
-                if h != self.snippet_hover.map(|(i, _)| i) {
-                    self.snippet_hover = h.map(|i| (i, std::time::Instant::now()));
-                }
-                Task::none()
-            }
-            Message::SnippetLaunch(card, cmd, from, to) => {
-                // Without the card on screen there is nothing to fly from. Without the dock
-                // (a full-screen program has the terminal) it lands at the terminal's foot.
-                let Some(from) = from else { return Task::none() };
-                let to = to.map_or_else(
-                    || iced::Point::new(self.settings.window.width / 2.0, self.settings.window.height - 60.0),
-                    |d| iced::Point::new(d.x + 72.0, d.center_y()),
-                );
-                self.flight = Some(SnippetFlight { card, cmd, from: from.center(), to, at: std::time::Instant::now() });
-                Task::none()
-            }
-            Message::SnippetNew => {
-                self.snippet_editor = Some(SnippetEditor::default());
-                Task::none()
-            }
-            Message::SnippetEdit(i) => {
-                if let Some(draft) = self.snippets().into_iter().nth(i) {
-                    self.snippet_editor = Some(SnippetEditor { index: Some(i), draft, ..SnippetEditor::default() });
-                }
-                Task::none()
-            }
-            Message::SnippetEditorClose => {
-                self.snippet_editor = None;
-                Task::none()
-            }
-            m @ (Message::SnippetField(..) | Message::SnippetSave | Message::SnippetDeleteAsk | Message::SnippetDelete) => {
-                self.update_snippet_editor(m);
-                Task::none()
-            }
             Message::TermInsert(cmd) => self.type_into_terminal(&cmd, false),
+            Message::DockServer(id) => {
+                if self.active == Some(id) && self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Files {
+                    return self.update(Message::SidebarToggle);
+                }
+                let front = self.update(Message::Activate(id));
+                self.settings.sidebar_open = true;
+                self.state_dirty = true;
+                self.sidebar_tab = SidebarTab::Files;
+                front
+            }
             Message::TermClear => {
                 let Some(id) = self.active else { return Task::none() };
                 if let Some(t) = self.tab_mut(id)
@@ -2490,6 +2289,9 @@ impl CoShell {
                 {
                     s.write(b"\x0c");
                     t.metas.clear();
+                    // What was said since the last command is from before the clearing too.
+                    t.next_seq += 1;
+                    t.cleared_seq = t.next_seq;
                 }
                 // Once the shell has redrawn its prompt, the old screen is in the scrollback: drop it.
                 let later = Task::perform(tokio::time::sleep(Duration::from_millis(150)), move |_| Message::ClearHistory(id));
@@ -2531,7 +2333,6 @@ impl CoShell {
                     // The OS name is read once; keep it when a later poll misses it.
                     let os = st.os.clone().or_else(|| t.stats.as_ref().and_then(|o| o.os.clone()));
                     let st = crate::metrics::Stats { os, ..st };
-                    t.trend.push(t.stats.as_ref(), &st);
                     t.stats = Some(st);
                 }
                 Task::none()
@@ -3176,7 +2977,7 @@ impl CoShell {
                 let env = self.host_store.env_of(&alias);
                 let display = self.display_of(&alias);
                 for t in self.tabs.iter_mut().filter(|t| t.name == alias || t.name == display) {
-                    t.env = env;
+                    t.set_env(env);
                 }
                 self.persist_hosts(connect.then_some(alias))
             }
@@ -3340,11 +3141,10 @@ impl CoShell {
     /// Agent mode: the reply that just ended asked for a read-only command. Run it in the
     /// user's terminal (they watch it) and read the result off the screen for the model.
     fn agent_step(&mut self, id: TabId) -> Task<Message> {
-        if !self.settings.ai_agent {
-            return Task::none();
-        }
+        let mode = self.mode_of(id);
+        let full = mode == assist::Agent::Full;
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return Task::none() };
-        if tab.chat.agent_steps() >= AGENT_MAX_STEPS {
+        if mode == assist::Agent::Off || tab.chat.agent_steps() >= if full { AGENT_MAX_STEPS_FULL } else { AGENT_MAX_STEPS } {
             return Task::none();
         }
         let Some((index, turn)) = tab.chat.turns.iter().enumerate().next_back().filter(|(_, t)| t.role == Role::Assistant && !t.stopped) else {
@@ -3354,16 +3154,25 @@ impl CoShell {
             assist::Segment::Code { lang, code, closed: true } if assist::is_shell(&lang) => Some(assist::command_text(&code)),
             _ => None,
         });
-        match first.filter(|c| assist::auto_runnable(c)) {
-            Some(cmd) => self.run_in_terminal(id, index, cmd, false),
+        match first.filter(|c| assist::auto_runnable(c, full)) {
+            Some(cmd) => {
+                let run = self.run_in_terminal(id, index, cmd, false);
+                Task::batch([run, self.agent_focus(id)])
+            }
             None => Task::none(),
         }
+    }
+
+    /// How long a command is waited for in tab `id`.
+    fn agent_timeout(&self, id: TabId) -> Duration {
+        if self.mode_of(id) == assist::Agent::Full { AGENT_TIMEOUT_FULL } else { AGENT_TIMEOUT }
     }
 
     /// Type `cmd` into the tab's terminal and watch it until the prompt is back. The command
     /// is recorded on turn `index`, where it replaces its ▶ card with a progress line.
     fn run_in_terminal(&mut self, id: TabId, index: usize, cmd: String, manual: bool) -> Task<Message> {
-        let Some(Tab { phase: Phase::Live(s), exited: false, chat, metas, .. }) = self.tabs.iter_mut().find(|t| t.id == id) else {
+        let timeout = self.agent_timeout(id);
+        let Some(Tab { phase: Phase::Live(s), exited: false, chat, metas, next_seq, .. }) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return Task::none();
         };
         if chat.is_streaming() || index >= chat.turns.len() {
@@ -3373,30 +3182,35 @@ impl CoShell {
         let prompt = coshell_term::logical_lines(&term, 4).pop().unwrap_or_default();
         let bracketed = term.lock().mode().contains(coshell_term::alacritty_terminal::term::TermMode::BRACKETED_PASTE);
         let Some(bytes) = assist::run_bytes(&cmd, bracketed) else { return Task::none() };
-        metas.push(crate::blocks::Meta::new(&cmd, crate::blocks::Source::Ai));
         let execs = &mut chat.turns[index].execs;
-        let exec = |state, sent| Exec { cmd: cmd.clone(), state, sent, open: false, manual };
+        let exec = |state, sent, seq| Exec { cmd: cmd.clone(), state, sent, open: false, manual, seq };
+        let mut note = || {
+            metas.push(crate::blocks::Meta { seq: *next_seq, ..crate::blocks::Meta::new(&cmd, crate::blocks::Source::Ai) });
+            *next_seq += 1;
+            Some(*next_seq - 1)
+        };
         if !assist::looks_like_prompt(&prompt) {
             if manual {
                 // The user asked for it: type it, even if this prompt is not one we can read.
                 s.write(&bytes);
-                execs.push(exec(ExecState::Typed, true));
+                execs.push(exec(ExecState::Typed, true, note()));
             } else {
                 // Never type into a running program or over a half-typed line on its own.
-                execs.push(Exec { open: true, ..exec(ExecState::Failed(tr("터미널이 다른 작업 중이라 실행하지 못했어요").into()), true) });
+                execs.push(Exec { open: true, ..exec(ExecState::Failed(tr("터미널이 다른 작업 중이라 실행하지 못했어요").into()), true, None) });
             }
             return Task::none();
         }
         s.write(&bytes);
-        execs.push(exec(ExecState::Running, false));
-        let (task, handle) = Task::perform(watch_screen(term, prompt, cmd), move |r| Message::AgentDone(id, r)).abortable();
+        execs.push(exec(ExecState::Running, false, note()));
+        let (task, handle) = Task::perform(watch_screen(term, prompt, cmd, timeout), move |r| Message::AgentDone(id, r)).abortable();
         chat.streaming = Some(handle);
         task
     }
 
     /// Result is in: show it, and pass it on in agent mode (production waits for a click).
     fn agent_done(&mut self, id: TabId, r: Result<ScreenRun, String>) -> Task<Message> {
-        let agent = self.settings.ai_agent;
+        let agent = self.mode_of(id) != assist::Agent::Off;
+        let waited = self.agent_timeout(id);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
         let prod = tab.env == Env::Prod;
         tab.chat.streaming = None;
@@ -3407,7 +3221,7 @@ impl CoShell {
             Ok(run) => {
                 let mut text = assist::clean_output(run.text.as_bytes(), false);
                 if !run.finished {
-                    text.push_str(&tf("\n… ({0}초가 지나도 아직 실행 중)", &[&AGENT_TIMEOUT.as_secs()]));
+                    text.push_str(&tf("\n… ({0}초가 지나도 아직 실행 중)", &[&waited.as_secs()]));
                 }
                 let (output, secrets) = coshell_ai::redact::mask(&text);
                 ExecState::Done { output, exit: None, secrets }
@@ -3423,9 +3237,10 @@ impl CoShell {
 
     /// Feed the last command result to the model and let it continue.
     fn agent_send(&mut self, id: TabId) -> Task<Message> {
-        let agent = self.settings.ai_agent;
+        let agent = self.mode_of(id);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
         let target = crate::ui_ai::target_label(tab);
+        let anchor = tab.next_seq;
         let chat = &mut tab.chat;
         if chat.is_streaming() {
             return Task::none();
@@ -3442,7 +3257,9 @@ impl CoShell {
         exec.sent = true;
         let sent = match &exec.state {
             ExecState::Done { output, exit, .. } => assist::command_result(&exec.cmd, *exit, output),
-            ExecState::Failed(e) => assist::command_result(&exec.cmd, None, &format!("[could not run: {e}]")),
+            // It was typed (one that could not be typed never gets here): saying it did not run
+            // would have a changing command run twice.
+            ExecState::Failed(e) => assist::command_result(&exec.cmd, None, &format!("[ran, but its output could not be read ({e}). Do not run it again; check its effect with a read-only command.]")),
             ExecState::Running | ExecState::Typed => unreachable!("filtered above"),
         };
         chat.turns.push(Turn {
@@ -3453,8 +3270,9 @@ impl CoShell {
             stopped: false,
             execs: Vec::new(),
             hidden: true,
+            anchor,
         });
-        self.ai.retry(id, chat, &target, agent)
+        self.ai.retry(id, chat, &target, agent, anchor)
     }
 
     fn add_tunnel(&mut self) -> Task<Message> {
@@ -3549,10 +3367,10 @@ impl CoShell {
             Shortcut::Escape if self.delete_confirm.is_some() => self.update(Message::HostDeleteCancel),
             Shortcut::Escape if self.update_confirm => self.update(Message::UpdateCancel),
             Shortcut::Escape if self.key_import.is_some() => self.update(Message::KeyImportClose),
-            Shortcut::Escape if self.snippet_editor.is_some() => self.update(Message::SnippetEditorClose),
             Shortcut::Escape if self.editor.is_some() => self.update(Message::HostEditorClose),
             Shortcut::Escape if self.settings_draft.is_some() => self.update(Message::SettingsClose),
             Shortcut::Escape if self.close_confirm.is_some() => self.update(Message::CloseCancel),
+            Shortcut::Escape if self.full_confirm.is_some() => self.update(Message::FullAllowCancel),
             Shortcut::Nth(n) => match self.tabs.get(n).map(|t| t.id) {
                 Some(id) => self.update(Message::Activate(id)),
                 None => Task::none(),
@@ -3598,6 +3416,9 @@ impl CoShell {
         if self.ask.as_ref().is_some_and(|(t, _)| *t == id) {
             self.ask = None;
         }
+        if self.full_confirm == Some(id) {
+            self.full_confirm = None;
+        }
     }
 
     /// Put keyboard focus into the active tab's dialog, if any.
@@ -3608,6 +3429,15 @@ impl CoShell {
                 iced::widget::operation::focus(CONFIRM_INPUT)
             }
             _ => Task::none(),
+        }
+    }
+
+    /// A server just came up in tab `id`. In front, the side panel turns to its files: what
+    /// there is to work on. A tab in the background leaves the panel where the user is, and a
+    /// closed sidebar stays closed (it opens on the files).
+    pub(crate) fn connected(&mut self, id: TabId) {
+        if self.active == Some(id) && !self.host_view {
+            self.sidebar_tab = SidebarTab::Files;
         }
     }
 
@@ -3660,6 +3490,7 @@ impl CoShell {
                         if let Some(e) = save.iter().find_map(|(key, pw)| self.passwords.set(key, pw).err()) {
                             self.notice = Some(tf("비밀번호를 키체인에 저장하지 못했습니다: {0}", &[&e]));
                         }
+                        self.connected(id);
                         let first_stats = Task::done(Message::StatsTick);
                         Task::batch([task, first_stats].into_iter().chain(forwards.into_iter().map(|f| self.start_tunnel(id, f, false))))
                     }
@@ -3691,10 +3522,19 @@ impl CoShell {
                 Task::none()
             }
             Message::AiStop(id) => {
-                if let Some(c) = self.chat_mut(id) {
-                    c.stop();
+                if let Some(tab) = self.tab_mut(id) {
+                    // A command the assistant typed is still going: stopping means stopping it too.
+                    // A shell back at its prompt is left alone: what is typed there now is the user's.
+                    if tab.chat.running_exec()
+                        && !tab.exited
+                        && let Phase::Live(s) = &tab.phase
+                        && !coshell_term::logical_lines(s.term(), 1).pop().is_some_and(|l| assist::looks_like_prompt(&l))
+                    {
+                        s.write(b"\x03");
+                    }
+                    tab.chat.stop();
                 }
-                Task::none()
+                if self.active == Some(id) { self.focus_terminal() } else { Task::none() }
             }
             Message::AiEvent(id, item) => {
                 let mut finished = false;
@@ -3742,9 +3582,10 @@ impl CoShell {
                 self.open_chat(id)
             }
             Message::AiRetry(id) => {
+                let mode = self.mode_of(id);
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
                 let target = crate::ui_ai::target_label(tab);
-                self.ai.retry(id, &mut tab.chat, &target, self.settings.ai_agent)
+                self.ai.retry(id, &mut tab.chat, &target, mode, tab.next_seq)
             }
             Message::AiSuggest(id, text, attach) => {
                 if attach {
@@ -3773,7 +3614,12 @@ impl CoShell {
                 Task::none()
             }
             Message::AiCopy(text) => iced::clipboard::write(text),
-            Message::AgentDone(id, r) => self.agent_done(id, r),
+            Message::AgentDone(id, r) => {
+                let next = self.agent_done(id, r);
+                // The dock is the question dock again, if that is what was open.
+                let focus = if self.ask.as_ref().is_some_and(|(t, _)| *t == id) { self.agent_focus(id) } else { Task::none() };
+                Task::batch([next, focus])
+            }
             Message::AgentSend(id) => self.agent_send(id),
             Message::AgentToggle(id, i, j) => {
                 if let Some(e) = self.chat_mut(id).and_then(|c| c.turns.get_mut(i)).and_then(|t| t.execs.get_mut(j)) {
@@ -3781,10 +3627,42 @@ impl CoShell {
                 }
                 Task::none()
             }
-            Message::AiAutoRun => {
-                self.settings.ai_agent = !self.settings.ai_agent;
+            Message::AiMode(id, mode) => {
+                match mode {
+                    assist::Agent::Off => {
+                        // Off is for the whole app: no tab keeps a full allow that would come back
+                        // unseen when the assistant is switched on again.
+                        self.settings.ai_agent = false;
+                        self.tabs.iter_mut().for_each(|t| t.full_allow = false);
+                    }
+                    assist::Agent::ReadOnly => {
+                        self.settings.ai_agent = true;
+                        if let Some(t) = self.tab_mut(id) {
+                            t.full_allow = false;
+                        }
+                    }
+                    // Never on a production server; anywhere else only after the risks were read.
+                    assist::Agent::Full => {
+                        if self.tabs.iter().any(|t| t.id == id && t.env != Env::Prod && !t.full_allow) {
+                            self.full_confirm = Some(id);
+                        }
+                        return Task::none();
+                    }
+                }
                 self.state_dirty = true;
                 Task::none()
+            }
+            Message::FullAllowConfirm => {
+                if let Some(t) = self.full_confirm.take().and_then(|id| self.tab_mut(id)).filter(|t| t.env != Env::Prod) {
+                    t.full_allow = true;
+                    self.settings.ai_agent = true;
+                    self.state_dirty = true;
+                }
+                self.focus_terminal()
+            }
+            Message::FullAllowCancel => {
+                self.full_confirm = None;
+                self.focus_terminal()
             }
             Message::AiRun(id, index, cmd) => {
                 let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
@@ -3960,8 +3838,7 @@ impl CoShell {
         };
         // The light is always alive: every frame while the conversation is on screen (or on
         // its way in or out), and at an easier pace for the small orbs the rest of the time.
-        let leaving = self.chat_outro().is_some_and(|(id, _)| Some(id) == self.active);
-        let wave = if chat_shown || self.chat_intro() < 1.0 || leaving {
+        let wave = if chat_shown || self.chat_intro() < 1.0 {
             iced::window::frames().map(|_| Message::WaveTick)
         } else {
             iced::time::every(WAVE_TICK).map(|_| Message::WaveTick)
@@ -3970,17 +3847,15 @@ impl CoShell {
         let files_moving = self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Files && self.active_tab().is_some_and(|t| t.files.animating());
         let servers = self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Servers;
         let servers_moving = servers && (self.servers_intro().is_some() || self.group_fold.as_ref().is_some_and(|(g, ..)| self.group_folding(g).is_some()));
-        // The bars glide to a new reading.
-        let gliding = self.settings.sidebar_open && self.active_tab().is_some_and(|t| t.trend.glide() < 1.0);
         // A connected or connecting server's dot keeps pulsing while the list is on screen.
         let pulsing = servers && self.tabs.iter().any(|t| t.alias.is_some() && !t.exited && matches!(t.phase, Phase::Live(_) | Phase::Connecting));
         // Connecting: the route's light runs. Just ended: the banner slides in.
         let connecting = self.active_tab().is_some_and(|t| matches!(t.phase, Phase::Connecting));
         let ending = self.active_tab().and_then(|t| t.exited_at).is_some_and(|at| at.elapsed() < crate::ui::BANNER_IN);
-        let motion = if self.aside_moving() || self.snippets_intro().is_some() || self.flight_progress().is_some() || files_moving || servers_moving || gliding || connecting || ending {
+        let motion = if files_moving || servers_moving || connecting || ending {
             iced::window::frames().map(|_| Message::Tick)
-        } else if self.snippet_hover.is_some() || (servers && self.host_hover.is_some()) || pulsing {
-            iced::time::every(SNIPPET_GLOW_TICK).map(|_| Message::Tick)
+        } else if (servers && self.host_hover.is_some()) || pulsing {
+            iced::time::every(CARD_GLOW_TICK).map(|_| Message::Tick)
         } else {
             Subscription::none()
         };
@@ -4085,8 +3960,8 @@ pub struct ScreenRun {
 }
 
 /// Watch the terminal until `cmd` (typed at `prompt`) is done: its output has stopped
-/// changing and a prompt is back. Gives up at `AGENT_TIMEOUT` with what is on screen so far.
-pub(crate) async fn watch_screen(term: coshell_term::SharedTerm, prompt: String, cmd: String) -> Result<ScreenRun, String> {
+/// changing and a prompt is back. Gives up at `timeout` with what is on screen so far.
+pub(crate) async fn watch_screen(term: coshell_term::SharedTerm, prompt: String, cmd: String, timeout: Duration) -> Result<ScreenRun, String> {
     let start = std::time::Instant::now();
     let mut last: Option<String> = None;
     loop {
@@ -4096,8 +3971,13 @@ pub(crate) async fn watch_screen(term: coshell_term::SharedTerm, prompt: String,
             // Same result twice in a row: it is not still printing.
             Some((text, true)) if last.as_deref() == Some(text.as_str()) => return Ok(ScreenRun { text, finished: true }),
             Some((text, true)) => last = Some(text),
-            Some((text, false)) if start.elapsed() >= AGENT_TIMEOUT => return Ok(ScreenRun { text, finished: false }),
-            None if start.elapsed() >= AGENT_TIMEOUT => return Err(tr("터미널에서 명령을 찾지 못했습니다").into()),
+            Some((text, false)) if start.elapsed() >= timeout => return Ok(ScreenRun { text, finished: false }),
+            None if start.elapsed() >= timeout => return Err(tr("터미널에서 명령을 찾지 못했습니다").into()),
+            // Its echo is nowhere (it cleared the screen, or printed more than is watched) and the
+            // shell is waiting again: it is over, and nothing more will be read of it.
+            None if start.elapsed() >= AGENT_LOST && lines.last().is_some_and(|l| assist::looks_like_prompt(l)) => {
+                return Err(tr("터미널에서 명령을 찾지 못했습니다").into());
+            }
             _ => last = None,
         }
     }

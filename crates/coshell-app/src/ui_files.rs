@@ -146,12 +146,9 @@ fn centered<'a>(content: impl Into<El<'a>>) -> El<'a> {
 }
 
 pub fn panel(app: &CoShell) -> El<'_> {
-    let Some(tab) = app.active_tab().filter(|_| !app.host_view) else {
+    let Some(tab) = app.active_tab().filter(|t| !app.host_view && !t.is_local()) else {
         return centered(muted(tr("SSH 서버에 접속하면 파일을 볼 수 있습니다")));
     };
-    if tab.is_local() {
-        return centered(muted(tr("로컬 셸에는 파일 패널이 없습니다. SSH 탭에서 사용하세요.")));
-    }
     let f = &tab.files;
     let id = tab.id;
     match &f.link {

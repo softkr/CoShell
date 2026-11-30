@@ -24,18 +24,7 @@ pub const ATTACH_LINES_STEP: usize = 10;
 pub const SIDEBAR_W_DEFAULT: f32 = 256.0;
 pub const SIDEBAR_W_MIN: f32 = 210.0;
 pub const SIDEBAR_W_MAX: f32 = 380.0;
-/// The AI conversation's width, as a part of the terminal's: three fifths at first, then the
-/// part its sides are dragged to, whatever the window's size.
-pub const CHAT_PART_DEFAULT: f32 = 0.6;
-/// Narrowest the conversation is dragged to (px), and the parts it is kept between.
-pub const CHAT_W_MIN: f32 = 420.0;
-pub const CHAT_PART_MIN: f32 = 0.2;
-pub const CHAT_PART_MAX: f32 = 1.0;
 const FONT_FAMILY_MAX_CHARS: usize = 64;
-pub const SNIPPETS_MAX: usize = 200;
-const SNIPPET_TITLE_MAX_CHARS: usize = 60;
-const SNIPPET_CATEGORY_MAX_CHARS: usize = 20;
-const SNIPPET_CMD_MAX_CHARS: usize = 2000;
 const WINDOW_DEFAULT: (f32, f32) = (1200.0, 760.0);
 const WINDOW_MIN: (f32, f32) = (640.0, 400.0);
 const WINDOW_MAX: (f32, f32) = (8192.0, 8192.0);
@@ -108,32 +97,6 @@ impl CursorKind {
     }
 }
 
-/// A saved command: typed into the terminal, optionally with Enter.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Snippet {
-    pub title: String,
-    pub category: String,
-    pub cmd: String,
-}
-
-/// `s` trimmed, on one line and at most `max` characters.
-fn one_line(s: &str, max: usize) -> String {
-    s.trim().chars().filter(|c| !c.is_control()).take(max).collect()
-}
-
-impl Snippet {
-    /// Trimmed, single-line and bounded; `None` without a name or a command.
-    pub fn sanitize(&self) -> Option<Self> {
-        let s = Self {
-            title: one_line(&self.title, SNIPPET_TITLE_MAX_CHARS),
-            category: one_line(&self.category, SNIPPET_CATEGORY_MAX_CHARS),
-            cmd: one_line(&self.cmd, SNIPPET_CMD_MAX_CHARS),
-        };
-        (!s.title.is_empty() && !s.cmd.is_empty()).then_some(s)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowSize {
     pub width: f32,
@@ -167,16 +130,11 @@ pub struct Settings {
     /// Remembered state: the server sidebar on the left.
     pub sidebar_open: bool,
     pub sidebar_width: f32,
-    /// The part of the terminal's width the AI conversation takes, once its sides have been
-    /// dragged; `None`: three fifths.
-    pub chat_part: Option<f32>,
     /// Remembered state: the status bar at the bottom.
     pub statusbar_open: bool,
     /// Show commands and their output as blocks (the raw terminal for full-screen programs).
     pub block_view: bool,
     pub window: WindowSize,
-    /// Sidebar snippets; `None` = the built-in set.
-    pub snippets: Option<Vec<Snippet>>,
 }
 
 impl Default for Settings {
@@ -195,10 +153,8 @@ impl Default for Settings {
             sidebar_open: true,
             statusbar_open: true,
             sidebar_width: SIDEBAR_W_DEFAULT,
-            chat_part: None,
             block_view: true,
             window: WindowSize::default(),
-            snippets: None,
         }
     }
 }
@@ -222,10 +178,8 @@ impl Settings {
         self.scrollback = self.scrollback.clamp(SCROLLBACK_MIN, SCROLLBACK_MAX);
         self.ai_attach_lines = self.ai_attach_lines.clamp(ATTACH_LINES_MIN, ATTACH_LINES_MAX);
         self.sidebar_width = clamp_or(self.sidebar_width, SIDEBAR_W_MIN, SIDEBAR_W_MAX, SIDEBAR_W_DEFAULT);
-        self.chat_part = self.chat_part.filter(|p| p.is_finite()).map(|p| p.clamp(CHAT_PART_MIN, CHAT_PART_MAX));
         self.window.width = clamp_or(self.window.width, WINDOW_MIN.0, WINDOW_MAX.0, WINDOW_DEFAULT.0);
         self.window.height = clamp_or(self.window.height, WINDOW_MIN.1, WINDOW_MAX.1, WINDOW_DEFAULT.1);
-        self.snippets = self.snippets.map(|v| v.iter().filter_map(Snippet::sanitize).take(SNIPPETS_MAX).collect());
         self
     }
 
@@ -287,24 +241,6 @@ mod tests {
         assert_eq!(s.scrollback, SCROLLBACK_MIN);
         assert_eq!(s.ai_attach_lines, ATTACH_LINES_MAX);
         assert_eq!((s.window.width, s.window.height), (WINDOW_DEFAULT.0, WINDOW_MIN.1));
-    }
-
-    #[test]
-    fn snippets_round_trip_and_are_sanitized() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.toml");
-        let sn = Snippet { title: "disk".into(), category: "diag".into(), cmd: "df -h".into() };
-        let s = Settings { snippets: Some(vec![sn.clone()]), ..Settings::default() };
-        s.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).unwrap(), s);
-        // An emptied list stays empty instead of bringing the built-ins back.
-        let none = Settings { snippets: Some(Vec::new()), ..Settings::default() };
-        none.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).unwrap().snippets, Some(Vec::new()));
-        // Hand-edited: control characters go, entries without a command are dropped.
-        std::fs::write(&path, "[[snippets]]\ntitle = \"  a\\u0007 \"\ncmd = \"ls\\nrm -rf x\"\n[[snippets]]\ntitle = \"no command\"\n").unwrap();
-        let got = Settings::load(&path).unwrap().snippets.unwrap();
-        assert_eq!(got, vec![Snippet { title: "a".into(), category: String::new(), cmd: "lsrm -rf x".into() }]);
     }
 
     #[test]

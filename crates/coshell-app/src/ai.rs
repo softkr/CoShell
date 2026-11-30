@@ -34,6 +34,9 @@ pub struct Turn {
     pub execs: Vec<Exec>,
     /// A command result fed back to the model: sent, but not shown as a bubble.
     pub hidden: bool,
+    /// The number the tab's next command would get when this was said: where it sits among
+    /// the terminal's blocks (`stream::order`).
+    pub anchor: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +60,8 @@ pub struct Exec {
     pub open: bool,
     /// Run with ▶ by the user (otherwise by the assistant).
     pub manual: bool,
+    /// The number of its command in the terminal (`blocks::Meta::seq`); `None`: never typed.
+    pub seq: Option<u64>,
 }
 
 pub struct Chat {
@@ -91,6 +96,11 @@ impl Chat {
                 e.state = ExecState::Failed(tr("중지했습니다").into());
             }
         }
+    }
+
+    /// A command the assistant (or ▶) typed is still running in the terminal.
+    pub fn running_exec(&self) -> bool {
+        self.turns.iter().any(|t| t.execs.iter().any(|e| e.state == ExecState::Running))
     }
 
     /// Commands the assistant ran since the user last spoke.
@@ -239,16 +249,16 @@ impl Ai {
     }
 
     /// Send the draft (+ attachment) and start streaming the answer.
-    pub fn send(&self, tab: TabId, chat: &mut Chat, target: &str, agent: bool) -> Task<Message> {
-        match self.begin(chat, target) {
-            Some((profile, key)) => self.stream(tab, chat, target, agent, profile, key),
+    pub fn send(&self, tab: TabId, chat: &mut Chat, target: &str, agent: assist::Agent, anchor: u64) -> Task<Message> {
+        match self.begin(chat, target, anchor) {
+            Some((profile, key)) => self.stream(tab, chat, target, agent, profile, key, anchor),
             None => Task::none(),
         }
     }
 
     /// Validate and record the user's turn. `None` = nothing to send (or an
     /// error was put on the chat).
-    pub fn begin(&self, chat: &mut Chat, target: &str) -> Option<(Profile, Option<String>)> {
+    pub fn begin(&self, chat: &mut Chat, target: &str, anchor: u64) -> Option<(Profile, Option<String>)> {
         if chat.is_streaming() {
             return None;
         }
@@ -278,12 +288,13 @@ impl Ai {
             stopped: false,
             execs: Vec::new(),
             hidden: false,
+            anchor,
         });
         Some((profile, key))
     }
 
     /// Conversation so far as a provider request.
-    pub fn request(chat: &Chat, target: &str, agent: bool) -> ChatRequest {
+    pub fn request(chat: &Chat, target: &str, agent: assist::Agent) -> ChatRequest {
         ChatRequest {
             system: assist::system_prompt(target, agent),
             messages: chat
@@ -297,7 +308,8 @@ impl Ai {
     }
 
     /// (Re)stream an answer for the conversation so far.
-    pub fn stream(&self, tab: TabId, chat: &mut Chat, target: &str, agent: bool, profile: Profile, key: Option<String>) -> Task<Message> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn stream(&self, tab: TabId, chat: &mut Chat, target: &str, agent: assist::Agent, profile: Profile, key: Option<String>, anchor: u64) -> Task<Message> {
         let req = Self::request(chat, target, agent);
         chat.turns.push(Turn {
             role: Role::Assistant,
@@ -307,20 +319,21 @@ impl Ai {
             stopped: false,
             execs: Vec::new(),
             hidden: false,
+            anchor,
         });
         let (task, handle) = Task::run(self.client.stream(&profile, key, &req), move |item| Message::AiEvent(tab, item)).abortable();
         chat.streaming = Some(handle);
         task
     }
 
-    pub fn retry(&self, tab: TabId, chat: &mut Chat, target: &str, agent: bool) -> Task<Message> {
+    pub fn retry(&self, tab: TabId, chat: &mut Chat, target: &str, agent: assist::Agent, anchor: u64) -> Task<Message> {
         if chat.is_streaming() || chat.turns.last().is_none_or(|t| t.role != Role::User) {
             return Task::none();
         }
         let profile = self.active().clone();
         let key = self.key(&profile);
         chat.error = None;
-        self.stream(tab, chat, target, agent, profile, key)
+        self.stream(tab, chat, target, agent, profile, key, anchor)
     }
 
     // ------------------------------------------------------------ settings

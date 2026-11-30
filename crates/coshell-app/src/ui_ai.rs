@@ -10,7 +10,7 @@ use iced::{Alignment, Background, Border, Color, Font, Length, Padding};
 
 use crate::ai::{Exec, ExecState, Settings, Turn};
 use crate::app::{CoShell, Message, Phase, Tab, TabId};
-use crate::assist::{self, Risk, Segment};
+use crate::assist::{self, Agent, Risk, Segment};
 use crate::theme::{self, alpha};
 use crate::icons::{CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, COPY, PAPERCLIP, PENCIL, PLUS, X};
 use crate::selectable::Selectable;
@@ -88,33 +88,54 @@ fn profile_pick(app: &CoShell) -> El<'_> {
     tip(profile, tf("모델: {0}", &[&active.model]), iced::widget::tooltip::Position::Top)
 }
 
-/// The chat sheet's tools, under the conversation: what the assistant may read
+/// The mode picker in the question dock's tools, found on screen by tests.
+pub const MODE_PICK: &str = "ai-mode";
+
+/// The modes on offer in `tab`: a production server has no full allow.
+pub(crate) fn agent_choices(tab: &Tab) -> Vec<Agent> {
+    let mut all = vec![Agent::Off, Agent::ReadOnly];
+    if tab.env != crate::hosts::Env::Prod {
+        all.push(Agent::Full);
+    }
+    all
+}
+
+impl std::fmt::Display for Agent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Agent::Off => tr("끔"),
+            Agent::ReadOnly => tr("조회만"),
+            Agent::Full => tr("완전 허용"),
+        })
+    }
+}
+
+/// The question dock's tools, under it: what the assistant may read
 /// (the terminal itself, an attached piece of output) and which profile answers.
-pub(crate) fn sheet_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
+pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
     let id = tab.id;
-    // "Context link": the assistant reads the terminal itself (runs read-only commands and sees their output).
-    let context = iced::widget::checkbox(app.settings.ai_agent)
-        .label(tr("컨텍스트 연동"))
-        .on_toggle(|_| Message::AiAutoRun)
-        .size(12)
-        .spacing(6)
-        .text_size(11)
-        .style(|_, st| {
-            let on = matches!(st, iced::widget::checkbox::Status::Active { is_checked: true } | iced::widget::checkbox::Status::Hovered { is_checked: true });
-            iced::widget::checkbox::Style {
-                background: Background::Color(if on { theme::ACCENT } else { theme::BG_0 }),
-                icon_color: theme::ON_ACCENT,
-                border: Border { color: if on { theme::ACCENT } else { theme::LINE_2 }, width: 1.0, radius: 3.0.into() },
-                text_color: Some(theme::TEXT_2),
-            }
-        });
-    let mut tools = row![tip(
-        context,
-        tr("켜면 AI가 조회 명령을 직접 실행하고 결과를 읽어 답합니다 (변경·위험 명령은 ▶로 직접)"),
-        iced::widget::tooltip::Position::Top
-    )]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    // How much the assistant may do by itself here: nothing, look, or (this tab only) change things too.
+    let mode = app.agent_mode(tab);
+    let full = mode == Agent::Full;
+    let picker = pick_list(agent_choices(tab), Some(mode), move |m: Agent| Message::AiMode(id, m))
+        .text_size(10.5)
+        .padding([2, 8])
+        .handle(pick_list::Handle::None)
+        .style(move |_, st| pick_list::Style {
+            text_color: if full { theme::WARN } else { theme::TEXT_2 },
+            placeholder_color: theme::TEXT_3,
+            handle_color: theme::TEXT_2,
+            background: Background::Color(if matches!(st, pick_list::Status::Hovered | pick_list::Status::Opened { .. }) { theme::BG_3 } else { theme::BG_2 }),
+            border: Border { color: if full { alpha(theme::WARN, 0.6) } else { theme::LINE }, width: 1.0, radius: crate::ui::R_PILL.into() },
+        })
+        .menu_style(crate::ui::menu_style);
+    let hint = match (mode, tab.env == crate::hosts::Env::Prod) {
+        (Agent::Off, _) => tr("AI는 명령을 제안만 합니다 (실행은 ▶로 직접)"),
+        (Agent::ReadOnly, true) => tr("AI가 조회 명령을 직접 실행합니다 · 운영 서버에서는 완전 허용을 쓸 수 없습니다"),
+        (Agent::ReadOnly, false) => tr("AI가 조회 명령을 직접 실행하고 결과를 읽어 답합니다 (변경·위험 명령은 ▶로 직접)"),
+        (Agent::Full, _) => tr("AI가 변경·삭제 명령까지 스스로 실행합니다 (이 탭만)"),
+    };
+    let mut tools = row![container(tip(picker, hint, iced::widget::tooltip::Position::Top)).id(iced::widget::Id::new(MODE_PICK))].spacing(8).align_y(Alignment::Center);
     tools = tools.push(match &tab.chat.attachment {
         Some(a) => {
             let masked = if a.secrets > 0 { tf(" · 마스킹 {0}", &[&a.secrets]) } else { String::new() };
@@ -128,126 +149,113 @@ pub(crate) fn sheet_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
         None => icon_btn(&PAPERCLIP, tr("터미널 출력을 AI 질문에 첨부"), Btn::Ghost, Some(Message::AiAttach(id))),
     });
     tools = tools.push(Space::new().width(Length::Fill)).push(profile_pick(app));
-    container(tools).padding(Padding { top: 6.0, right: 14.0, bottom: 6.0, left: 16.0 }).into()
+    container(tools).padding(Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 14.0 }).into()
 }
 
 
 
-/// Space between turns.
-const TURN_GAP: f32 = 16.0;
+/// Widest the welcome's suggestions get.
+pub(crate) const WELCOME_W: f32 = 420.0;
 
-/// Widest the welcome's suggestions get in the chat sheet.
-const SHEET_WELCOME_W: f32 = 420.0;
-
-/// The chat sheet's conversation: as tall as what was said, up to `max_height`.
-/// `face`: the welcome's expression; `fold`: seconds into the working reply's fold cycle.
-pub(crate) fn sheet_conversation(tab: &Tab, guard: bool, fold: f32, max_height: f32) -> El<'_> {
-    match turns(tab, guard, fold) {
-        Some(col) => container(crate::ui::scroll(col).anchor_bottom()).max_height(max_height).into(),
-        None => container(container(welcome(tab)).max_width(SHEET_WELCOME_W)).center_x(Length::Fill).into(),
-    }
-}
-
-/// The turns so far, or `None` before the first question: each question in a box of its
-/// own, and under it the reply as a timeline, a dot per step on one thin line: what it said
-/// (grey), each command it ran (green done, red failed, blue running), each it suggests (amber:
-/// yours to run) and what it is doing now.
-fn turns(tab: &Tab, guard: bool, fold: f32) -> Option<iced::widget::Column<'_, Message>> {
+/// The conversation as pieces of the terminal's stream, each with its anchor (`stream::order`
+/// puts them between the blocks): every question in a box, what the assistant said, each
+/// command it suggests, and what it is doing now. A command it ran is the terminal's own
+/// block; only when that block is not on screen (`visible` says no) does its saved result
+/// stand in for it.
+pub(crate) fn pieces<'a>(tab: &'a Tab, guard: bool, fold: f32, visible: &dyn Fn(u64) -> bool) -> Vec<(u64, El<'a>)> {
     let chat = &tab.chat;
-    if chat.turns.is_empty() && chat.error.is_none() {
-        return None;
-    }
-    // A command result fed back to the model is hidden: it shows on the command itself.
-    let shown: Vec<usize> = (0..chat.turns.len()).filter(|&i| !chat.turns[i].hidden).collect();
-    let newest = shown.iter().rev().copied().find(|&i| chat.turns[i].role == Role::Assistant);
-    // The steps in order; a question breaks the line.
-    let mut items: Vec<(Option<Node>, El<'_>)> = Vec::new();
-    for &i in &shown {
-        let t = &chat.turns[i];
+    let newest = chat.turns.iter().rposition(|t| !t.hidden && t.role == Role::Assistant);
+    let mut out = Vec::new();
+    for (i, t) in chat.turns.iter().enumerate().filter(|(_, t)| !t.hidden) {
         match t.role {
-            Role::User => items.push((None, user_turn(t))),
+            Role::User => out.push((t.anchor, user_turn(t))),
             Role::Assistant => {
                 let working = newest == Some(i) && chat.is_streaming();
-                items.extend(reply_steps(tab, i, t, working.then_some(fold), guard));
+                reply_pieces(tab, i, t, working.then_some(fold), guard, visible, &mut out);
             }
         }
     }
     if let Some(e) = &chat.error {
-        items.push((Some(Node::still(theme::ERR)), error_card(tab.id, e)));
+        out.push((tab.next_seq, error_card(tab.id, e)));
     }
-    let nodes: Vec<bool> = items.iter().map(|(node, _)| node.is_some()).collect();
-    let n = items.len();
-    let mut col = column![].padding(Padding { top: 16.0, right: 16.0, bottom: 16.0, left: 12.0 });
-    for (k, (node, content)) in items.into_iter().enumerate() {
-        let up = k > 0 && nodes[k - 1];
-        let down = k + 1 < n && nodes[k + 1];
-        let gap = Space::new().height(if k + 1 == n { 0.0 } else if node.is_some() && down { STEP_GAP } else { TURN_GAP });
-        col = col.push(match node {
-            Some(node) => {
-                let line = iced::widget::canvas(Line { node, up, down }).width(LINE_W).height(Length::Fill);
-                El::from(row![line, column![content, gap].width(Length::Fill)].spacing(10))
+    out
+}
+
+/// A reply's pieces, in the order it gave them. Text before a command it ran sits before that
+/// command's block, text after it after.
+fn reply_pieces<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32>, guard: bool, visible: &dyn Fn(u64) -> bool, out: &mut Vec<(u64, El<'a>)>) {
+    let mut at = t.anchor;
+    let mut said: Vec<String> = Vec::new();
+    let flush = |said: &mut Vec<String>, at: u64, out: &mut Vec<(u64, El<'a>)>| {
+        if !said.is_empty() {
+            out.push((at, said_piece(prose(&said.join("\n\n")))));
+            said.clear();
+        }
+    };
+    for seg in assist::segments(&t.text) {
+        match seg {
+            Segment::Text(s) => {
+                if !s.trim().is_empty() {
+                    said.push(s);
+                }
             }
-            None => column![content, gap].into(),
-        });
+            Segment::Code { lang, code, closed } => {
+                let cmd = assist::command_text(&code);
+                match t.execs.iter().enumerate().rev().find(|(_, e)| e.cmd == cmd) {
+                    Some((j, e)) => {
+                        let here = e.seq.unwrap_or(at);
+                        flush(&mut said, here, out);
+                        if !e.seq.is_some_and(visible) {
+                            out.push((here, exec_panel(tab, index, j, e)));
+                        } else if let Some(wait) = waiting_row(tab, e) {
+                            out.push((here + 1, wait));
+                        }
+                        at = e.seq.map_or(at, |s| s + 1);
+                    }
+                    None => {
+                        flush(&mut said, at, out);
+                        out.push((at, command_card(tab, index, lang, code, closed, guard)));
+                    }
+                }
+            }
+        }
     }
-    Some(col)
-}
-
-/// Space between the steps of a reply, and around a question.
-const STEP_GAP: f32 = 14.0;
-/// The timeline's column, and how far down a step its dot sits (level with its first line).
-const LINE_W: f32 = 14.0;
-const DOT_Y: f32 = 11.0;
-const DOT_R: f32 = 3.5;
-
-/// A step's dot: its colour, and the moment of its pulse while it is going on.
-#[derive(Clone, Copy)]
-struct Node {
-    colour: Color,
-    pulse: Option<f32>,
-}
-
-impl Node {
-    fn still(colour: Color) -> Self {
-        Self { colour, pulse: None }
+    flush(&mut said, at, out);
+    if t.stopped {
+        out.push((at, said_piece(muted(tr("응답을 중지했습니다")))));
     }
-}
-
-/// A step's piece of the timeline: the line through it (joined to the steps above and below)
-/// and its dot, which sends out a ring while the step is going on.
-struct Line {
-    node: Node,
-    up: bool,
-    down: bool,
-}
-
-impl iced::widget::canvas::Program<Message> for Line {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::Point;
-        use iced::widget::canvas::{Frame, Path, Stroke};
-        let mut frame = Frame::new(renderer, bounds.size());
-        let x = (bounds.width / 2.0).round() + 0.5;
-        let rule = Stroke::default().with_width(1.0).with_color(theme::LINE_2);
-        if self.up {
-            frame.stroke(&Path::line(Point::new(x, 0.0), Point::new(x, DOT_Y - DOT_R - 3.0)), rule);
-        }
-        if self.down {
-            frame.stroke(&Path::line(Point::new(x, DOT_Y + DOT_R + 3.0), Point::new(x, bounds.height)), rule);
-        }
-        let c = Point::new(x, DOT_Y);
-        if let Some(t) = self.node.pulse {
-            let ring = (t / STEP_PULSE).fract();
-            frame.stroke(&Path::circle(c, DOT_R + 5.0 * ring), Stroke::default().with_width(1.2).with_color(alpha(self.node.colour, 0.7 * (1.0 - ring))));
-        }
-        frame.fill(&Path::circle(c, DOT_R), self.node.colour);
-        vec![frame.into_geometry()]
+    if let Some(fold) = working {
+        out.push((at, said_piece(working_label(t, fold))));
     }
 }
 
-/// How often a step that is going on sends out a ring (s).
-const STEP_PULSE: f32 = 1.2;
+/// Something the assistant says in the stream: its small face, then the words.
+fn said_piece<'a>(content: El<'a>) -> El<'a> {
+    row![container(crate::ui::face(8.0, crate::ui::Face::STILL)).padding(Padding { top: 6.0, right: 0.0, bottom: 0.0, left: 2.0 }), container(content).width(Length::Fill)]
+        .spacing(10)
+        .into()
+}
+
+/// On a production server a result waits for a look before it goes to the model.
+fn waiting_row<'a>(tab: &'a Tab, e: &Exec) -> Option<El<'a>> {
+    let waiting = tab.env == crate::hosts::Env::Prod && !e.sent && matches!(e.state, ExecState::Done { .. } | ExecState::Failed(_));
+    waiting.then(|| {
+        row![
+            muted(tr("운영 서버라 결과를 AI에 보내기 전에 확인합니다")),
+            Space::new().width(Length::Fill),
+            btn(tr("AI에 보내기"), Btn::Primary, (!tab.chat.is_streaming()).then_some(Message::AgentSend(tab.id))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    })
+}
+
+/// What the assistant is doing in `tab` right now, if anything (for the strip over the dock).
+pub(crate) fn working_now<'a>(tab: &Tab, fold: f32) -> Option<El<'a>> {
+    let t = tab.chat.turns.iter().rev().find(|t| !t.hidden && t.role == Role::Assistant)?;
+    tab.chat.is_streaming().then(|| working_label(t, fold))
+}
 
 /// What the working reply is doing, with dots that count up as the fold turns.
 fn working_label<'a>(t: &Turn, fold: f32) -> El<'a> {
@@ -281,7 +289,7 @@ fn ai_tile<'a>() -> El<'a> {
 /// How long each of the working label's dots lasts.
 const WORKING_DOT_SECS: f32 = 0.45;
 
-fn welcome(tab: &Tab) -> El<'_> {
+pub(crate) fn welcome(tab: &Tab) -> El<'_> {
     let id = tab.id;
     let suggestions: &[(&str, bool)] = if tab.is_local() {
         &[(tr("마지막 출력에서 문제를 찾아줘"), true), (tr("이 폴더에서 용량 큰 파일 찾는 명령"), false)]
@@ -568,17 +576,8 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill).padding([8, 12]);
     let panel = container(column![input, crate::ui::rule(true), output]).width(Length::Fill).clip(true).style(cmd_card_style(theme::LINE));
     let mut col = column![head, panel].spacing(8);
-    let waiting = tab.env == crate::hosts::Env::Prod && !e.sent && matches!(e.state, ExecState::Done { .. } | ExecState::Failed(_));
-    if waiting {
-        col = col.push(
-            row![
-                muted(tr("운영 서버라 결과를 AI에 보내기 전에 확인합니다")),
-                Space::new().width(Length::Fill),
-                btn(tr("AI에 보내기"), Btn::Primary, (!tab.chat.is_streaming()).then_some(Message::AgentSend(tab.id))),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+    if let Some(wait) = waiting_row(tab, e) {
+        col = col.push(wait);
     }
     col.into()
 }
@@ -587,59 +586,6 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
 const IO_LABEL_W: f32 = 40.0;
 const OUT_PREVIEW: usize = 6;
 
-/// A reply's steps: what it says, then each of its commands (run or suggested), in the order
-/// it gave them; while it is being worked on (`working`: seconds into the cycle), what it is
-/// doing last.
-fn reply_steps<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32>, guard: bool) -> Vec<(Option<Node>, El<'a>)> {
-    let mut steps: Vec<(Option<Node>, El<'a>)> = Vec::new();
-    let mut said: Vec<String> = Vec::new();
-    let flush = |said: &mut Vec<String>, steps: &mut Vec<(Option<Node>, El<'a>)>| {
-        if !said.is_empty() {
-            steps.push((Some(Node::still(theme::SLATE_300)), prose(&said.join("\n\n"))));
-            said.clear();
-        }
-    };
-    for seg in assist::segments(&t.text) {
-        match seg {
-            Segment::Text(s) => {
-                if !s.trim().is_empty() {
-                    said.push(s);
-                }
-            }
-            Segment::Code { lang, code, closed } => {
-                flush(&mut said, &mut steps);
-                // A command that was run shows its run (the latest) instead of a ▶ card.
-                let cmd = assist::command_text(&code);
-                steps.push(match t.execs.iter().enumerate().rev().find(|(_, e)| e.cmd == cmd) {
-                    Some((j, e)) => (Some(exec_node(e, working)), exec_panel(tab, index, j, e)),
-                    None => (Some(Node::still(theme::WARN)), command_card(tab, index, lang, code, closed, guard)),
-                });
-            }
-        }
-    }
-    flush(&mut said, &mut steps);
-    if t.stopped {
-        steps.push((Some(Node::still(theme::TEXT_3)), muted(tr("응답을 중지했습니다"))));
-    }
-    if let Some(fold) = working {
-        steps.push((Some(Node { colour: theme::INFO, pulse: Some(fold) }), working_label(t, fold)));
-    }
-    steps
-}
-
-/// A command's dot: blue and pulsing while it runs, green once it is done, amber when it ended
-/// badly, red when it could not run.
-fn exec_node(e: &Exec, working: Option<f32>) -> Node {
-    match &e.state {
-        ExecState::Running => Node { colour: theme::INFO, pulse: Some(working.unwrap_or(0.0)) },
-        ExecState::Done { exit: Some(0) | None, .. } => Node::still(theme::OK),
-        ExecState::Done { .. } => Node::still(theme::WARN),
-        ExecState::Failed(_) => Node::still(theme::ERR),
-        ExecState::Typed => Node::still(theme::TEXT_3),
-    }
-}
-
-/// 주의 / 위험 tag on a command card (read-only commands get none).
 fn risk_badge<'a>(r: Risk) -> El<'a> {
     let (c, label) = match r {
         Risk::Low => return Space::new().into(),
@@ -802,7 +748,7 @@ fn error_card<'a>(id: TabId, e: &'a str) -> El<'a> {
     .into()
 }
 
-/// One card: optional attachment, the text box, then `Return ↵ 전송 · ☑ 컨텍스트 연동 · send`.
+/// One card: optional attachment, the text box, then `Return ↵ 전송 · send`.
 // ------------------------------------------------------------------ settings
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

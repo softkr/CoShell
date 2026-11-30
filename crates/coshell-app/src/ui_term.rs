@@ -7,7 +7,7 @@ use iced::widget::text::Span;
 use iced::widget::{Space, button, column, container, mouse_area, row, span, text, text_input};
 use iced::{Alignment, Background, Border, Color, Font, Length, Padding};
 
-use crate::app::{ASK_INPUT, CoShell, Message, RUN_INPUT, SEARCH_INPUT, Tab, TabId};
+use crate::app::{ASK_INPUT, CoShell, Message, RUN_INPUT, SEARCH_INPUT, Tab};
 use crate::blocks::{self, Block, Mark, Prompt, Screen, Source};
 use crate::fonts::MONO;
 use crate::selectable::Selectable;
@@ -22,6 +22,8 @@ const TEXT: f32 = 13.0;
 const R_DOCK: f32 = 16.0;
 /// Output line height (the design's `leading-6`).
 const OUTPUT_LINE_H: f32 = 24.0;
+/// The IN / OUT labels' column on a command the assistant ran.
+const IO_LABEL_W: f32 = 40.0;
 const MONO_SEMIBOLD: Font = crate::fonts::weight(MONO, iced::font::Weight::Semibold);
 const MONO_MEDIUM: Font = crate::fonts::weight(MONO, iced::font::Weight::Medium);
 const MONO_BOLD: Font = crate::fonts::weight(MONO, iced::font::Weight::Bold);
@@ -264,9 +266,16 @@ fn block_card<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, h
             head = head.push(p);
         }
     } else {
-        head = head.push(folder_chip(&b.prompt.cwd)).push(mono(b.prompt.sym.clone(), TEXT, theme::TEXT_2));
+        head = head.push(folder_chip(&b.prompt.cwd));
+        // The assistant's command sits under the head as IN: no prompt sign left on its own.
+        if meta.is_none_or(|m| m.source != Source::Ai) {
+            head = head.push(mono(b.prompt.sym.clone(), TEXT, theme::TEXT_2));
+        }
     }
-    head = head.push(container(text(b.cmd.clone()).size(TEXT).font(MONO_MEDIUM).color(theme::SLATE_100)).width(Length::Fill));
+    // The assistant's command goes under the head as IN, what came back as OUT.
+    let by_ai = meta.is_some_and(|m| m.source == Source::Ai);
+    let cmd_text = || text(b.cmd.clone()).size(TEXT).font(MONO_MEDIUM).color(theme::SLATE_100);
+    head = head.push(if by_ai { El::from(Space::new().width(Length::Fill)) } else { container(cmd_text()).width(Length::Fill).into() });
     let mut right = row![].spacing(8).align_y(Alignment::Center);
     if let Some(m) = meta {
         let mut info = row![mono(m.time.clone(), 10.0, theme::TEXT_3), mono("·", 10.0, theme::TEXT_3)].spacing(6).align_y(Alignment::Center);
@@ -308,7 +317,15 @@ fn block_card<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, h
     right = right.push(actions);
     head = head.push(right);
     let mut col = column![head].spacing(10);
-    if !b.output.iter().all(|l| l.text.trim().is_empty()) {
+    let has_output = !b.output.iter().all(|l| l.text.trim().is_empty());
+    if by_ai {
+        // Each label sits on the first line of what it names; the command lines up with the output.
+        let label = |s: &'static str, line: f32| container(mono(s, 10.5, theme::TEXT_3)).width(IO_LABEL_W).center_y(line);
+        col = col.push(row![label("IN", 18.0), container(cmd_text()).width(Length::Fill).padding(Padding::ZERO.left(4.0))]);
+        if has_output {
+            col = col.push(row![label("OUT", OUTPUT_LINE_H), container(output_text(&b.output, query, paint)).width(Length::Fill)]);
+        }
+    } else if has_output {
         col = col.push(output_text(&b.output, query, paint));
     }
     let card = container(col).padding(16).width(Length::Fill).style(move |_| container::Style {
@@ -490,30 +507,6 @@ fn search_strip<'a>(query: &'a str, shown: usize, total: usize) -> El<'a> {
 const GLOW_W: f32 = 1.5;
 /// Where the edge's light rests while nothing is being answered.
 const GLOW_REST: f32 = 2.2;
-/// The conversation's height: this part of the window, whatever was said, so it keeps its
-/// proportions as the window changes and what the assistant runs stays in view above it.
-const SHEET_PART: f32 = 0.5;
-/// What else has to fit in the window's height besides the conversation (title and tab
-/// bars, the dock, the status bar, the orb and the sheet's tools), so in a short window the
-/// conversation gives way instead of pushing its tools out of sight.
-const SHEET_RESERVED_H: f32 = 420.0;
-
-const SHEET_R: f32 = 20.0;
-/// Space kept clear on each side of the sheet.
-const SHEET_MARGIN: f32 = 28.0;
-/// Width of the divider beside the side panel.
-const SIDE_EDGE: f32 = 4.0;
-/// Narrowest the sheet gets in a small window.
-const SHEET_MIN_W: f32 = 260.0;
-
-/// The orb over the sheet, as a face height (`ui::face`): large, so its light can be seen.
-const SHEET_ORB: f32 = 52.0;
-/// How wide (and tall) that makes it.
-const SHEET_ORB_D: f32 = SHEET_ORB * crate::ui::FACE_ASPECT;
-
-/// Height of the fade under the sheet's top edge.
-const SHEET_FADE: f32 = 22.0;
-
 /// What is left of an entrance at `progress` (0 → 1): all of it at first, easing out to nothing.
 fn settle(progress: f32) -> f32 {
     (1.0 - progress.clamp(0.0, 1.0)).powi(3)
@@ -553,6 +546,7 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
         button(container(crate::icons::tinted(&SEND, 13.0, theme::ON_ACCENT)).center(28)).padding(0).on_press(Message::AskSubmit).style(move |_, _| round(Background::Gradient(edge.into()))).into()
     };
     let r = row![
+        crate::ui::face(DOCK_FACE, app.face),
         field,
         mono(tr("Enter 질문 · Esc 닫기"), 11.0, theme::TEXT_3),
         crate::ui::tip(close, tr("대화 닫기"), iced::widget::tooltip::Position::Top),
@@ -581,130 +575,6 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
         .into()
 }
 
-/// How the conversation's sheet stands for `tab`: how far it is drawn into the dock (0: all
-/// out), and whether it is the live conversation (on its way out it takes no input). None:
-/// not on screen.
-fn sheet_motion(app: &CoShell, tab: TabId) -> Option<(f32, bool)> {
-    if app.ask.as_ref().is_some_and(|(id, _)| *id == tab) {
-        return Some((1.0 - smoother(app.chat_intro()), true));
-    }
-    app.chat_outro().filter(|(id, _)| *id == tab).map(|(_, o)| (smoother(o), false))
-}
-
-/// Still at both ends, and with no jolt as it starts or stops (its speed eases in and out too).
-fn smoother(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * t * (t * (6.0 * t - 15.0) + 10.0)
-}
-
-/// The size the conversation is asked to be: its part of the terminal's width, and its part
-/// of the window's height (less in a short window, so its tools stay in sight).
-pub fn sheet_target(app: &CoShell) -> (f32, f32) {
-    let (left, right) = chat_room(app);
-    let h = app.settings.window.height;
-    (chat_width(app.settings.chat_part, chat_span(left, right)), (h * SHEET_PART).min(h - SHEET_RESERVED_H).max(0.0))
-}
-
-/// How dark the terminal goes behind an open conversation: the AI has the stage.
-const SCRIM: f32 = 0.55;
-
-/// The shade over the terminal while its conversation is open, deepening as the sheet pours
-/// out and lifting as it goes back. It takes no clicks: the terminal is still within reach.
-pub fn scrim<'a>(app: &CoShell, tab: TabId) -> Option<El<'a>> {
-    let (sucked, _) = sheet_motion(app, tab)?;
-    // Lifted while the conversation steps aside for a command, so it can be watched.
-    let a = SCRIM * (1.0 - sucked).clamp(0.0, 1.0) * (1.0 - smoother(app.chat_aside(tab)));
-    Some(container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(Background::Color(Color { a, ..Color::BLACK })), ..Default::default() }).into())
-}
-
-/// The terminal's area across the window (left and right edge): what the conversation is
-/// centred in.
-pub fn chat_room(app: &CoShell) -> (f32, f32) {
-    let side = if app.settings.sidebar_open { app.settings.sidebar_width + SIDE_EDGE } else { 0.0 };
-    (crate::ui_sidebar::DOCK_W + side, app.settings.window.width)
-}
-
-/// How wide the conversation can get between the terminal's edges `left` and `right`.
-pub fn chat_span(left: f32, right: f32) -> f32 {
-    (right - left - 2.0 * SHEET_MARGIN).max(SHEET_MIN_W)
-}
-
-/// The conversation's width in a terminal `span` wide: the part dragged to, or three fifths
-/// until then. Always a part, so it keeps its proportion as the window changes.
-pub fn chat_width(part: Option<f32>, span: f32) -> f32 {
-    let w = span * part.unwrap_or(crate::settings::CHAT_PART_DEFAULT);
-    w.clamp(SHEET_MIN_W.min(span), span)
-}
-
-/// About how tall the sheet's tools are, with the rule and edges round them: how far the orb
-/// glides down to rest above the dock when the sheet folds into it.
-const SHEET_TOOLS_H: f32 = 50.0;
-/// How far above the sheet's bottom edge the orb rests when alone, clear of the dock.
-const SHEET_ORB_REST: f32 = 24.0;
-/// Width of the grip along each side of the conversation that widens or narrows it.
-const SHEET_GRIP: f32 = 10.0;
-/// How much of the conversation's ground is solid on frosted glass (the rest is the blurred
-/// terminal showing through), and without it.
-const SHEET_TINT_GLASS: (f32, f32) = (0.62, 0.72);
-const SHEET_TINT_SOLID: (f32, f32) = (0.9, 0.94);
-
-/// The conversation, on a sheet of dark glass over the terminal. Like a window from the
-/// Dock it pours out of the AI's face in the dock as it opens and is drawn back into it as
-/// it closes (`sucked`: how far in it is).
-fn chat_sheet<'a>(app: &'a CoShell, tab: &'a Tab, sucked: f32, live: bool) -> El<'a> {
-    // While a command the assistant typed runs, the conversation folds into the orb.
-    let aside = smoother(app.chat_aside(tab.id));
-    let live = live && aside <= 0.0;
-    // In proportion to the window, gliding to a new size rather than jumping to it.
-    let (full_w, height) = app.sheet_size();
-    let talk = crate::ui_ai::sheet_conversation(tab, app.prod_guard, app.fold, height);
-    // A conversation sits at the bottom of its room, a greeting in the middle of it.
-    let at = if tab.chat.turns.is_empty() { iced::alignment::Vertical::Center } else { iced::alignment::Vertical::Bottom };
-    let talk = container(talk).width(Length::Fill).height(height).align_y(at).clip(true);
-    // Once it has poured out, its glass comes up: the solid ground it moved on gives way.
-    let glass = if sucked <= 0.0 { app.chat_glass() } else { 0.0 };
-    let g = if crate::glass::working() { glass } else { 0.0 };
-    let tint = (SHEET_TINT_SOLID.0 + (SHEET_TINT_GLASS.0 - SHEET_TINT_SOLID.0) * g, SHEET_TINT_SOLID.1 + (SHEET_TINT_GLASS.1 - SHEET_TINT_SOLID.1) * g);
-    // What has scrolled up fades into the sheet instead of being cut at its edge.
-    let fade = container(Space::new()).width(Length::Fill).height(SHEET_FADE).style(move |_| {
-        let into_sheet = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stop(0.0, alpha(theme::BG_3, tint.0 + 0.08)).add_stop(1.0, alpha(theme::BG_3, 0.0));
-        container::Style { background: Some(Background::Gradient(into_sheet.into())), ..Default::default() }
-    });
-    // Room at the top for the lower half of the orb that floats over the sheet's edge.
-    let talk = column![Space::new().height(SHEET_ORB_D / 2.0 + 4.0), iced::widget::stack![talk, fade], crate::ui::rule(true), crate::ui_ai::sheet_tools(app, tab)];
-    // A grip down each side: dragged, the conversation widens or narrows on both sides.
-    let grip = || mouse_area(container(Space::new()).width(SHEET_GRIP).height(Length::Fill)).on_press(Message::ChatResizeStart).interaction(iced::mouse::Interaction::ResizingHorizontally);
-    let talk = iced::widget::stack![container(talk).width(full_w), row![grip(), Space::new().width(Length::Fill), grip()]];
-    let sheet = container(talk).clip(true).style(move |_| {
-        let glass = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stop(0.0, alpha(theme::BG_3, tint.0)).add_stop(1.0, alpha(theme::BG_1, tint.1));
-        container::Style {
-            background: Some(Background::Gradient(glass.into())),
-            border: Border { color: theme::LINE_2, width: 1.0, radius: SHEET_R.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.55), offset: iced::Vector::new(0.0, 16.0), blur_radius: 44.0 },
-            text_color: Some(theme::TEXT),
-            ..Default::default()
-        }
-    });
-    // Frosted: the terminal shows through it, blurred, as through macOS's glass.
-    let sheet = crate::glass::glass(sheet, SHEET_R, glass);
-    // Clicks on the sheet stay on it; around it the terminal is still within reach.
-    let sheet: El<'a> = if live { iced::widget::opaque(sheet) } else { sheet };
-    // Stepping aside, the sheet shrinks up into the orb (drawn so: nothing is laid out again,
-    // so nothing jumps), and the orb glides down to rest above the dock, alone, while the
-    // command runs.
-    let sheet: El<'a> = if aside > 0.0 {
-        let tall = SHEET_ORB_D / 2.0 + 4.0 + height + SHEET_TOOLS_H;
-        crate::motion::Shift::new(sheet, 1.0 - 0.94 * aside, iced::Vector::new(0.0, -tall / 2.0 * aside), aside < 0.999).into()
-    } else {
-        sheet
-    };
-    // The AI itself floats over the sheet's top edge, half above it.
-    let orb = container(crate::ui::face(SHEET_ORB, app.face)).center_x(Length::Fill);
-    let sheet: El<'a> = iced::widget::stack![column![Space::new().height(SHEET_ORB_D / 2.0), sheet], orb].into();
-    let sheet: El<'a> = if aside > 0.0 { crate::motion::Shift::new(sheet, 1.0, iced::Vector::new(0.0, (height + SHEET_TOOLS_H - SHEET_ORB_REST) * aside), true).into() } else { sheet };
-    crate::genie::Genie::new(sheet, sucked, FACE_SPOT, Padding { top: 24.0, right: SHEET_MARGIN, bottom: 4.0, left: SHEET_MARGIN }, live).into()
-}
-
 /// The dock, found on screen when a snippet's command flies into it.
 pub const DOCK: &str = "term-dock";
 
@@ -712,20 +582,65 @@ pub const DOCK: &str = "term-dock";
 const DOCK_PAD: Padding = Padding { top: 8.0, right: 28.0, bottom: 16.0, left: 28.0 };
 /// Height of the AI face at the dock's left.
 const DOCK_FACE: f32 = 14.0;
-/// The middle of that face, from the bottom left corner of the area above the dock: where
-/// the sheet comes from and goes back to.
-const FACE_SPOT: iced::Vector = iced::Vector::new(DOCK_PAD.left + 14.0 + DOCK_FACE * crate::ui::FACE_ASPECT / 2.0, DOCK_PAD.top + 22.0);
-
-/// The chat over a terminal that has no block view (a full-screen program is running):
-/// the sheet and the question dock along the bottom, the program still visible above.
-/// On its way out only the sheet, going back into where the dock was.
-pub fn chat_overlay<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
-    let (sucked, live) = sheet_motion(app, tab.id)?;
-    let sheet = chat_sheet(app, tab, sucked, live);
-    match app.ask.as_ref().filter(|(id, _)| *id == tab.id) {
-        Some((_, q)) => Some(column![sheet, iced::widget::opaque(container(ask_row(app, tab, q)).padding(DOCK_PAD))].into()),
-        None => Some(sheet),
+/// The conversation alone, over a terminal that has no block view (a full-screen program, block
+/// view switched off, a prompt never recognised), while its question dock is open: there is no
+/// stream of blocks to put it in. Away while a command the assistant typed runs, so that can be
+/// watched and answered in the terminal itself.
+pub fn talk_only<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
+    let (_, q) = app.ask.as_ref().filter(|(id, _)| *id == tab.id)?;
+    if app.program_has_dock(tab) {
+        return None;
     }
+    let mut col = column![].spacing(16).width(Length::Fill);
+    let pieces = crate::ui_ai::pieces(tab, app.prod_guard, app.fold, &|_| false);
+    if pieces.is_empty() {
+        col = col.push(welcome_card(tab));
+    }
+    for (_, piece) in pieces {
+        col = col.push(piece);
+    }
+    col = col.push(Space::new().height(24));
+    let body = crate::ui::scroll(container(col).padding(Padding { top: 24.0, right: 28.0, bottom: 0.0, left: 28.0 }).width(Length::Fill)).anchor_bottom().height(Length::Fill).width(Length::Fill);
+    let dock = container(ask_dock(app, tab, q)).padding(DOCK_PAD).id(iced::widget::Id::new(DOCK));
+    Some(iced::widget::opaque(container(column![body].extend(ai_strip(app, tab)).push(dock)).width(Length::Fill).height(Length::Fill).style(crate::ui::fill(theme::BG_0))))
+}
+
+/// The stop button on the strip over the dock, found on screen by tests.
+pub const AI_STOP: &str = "ai-stop";
+
+/// A line over the dock that does not depend on the question dock being open: what the
+/// assistant is doing, with a stop button, and a warning while full allow is on for this tab
+/// (a click turns it off).
+pub fn ai_strip<'a>(app: &CoShell, tab: &Tab) -> Option<El<'a>> {
+    let asking = app.ask.as_ref().is_some_and(|(id, _)| *id == tab.id);
+    // The question dock has its own stop button, unless a running command has taken the dock.
+    let tools_shown = asking && !app.program_has_dock(tab);
+    let working = crate::ui_ai::working_now(tab, app.fold).filter(|_| !tools_shown);
+    // What applies, not the flag; and not twice: the dock's tools already say it.
+    let full = app.agent_mode(tab) == crate::assist::Agent::Full && !tools_shown;
+    if working.is_none() && !full {
+        return None;
+    }
+    let mut r = row![Space::new().width(Length::Fill)].spacing(8).align_y(Alignment::Center);
+    if full {
+        let chip = button(text(tr("완전 허용")).size(11).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiMode(tab.id, crate::assist::Agent::ReadOnly)).style(crate::ui::tint_style(theme::WARN, true));
+        r = r.push(crate::ui::tip(chip, tr("AI가 변경·삭제 명령까지 스스로 실행합니다 · 눌러서 끄기"), iced::widget::tooltip::Position::Top));
+    }
+    if let Some(doing) = working {
+        let stop = button(text(tr("중지")).size(11).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiStop(tab.id)).style(crate::ui::tint_style(theme::ERR_TX, true));
+        r = r.push(doing).push(container(stop).id(iced::widget::Id::new(AI_STOP)));
+    }
+    Some(container(r).padding(Padding { top: 4.0, right: DOCK_PAD.right + 4.0, bottom: 0.0, left: DOCK_PAD.left }).into())
+}
+
+/// The welcome before the first question, in the middle of the stream.
+fn welcome_card<'a>(tab: &'a Tab) -> El<'a> {
+    container(container(crate::ui_ai::welcome(tab)).max_width(crate::ui_ai::WELCOME_W)).center_x(Length::Fill).into()
+}
+
+/// The question dock with its tools under it: what the assistant may do, an attachment, the profile.
+fn ask_dock<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
+    column![ask_row(app, tab, q), crate::ui_ai::dock_tools(app, tab)].into()
 }
 
 pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
@@ -746,13 +661,29 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
     if !screen.preamble.iter().all(|l| l.text.trim().is_empty()) && q.is_empty() {
         col = col.push(container(output_text(&screen.preamble, "", &paint)).padding(10));
     }
+    // One stream: the conversation sits between the blocks it happened between. A search lists
+    // terminal history only.
+    let seqs: Vec<Option<u64>> = metas.iter().map(|m| m.map(|m| m.seq)).collect();
+    let on_screen = |seq: u64| seqs.contains(&Some(seq));
+    let (anchors, mut talk): (Vec<u64>, Vec<Option<El<'a>>>) =
+        if q.is_empty() { crate::ui_ai::pieces(tab, app.prod_guard, app.fold, &on_screen).into_iter().map(|(a, el)| (a, Some(el))).unzip() } else { Default::default() };
+    let asking_here = app.ask.as_ref().is_some_and(|(id, _)| *id == tab.id);
     let mut shown = 0;
-    for (i, b) in screen.blocks.iter().enumerate() {
-        if !q.is_empty() && !b.cmd.to_lowercase().contains(&q) && !b.output.iter().any(|l| l.text.to_lowercase().contains(&q)) {
-            continue;
+    for item in crate::stream::order(&seqs, &anchors, tab.cleared_seq) {
+        match item {
+            crate::stream::Item::Piece(j) => col = col.push(talk[j].take().expect("each piece is placed once")),
+            crate::stream::Item::Block(i) => {
+                let b = &screen.blocks[i];
+                if !q.is_empty() && !b.cmd.to_lowercase().contains(&q) && !b.output.iter().any(|l| l.text.to_lowercase().contains(&q)) {
+                    continue;
+                }
+                shown += 1;
+                col = col.push(block_card(tab, i, b, metas[i], app.block_hover == Some(i), running && i == last, query, &paint));
+            }
         }
-        shown += 1;
-        col = col.push(block_card(tab, i, b, metas[i], app.block_hover == Some(i), running && i == last, query, &paint));
+    }
+    if asking_here && q.is_empty() && tab.chat.turns.is_empty() && tab.chat.error.is_none() {
+        col = col.push(welcome_card(tab));
     }
     if !q.is_empty() && shown == 0 {
         col = col.push(
@@ -764,8 +695,14 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
     // In question mode the dock is the chat's input, whatever the shell is doing. Otherwise: at a
     // prompt it mirrors the shell's line; with none (a program running) it takes input for it.
     let asking = app.ask.as_ref().filter(|(id, _)| *id == tab.id).map(|(_, q)| q.as_str());
+    let program_row = |running: bool| {
+        let last_line = screen.blocks.last().map_or(&screen.preamble, |b| &b.output).iter().rev().find(|l| !l.text.trim().is_empty());
+        run_row(app, tab, running, last_line.is_some_and(|l| blocks::asks_secret(&l.text)))
+    };
     let dock = match (asking, &screen.current) {
-        (Some(q), _) => ask_row(app, tab, q),
+        // A command the assistant typed is running: the dock is the program's, whatever was open.
+        _ if app.program_has_dock(tab) => program_row(true),
+        (Some(q), _) => ask_dock(app, tab, q),
         (None, Some((p, typed))) => {
             let tail = match &tab.phase {
                 crate::app::Phase::Live(s) => blocks::cursor_tail(s.term()),
@@ -774,10 +711,7 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
             // It only mirrors the shell's line, so a click on it means typing to the shell.
             mouse_area(prompt_row(app, tab, p, typed, tail)).on_press(Message::FocusTerminal).into()
         }
-        (None, None) => {
-            let last_line = screen.blocks.last().map_or(&screen.preamble, |b| &b.output).iter().rev().find(|l| !l.text.trim().is_empty());
-            run_row(app, tab, running, last_line.is_some_and(|l| blocks::asks_secret(&l.text)))
-        }
+        (None, None) => program_row(running),
     };
     let dock = Some(container(dock).padding(DOCK_PAD).id(iced::widget::Id::new(DOCK)));
     col = col.push(Space::new().height(24));
@@ -787,15 +721,12 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
         .width(Length::Fill);
     // A click anywhere gives the keyboard back to the shell.
     let body: El<'a> = mouse_area(body).on_press(Message::FocusTerminal).into();
-    let body = match sheet_motion(app, tab.id) {
-        Some((sucked, live)) => iced::widget::stack![body, scrim(app, tab.id).expect("the sheet is showing"), chat_sheet(app, tab, sucked, live)].into(),
-        None => body,
-    };
     let mut layers = column![];
     if app.search.is_some() {
         layers = layers.push(search_strip(query, shown, screen.blocks.len()));
     }
     layers = layers.push(body);
+    layers = layers.extend(ai_strip(app, tab));
     if let Some(d) = dock {
         layers = layers.push(d);
     }
@@ -853,12 +784,6 @@ mod system_tests {
         assert!(settle(0.5) < 0.5, "most of the movement comes early");
         assert!(settle(0.2) > settle(0.6));
         assert_eq!(settle(7.0), 0.0, "never past the end");
-        assert_eq!((smoother(0.0), smoother(1.0), smoother(-1.0), smoother(2.0)), (0.0, 1.0, 0.0, 1.0));
-        assert!(smoother(0.3) < smoother(0.6), "always forward");
-        assert!((smoother(0.3) - (1.0 - smoother(0.7))).abs() < 1e-6, "symmetric: an exit turned back half way meets its entrance");
-        // Its speed starts and ends at nothing, and so does its change of speed.
-        let speed = |t: f32| (smoother(t + 1e-3) - smoother(t)) / 1e-3;
-        assert!(speed(0.0) < 1e-3 && speed(0.999) < 1e-2 && speed(0.5) > 1.8);
     }
 
     #[test]
