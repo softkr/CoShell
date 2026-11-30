@@ -1092,15 +1092,16 @@ fn search_bar(s: &Search) -> El<'_> {
 /// Before full allow goes on for a tab: what it means, said plainly.
 fn full_allow_dialog(tab: &Tab) -> El<'_> {
     let line = |s: &'static str| row![container(dot(theme::WARN, 5.0)).padding(Padding { top: 6.0, ..Padding::ZERO }), container(text(s).size(12).color(theme::TEXT)).width(Length::Fill)].spacing(8);
-    let col = column![
-        column![text(tr("완전 허용을 켤까요?")).size(14).font(SEMIBOLD), text(tab.display_name().to_string()).size(11).color(theme::TEXT_3)].spacing(2),
-        line(tr("AI가 변경·삭제 명령까지 묻지 않고 실행합니다.")),
-        line(tr("명령 출력에 섞인 글이 AI를 속여 명령을 실행시킬 수 있습니다.")),
-        line(tr("이 탭에만 적용되고, 탭을 닫거나 앱을 다시 켜면 꺼집니다.")),
-        Space::new().height(4),
-        row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8),
-    ]
-    .spacing(10);
+    let mut col = column![column![text(tr("완전 허용을 켤까요?")).size(14).font(SEMIBOLD), text(tab.display_name().to_string()).size(11).color(theme::TEXT_3)].spacing(2)].spacing(10);
+    if tab.env == crate::hosts::Env::Prod {
+        col = col.push(line(tr("운영 서버입니다. 서비스 중단·데이터 삭제 명령도 확인 없이 실행됩니다.")));
+    }
+    let col = col
+        .push(line(tr("AI가 변경·삭제 명령까지 묻지 않고 실행합니다.")))
+        .push(line(tr("명령 출력에 섞인 글이 AI를 속여 명령을 실행시킬 수 있습니다.")))
+        .push(line(tr("이 탭에만 적용되고, 탭을 닫거나 앱을 다시 켜면 꺼집니다.")))
+        .push(Space::new().height(4))
+        .push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8));
     container(col).padding(20).width(MODAL_W - 60.0).style(card_style(alpha(theme::WARN, 0.6))).into()
 }
 

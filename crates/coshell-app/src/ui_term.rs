@@ -623,7 +623,7 @@ pub fn ai_strip<'a>(app: &CoShell, tab: &Tab) -> Option<El<'a>> {
     }
     let mut r = row![Space::new().width(Length::Fill)].spacing(8).align_y(Alignment::Center);
     if full {
-        let chip = button(text(tr("완전 허용")).size(11).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiMode(tab.id, crate::assist::Agent::ReadOnly)).style(crate::ui::tint_style(theme::WARN, true));
+        let chip = button(text(tr("완전 허용")).size(11).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiMode(tab.id, crate::assist::Agent::Auto)).style(crate::ui::tint_style(theme::WARN, true));
         r = r.push(crate::ui::tip(chip, tr("AI가 변경·삭제 명령까지 스스로 실행합니다 · 눌러서 끄기"), iced::widget::tooltip::Position::Top));
     }
     if let Some(doing) = working {

@@ -44,16 +44,11 @@ const TAB_NAME_MAX_CHARS: usize = 40;
 const NOTICE_TTL: Duration = Duration::from_secs(10);
 /// Terminal width kept when the AI panel is dragged wider.
 const TERMINAL_MIN_W: f32 = 320.0;
-/// Commands the assistant may run in a row before the user speaks again.
-const AGENT_MAX_STEPS: usize = 4;
-/// The same under full allow: a real job (install, configure, check) takes more steps.
-const AGENT_MAX_STEPS_FULL: usize = 20;
-/// The assistant stops waiting for a command after this (the command itself keeps running).
-const AGENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+/// The assistant stops waiting for a command after this (the command itself keeps running):
+/// installs and builds take their time.
+const AGENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 /// A command that is not on screen while the shell sits at a prompt is given this long to show up.
 const AGENT_LOST: std::time::Duration = std::time::Duration::from_secs(2);
-/// The same under full allow: installs and builds take their time.
-const AGENT_TIMEOUT_FULL: std::time::Duration = std::time::Duration::from_secs(120);
 /// How often the terminal is checked while a command runs.
 const AGENT_POLL: std::time::Duration = std::time::Duration::from_millis(150);
 /// Terminal rows searched for the command and its output.
@@ -259,8 +254,8 @@ pub struct Tab {
     pub metas: Vec<crate::blocks::Meta>,
     /// The number the next command gets (`Meta::seq`); it never goes back, even when `metas` is cleared.
     pub next_seq: u64,
-    /// Full allow: the assistant runs changing and destructive commands here by itself. Never
-    /// saved, never on a production server (`CoShell::agent_mode`).
+    /// Full allow: the assistant runs changing and destructive commands here by itself, on any
+    /// server. Never saved (`CoShell::agent_mode`).
     pub full_allow: bool,
     /// `next_seq` when the terminal was last cleared from the app: talk from before stays off screen.
     pub cleared_seq: u64,
@@ -282,15 +277,6 @@ pub struct Tab {
 }
 
 impl Tab {
-    /// Tag the tab's server (from its host entry).
-    /// A production server never has full allow, and does not get it back by being untagged.
-    pub fn set_env(&mut self, env: Env) {
-        if env == Env::Prod {
-            self.full_allow = false;
-        }
-        self.env = env;
-    }
-
     /// Note a command starting here; returns its number.
     pub fn push_meta(&mut self, cmd: &str, source: crate::blocks::Source) -> u64 {
         let seq = self.next_seq;
@@ -838,8 +824,6 @@ pub enum Message {
     FullAllowCancel,
     /// A command the assistant ran in the background finished.
     AgentDone(TabId, Result<ScreenRun, String>),
-    /// Production: the user lets a command result go to the model.
-    AgentSend(TabId),
     /// Show / hide a command's output in the chat (tab, turn index, run index).
     AgentToggle(TabId, usize, usize),
     AiSettingsOpen,
@@ -1385,7 +1369,7 @@ impl CoShell {
             scrollback,
             ai_attach_lines: attach_lines,
             window: self.settings.window,
-            ai_agent: self.settings.ai_agent,
+            ai_auto: self.settings.ai_auto,
             ..d.s.clone()
         };
         self.settings = next.sanitize();
@@ -1747,18 +1731,17 @@ impl CoShell {
         self.focus_terminal()
     }
 
-    /// How much the assistant may do by itself in `tab`: the app-wide switch, and this tab's
-    /// full allow, which never applies on a production server.
+    /// How much the assistant may do by itself in `tab`: the app-wide switch, and this tab's full allow.
     pub fn agent_mode(&self, tab: &Tab) -> assist::Agent {
-        match (self.settings.ai_agent, tab.full_allow && tab.env != Env::Prod) {
-            (false, _) => assist::Agent::Off,
+        match (self.settings.ai_auto, tab.full_allow) {
+            (false, _) => assist::Agent::Manual,
             (true, true) => assist::Agent::Full,
-            (true, false) => assist::Agent::ReadOnly,
+            (true, false) => assist::Agent::Auto,
         }
     }
 
     fn mode_of(&self, id: TabId) -> assist::Agent {
-        self.tabs.iter().find(|t| t.id == id).map_or(assist::Agent::Off, |t| self.agent_mode(t))
+        self.tabs.iter().find(|t| t.id == id).map_or(assist::Agent::Manual, |t| self.agent_mode(t))
     }
 
     fn ai_send(&mut self, id: TabId) -> Task<Message> {
@@ -2977,7 +2960,7 @@ impl CoShell {
                 let env = self.host_store.env_of(&alias);
                 let display = self.display_of(&alias);
                 for t in self.tabs.iter_mut().filter(|t| t.name == alias || t.name == display) {
-                    t.set_env(env);
+                    t.env = env;
                 }
                 self.persist_hosts(connect.then_some(alias))
             }
@@ -3138,13 +3121,14 @@ impl CoShell {
         }
     }
 
-    /// Agent mode: the reply that just ended asked for a read-only command. Run it in the
-    /// user's terminal (they watch it) and read the result off the screen for the model.
+    /// Auto and full allow: the reply that just ended asked for a command the mode lets through.
+    /// Run it in the user's terminal (they watch it) and read the result off the screen for the model.
+    /// No step limit: it goes on until the model answers without a command or the user stops it.
     fn agent_step(&mut self, id: TabId) -> Task<Message> {
         let mode = self.mode_of(id);
-        let full = mode == assist::Agent::Full;
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return Task::none() };
-        if mode == assist::Agent::Off || tab.chat.agent_steps() >= if full { AGENT_MAX_STEPS_FULL } else { AGENT_MAX_STEPS } {
+        let guarded = tab.env == Env::Prod && self.prod_guard;
+        if mode == assist::Agent::Manual {
             return Task::none();
         }
         let Some((index, turn)) = tab.chat.turns.iter().enumerate().next_back().filter(|(_, t)| t.role == Role::Assistant && !t.stopped) else {
@@ -3154,7 +3138,7 @@ impl CoShell {
             assist::Segment::Code { lang, code, closed: true } if assist::is_shell(&lang) => Some(assist::command_text(&code)),
             _ => None,
         });
-        match first.filter(|c| assist::auto_runnable(c, full)) {
+        match first.filter(|c| assist::auto_runnable(c, mode, guarded)) {
             Some(cmd) => {
                 let run = self.run_in_terminal(id, index, cmd, false);
                 Task::batch([run, self.agent_focus(id)])
@@ -3163,15 +3147,10 @@ impl CoShell {
         }
     }
 
-    /// How long a command is waited for in tab `id`.
-    fn agent_timeout(&self, id: TabId) -> Duration {
-        if self.mode_of(id) == assist::Agent::Full { AGENT_TIMEOUT_FULL } else { AGENT_TIMEOUT }
-    }
-
     /// Type `cmd` into the tab's terminal and watch it until the prompt is back. The command
     /// is recorded on turn `index`, where it replaces its ▶ card with a progress line.
     fn run_in_terminal(&mut self, id: TabId, index: usize, cmd: String, manual: bool) -> Task<Message> {
-        let timeout = self.agent_timeout(id);
+        let timeout = AGENT_TIMEOUT;
         let Some(Tab { phase: Phase::Live(s), exited: false, chat, metas, next_seq, .. }) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return Task::none();
         };
@@ -3207,12 +3186,10 @@ impl CoShell {
         task
     }
 
-    /// Result is in: show it, and pass it on in agent mode (production waits for a click).
+    /// Result is in: show it and pass it on, in every mode (in manual mode the ▶ press was the OK).
     fn agent_done(&mut self, id: TabId, r: Result<ScreenRun, String>) -> Task<Message> {
-        let agent = self.mode_of(id) != assist::Agent::Off;
-        let waited = self.agent_timeout(id);
+        let waited = AGENT_TIMEOUT;
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-        let prod = tab.env == Env::Prod;
         tab.chat.streaming = None;
         let Some(exec) = tab.chat.turns.iter_mut().rev().flat_map(|t| t.execs.iter_mut().rev()).find(|e| e.state == ExecState::Running) else {
             return Task::none();
@@ -3228,11 +3205,7 @@ impl CoShell {
             }
             Err(e) => ExecState::Failed(e),
         };
-        if !agent {
-            exec.sent = true; // manual mode: the result is shown, not sent
-            return Task::none();
-        }
-        if prod { Task::none() } else { self.agent_send(id) }
+        self.agent_send(id)
     }
 
     /// Feed the last command result to the model and let it continue.
@@ -3620,7 +3593,6 @@ impl CoShell {
                 let focus = if self.ask.as_ref().is_some_and(|(t, _)| *t == id) { self.agent_focus(id) } else { Task::none() };
                 Task::batch([next, focus])
             }
-            Message::AgentSend(id) => self.agent_send(id),
             Message::AgentToggle(id, i, j) => {
                 if let Some(e) = self.chat_mut(id).and_then(|c| c.turns.get_mut(i)).and_then(|t| t.execs.get_mut(j)) {
                     e.open = !e.open;
@@ -3629,21 +3601,21 @@ impl CoShell {
             }
             Message::AiMode(id, mode) => {
                 match mode {
-                    assist::Agent::Off => {
-                        // Off is for the whole app: no tab keeps a full allow that would come back
-                        // unseen when the assistant is switched on again.
-                        self.settings.ai_agent = false;
+                    assist::Agent::Manual => {
+                        // Manual is for the whole app: no tab keeps a full allow that would come back
+                        // unseen when auto is switched on again.
+                        self.settings.ai_auto = false;
                         self.tabs.iter_mut().for_each(|t| t.full_allow = false);
                     }
-                    assist::Agent::ReadOnly => {
-                        self.settings.ai_agent = true;
+                    assist::Agent::Auto => {
+                        self.settings.ai_auto = true;
                         if let Some(t) = self.tab_mut(id) {
                             t.full_allow = false;
                         }
                     }
-                    // Never on a production server; anywhere else only after the risks were read.
+                    // Only after the risks were read.
                     assist::Agent::Full => {
-                        if self.tabs.iter().any(|t| t.id == id && t.env != Env::Prod && !t.full_allow) {
+                        if self.tabs.iter().any(|t| t.id == id && !t.full_allow) {
                             self.full_confirm = Some(id);
                         }
                         return Task::none();
@@ -3653,9 +3625,9 @@ impl CoShell {
                 Task::none()
             }
             Message::FullAllowConfirm => {
-                if let Some(t) = self.full_confirm.take().and_then(|id| self.tab_mut(id)).filter(|t| t.env != Env::Prod) {
+                if let Some(t) = self.full_confirm.take().and_then(|id| self.tab_mut(id)) {
                     t.full_allow = true;
-                    self.settings.ai_agent = true;
+                    self.settings.ai_auto = true;
                     self.state_dirty = true;
                 }
                 self.focus_terminal()

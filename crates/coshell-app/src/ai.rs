@@ -104,6 +104,7 @@ impl Chat {
     }
 
     /// Commands the assistant ran since the user last spoke.
+    #[cfg(test)]
     pub fn agent_steps(&self) -> usize {
         self.turns.iter().rev().take_while(|t| t.role != Role::User || t.hidden).filter(|t| t.hidden).count()
     }

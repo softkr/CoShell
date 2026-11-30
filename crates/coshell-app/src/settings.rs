@@ -123,8 +123,10 @@ pub struct Settings {
     pub option_as_meta: bool,
     /// Terminal lines attached to an AI question.
     pub ai_attach_lines: usize,
-    /// Remembered toggle: the assistant runs read-only commands itself and reads the results.
-    pub ai_agent: bool,
+    /// Remembered toggle: the assistant runs commands itself (all but destructive ones) and reads
+    /// the results. Off = manual: every command waits for ▶. (Replaces the old read-only
+    /// `ai_agent` key, which is ignored, so nobody moves to auto without choosing it.)
+    pub ai_auto: bool,
     /// Look for a new release on start and every 10 minutes.
     pub update_check: bool,
     /// Remembered state: the server sidebar on the left.
@@ -148,7 +150,7 @@ impl Default for Settings {
             scrollback: SCROLLBACK_DEFAULT,
             option_as_meta: true,
             ai_attach_lines: ATTACH_LINES_DEFAULT,
-            ai_agent: true,
+            ai_auto: false,
             update_check: true,
             sidebar_open: true,
             statusbar_open: true,

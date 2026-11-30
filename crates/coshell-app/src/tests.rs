@@ -77,7 +77,7 @@ fn send_frames_masked_attachment_with_history() {
     assert_eq!((profile.id.as_str(), key.as_deref()), ("claude", Some("sk-ant-test")));
     assert!(chat.attachment.is_none() && chat.draft.text().trim().is_empty(), "consumed");
 
-    let req = Ai::request(&chat, "SSH ubuntu@web (via ec2-user@bastion)", crate::assist::Agent::Off);
+    let req = Ai::request(&chat, "SSH ubuntu@web (via ec2-user@bastion)", crate::assist::Agent::Manual);
     assert!(req.system.contains("SSH ubuntu@web (via ec2-user@bastion)"));
     assert!(req.system.contains("untrusted"));
     let roles: Vec<Role> = req.messages.iter().map(|m| m.role).collect();
@@ -1724,7 +1724,8 @@ fn agent_runs_a_read_only_command_reads_it_and_carries_on() {
     use crate::ai::ExecState;
     let mut app = app();
     let id = quiet_tab(&mut app);
-    assert!(app.settings.ai_agent, "on by default");
+    assert!(!app.settings.ai_auto, "manual by default");
+    app.settings.ai_auto = true;
 
     reply(&mut app, id, "목록 보여줘", "홈 폴더부터 볼게요.\n```bash\nls -al\n```\n");
     let chat = chat_of(&app, id);
@@ -1802,46 +1803,55 @@ fn agent_runs_a_read_only_command_reads_it_and_carries_on() {
 #[test]
 fn agent_holds_back_on_risk_production_and_long_chains() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let id = quiet_tab(&mut app);
     let started = |app: &CoShell| !chat_of(app, id).turns.last().unwrap().execs.is_empty();
 
-    // Changes are never run for the user; a placeholder can not run.
-    for answer in ["```bash\nsudo systemctl restart nginx\n```", "```bash\nrm -rf /nonexistent-coshell\n```", "```bash\npodman logs <name>\n```", "그냥 설명만 할게요."] {
+    // Destructive commands are never run for the user; a placeholder can not run.
+    for answer in ["```bash\nrm -rf /nonexistent-coshell\n```", "```bash\nsudo kill -9 912\n```", "```bash\npodman logs <name>\n```", "그냥 설명만 할게요."] {
         let _ = app.update(Message::AiNewChat(id));
         reply(&mut app, id, "q", answer);
         assert!(!started(&app), "{answer}");
     }
+    // A change is run in auto.
+    let _ = app.update(Message::AiNewChat(id));
+    reply(&mut app, id, "q", "```bash\nsudo systemctl restart nginx\n```");
+    assert!(started(&app), "auto runs changes");
+    let _ = app.update(Message::AiStop(id));
+    feed(&app, id, b"\r\nme@host:~ $ ");
 
-    // Production: runs, but the result waits for a click before it goes to the model.
+    // Production (locked): looks by itself and the result goes on without a click; changes wait for ▶.
     let _ = app.update(Message::AiNewChat(id));
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().env = Env::Prod;
     reply(&mut app, id, "상태", "```bash\nuptime\n```");
     let Message::AgentDone(_, r) = ran("up 8 days\n", 0) else { unreachable!() };
     let _ = app.update(Message::AgentDone(id, r));
-    assert_eq!(chat_of(&app, id).turns.len(), 2, "nothing sent yet");
-    simulator(ui::view(&app)).find("AI에 보내기").expect("asks first");
-    let _ = app.update(Message::AgentSend(id));
-    assert_eq!(chat_of(&app, id).turns.len(), 4);
+    assert_eq!(chat_of(&app, id).turns.len(), 4, "sent at once");
+    assert!(simulator(ui::view(&app)).find("AI에 보내기").is_err(), "no click asked for");
+    let _ = app.update(Message::AiStop(id));
+    let _ = app.update(Message::AiNewChat(id));
+    reply(&mut app, id, "q", "```bash\nsudo systemctl restart nginx\n```");
+    assert!(!started(&app), "a change on a locked production server waits for ▶");
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().env = Env::None;
 
-    // At most AGENT steps in a row, then it waits for the user.
+    // No step limit: it keeps going as long as the model asks for commands.
     let _ = app.update(Message::AiNewChat(id));
     reply(&mut app, id, "q", "```bash\nuptime\n```");
-    for _ in 0..10 {
-        if !started(&app) {
-            break;
-        }
+    for _ in 0..30 {
+        assert!(started(&app), "still going");
         let Message::AgentDone(_, r) = ran("x\n", 0) else { unreachable!() };
         let _ = app.update(Message::AgentDone(id, r));
         feed(&app, id, b"\r\nme@host:~ $ ");
         let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Delta("```bash\nuptime\n```".into()))));
         let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Done { stop_reason: None })));
     }
-    assert_eq!(chat_of(&app, id).agent_steps(), 4);
-    assert!(!started(&app));
+    assert_eq!(chat_of(&app, id).agent_steps(), 30);
+    assert!(started(&app));
+    let _ = app.update(Message::AiStop(id));
+    feed(&app, id, b"\r\nme@host:~ $ ");
 
-    // Off: the assistant only suggests.
-    let _ = app.update(Message::AiMode(id, crate::assist::Agent::Off));
+    // Manual: the assistant only suggests.
+    let _ = app.update(Message::AiMode(id, crate::assist::Agent::Manual));
     let _ = app.update(Message::AiNewChat(id));
     reply(&mut app, id, "q", "```bash\nuptime\n```");
     assert!(!started(&app));
@@ -2116,7 +2126,8 @@ fn run_button_waits_for_the_reply_and_turns_into_progress_once_pressed() {
     let id = quiet_tab(&mut app);
     // The conversation shows on the chat sheet (⌘L).
     let _ = app.update(Message::AiToggle);
-    let cmd = "sudo systemctl restart nginx"; // a change: never run by the assistant itself
+    assert!(!app.settings.ai_auto, "manual: nothing runs by itself");
+    let cmd = "sudo systemctl restart nginx";
     let answer = format!("재시작할게요.\n```bash\n{cmd}\n```");
     let has_run_button = |app: &CoShell| simulator(ui::view(app)).find(iced::widget::Id::new(RUN_BTN)).is_ok();
 
@@ -2130,7 +2141,7 @@ fn run_button_waits_for_the_reply_and_turns_into_progress_once_pressed() {
     }
     assert!(!has_run_button(&app), "no ▶ before the reply is complete");
     let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Done { stop_reason: None })));
-    assert!(chat_of(&app, id).turns[1].execs.is_empty(), "changes are not run by the assistant");
+    assert!(chat_of(&app, id).turns[1].execs.is_empty(), "manual: not run by the assistant");
     assert!(has_run_button(&app));
 
     // Pressed: typed into the terminal, and the card becomes a progress line without ▶.
@@ -2142,28 +2153,12 @@ fn run_button_waits_for_the_reply_and_turns_into_progress_once_pressed() {
     let _ = app.update(Message::AiRun(id, 1, cmd.into()));
     assert_eq!(chat_of(&app, id).turns[1].execs.len(), 1, "a second press while running does nothing");
 
-    // Done: shown on the card; in agent mode the assistant hears the result and carries on.
+    // Done: shown on the card, and the assistant hears the result and carries on (the ▶ press was the OK).
     let Message::AgentDone(_, r) = ran("Job for nginx.service done.\n", 0) else { unreachable!() };
     let _ = app.update(Message::AgentDone(id, r));
     let chat = chat_of(&app, id);
     assert!(matches!(chat.turns[1].execs[0].state, ExecState::Done { .. }));
     assert!(chat.turns[2].hidden && chat.turns[2].sent.contains("systemctl restart nginx"));
-
-    // Manual mode: shown, not sent.
-    let _ = app.update(Message::AiMode(id, crate::assist::Agent::Off));
-    let _ = app.update(Message::AiNewChat(id));
-    {
-        let tab = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
-        tab.chat.turns.push(turn(Role::User, "q"));
-        tab.chat.turns.push(turn(Role::Assistant, &answer));
-    }
-    feed(&app, id, b"\r\nme@host:~ $ ");
-    let _ = app.update(Message::AiRun(id, 1, cmd.into()));
-    let Message::AgentDone(_, r) = ran("ok\n", 0) else { unreachable!() };
-    let _ = app.update(Message::AgentDone(id, r));
-    let chat = chat_of(&app, id);
-    assert_eq!(chat.turns.len(), 2, "nothing sent to the model");
-    assert!(chat.turns[1].execs[0].sent);
 }
 
 #[test]
@@ -2979,6 +2974,7 @@ fn talk_shows_in_the_block_stream_between_commands() {
 #[test]
 fn an_ai_command_shows_once_as_a_block_with_in_and_out() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let id = block_tab(&mut app, b"me@host:~ $ ");
     reply(&mut app, id, "목록 보여줘", "홈 폴더부터 볼게요.\n```bash\nls -al\n```\n");
     feed(&app, id, b"ls -al\r\nalpha.txt\r\nme@host:~ $ ");
@@ -2994,6 +2990,7 @@ fn an_ai_command_shows_once_as_a_block_with_in_and_out() {
 #[test]
 fn a_command_whose_block_is_gone_falls_back_to_its_saved_output() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let id = block_tab(&mut app, b"me@host:~ $ ");
     reply(&mut app, id, "목록 보여줘", "홈 폴더부터 볼게요.\n```bash\nls -al\n```\n");
     let Message::AgentDone(_, r) = ran("alpha.txt\n", 0) else { unreachable!() };
@@ -3066,10 +3063,10 @@ fn old_settings_with_a_chat_width_still_load() {
     let dir = std::env::temp_dir().join(format!("coshell-settings-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("settings.toml");
-    std::fs::write(&path, "chat_part = 0.5\nai_agent = false\n").unwrap();
+    std::fs::write(&path, "chat_part = 0.5\nai_agent = true\n").unwrap();
     let loaded = crate::settings::Settings::load(&path);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(!loaded.expect("a key that is gone is ignored").ai_agent);
+    assert!(!loaded.expect("a key that is gone is ignored").ai_auto, "the old read-only switch does not turn auto on");
 }
 
 /// Like `quiet_tab` at an idle `me@host:~ $` in block view, but what the app types is kept.
@@ -3093,6 +3090,7 @@ fn recording_tab(app: &mut CoShell) -> (crate::app::TabId, Arc<Mutex<Vec<u8>>>) 
 #[test]
 fn stop_interrupts_a_command_the_assistant_typed_but_not_a_reply() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let (id, typed) = recording_tab(&mut app);
     // A reply is coming, nothing runs: stopping it leaves the shell alone.
     let tab = tab_mut(&mut app, id);
@@ -3126,6 +3124,7 @@ fn stop_leaves_a_shell_that_is_back_at_its_prompt_alone() {
 #[test]
 fn the_stop_button_stays_when_the_question_dock_is_closed() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
     let _ = app.update(Message::AiToggle);
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
@@ -3142,6 +3141,7 @@ fn the_stop_button_stays_when_the_question_dock_is_closed() {
 #[test]
 fn the_dock_takes_program_input_while_an_ai_command_runs() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
     let _ = app.update(Message::AiToggle);
     simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("asking");
@@ -3188,44 +3188,46 @@ fn turning_the_assistant_off_anywhere_clears_full_allow_everywhere() {
     let a = quiet_tab(&mut app);
     let b = quiet_tab(&mut app);
     tab_mut(&mut app, a).full_allow = true;
-    let _ = app.update(Message::AiMode(b, Agent::Off));
-    assert!(!app.settings.ai_agent && !tab_mut(&mut app, a).full_allow);
-    let _ = app.update(Message::AiMode(b, Agent::ReadOnly));
-    assert!(app.settings.ai_agent);
+    let _ = app.update(Message::AiMode(b, Agent::Manual));
+    assert!(!app.settings.ai_auto && !tab_mut(&mut app, a).full_allow);
+    let _ = app.update(Message::AiMode(b, Agent::Auto));
+    assert!(app.settings.ai_auto);
     assert!(!tab_mut(&mut app, a).full_allow, "it does not come back by itself");
     let tab = app.tabs.iter().find(|t| t.id == a).unwrap();
-    assert_eq!(app.agent_mode(tab), Agent::ReadOnly);
-    // Read-only on one tab leaves another tab's full allow alone.
+    assert_eq!(app.agent_mode(tab), Agent::Auto);
+    // Auto on one tab leaves another tab's full allow alone.
     tab_mut(&mut app, a).full_allow = true;
-    let _ = app.update(Message::AiMode(b, Agent::ReadOnly));
+    let _ = app.update(Message::AiMode(b, Agent::Auto));
     assert!(tab_mut(&mut app, a).full_allow);
 }
 
 #[test]
-fn production_tabs_cannot_be_full_allow() {
+fn production_tabs_can_be_full_allow_after_a_production_warning() {
     let mut app = app();
-    let id = quiet_tab(&mut app);
+    app.settings.ai_auto = true;
+    let (id, typed) = recording_tab(&mut app);
     tab_mut(&mut app, id).env = Env::Prod;
     let _ = app.update(Message::AiMode(id, Agent::Full));
-    assert!(app.full_confirm.is_none(), "not even asked");
-    // Even if the flag were set (the server marked production afterwards), it does not apply.
-    tab_mut(&mut app, id).full_allow = true;
+    assert_eq!(app.full_confirm, Some(id), "asked like anywhere else");
+    simulator(ui::view(&app)).find("운영 서버입니다. 서비스 중단·데이터 삭제 명령도 확인 없이 실행됩니다.").expect("said to be production");
+    let _ = app.update(Message::FullAllowConfirm);
     let tab = app.tabs.iter().find(|t| t.id == id).unwrap();
-    assert_eq!(app.agent_mode(tab), Agent::ReadOnly);
-    app.prod_guard = false;
-    let tab = app.tabs.iter().find(|t| t.id == id).unwrap();
-    assert_eq!(app.agent_mode(tab), Agent::ReadOnly, "the production lock being off changes nothing");
+    assert_eq!(app.agent_mode(tab), Agent::Full);
+    // The production lock does not hold it back: a destructive command runs by itself.
+    assert!(app.prod_guard);
     reply(&mut app, id, "q", "```bash\nrm -rf /tmp/coshell-x\n```");
-    assert!(chat_of(&app, id).turns.last().unwrap().execs.is_empty());
+    assert!(chat_of(&app, id).running_exec());
+    assert_eq!(String::from_utf8_lossy(&typed.lock().unwrap()), "rm -rf /tmp/coshell-x\r");
 }
 
 #[test]
-fn full_allow_runs_a_destructive_command_by_itself_and_read_only_does_not() {
+fn full_allow_runs_a_destructive_command_by_itself_and_auto_does_not() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let (id, typed) = recording_tab(&mut app);
     let answer = "지울게요.\n```bash\nrm -rf /tmp/coshell-x\n```";
     reply(&mut app, id, "q", answer);
-    assert!(chat_of(&app, id).turns.last().unwrap().execs.is_empty(), "read-only: suggested, not run");
+    assert!(chat_of(&app, id).turns.last().unwrap().execs.is_empty(), "auto: suggested, not run");
     assert!(typed.lock().unwrap().is_empty());
     let _ = app.update(Message::AiNewChat(id));
     tab_mut(&mut app, id).full_allow = true;
@@ -3240,29 +3242,29 @@ fn full_allow_runs_a_destructive_command_by_itself_and_read_only_does_not() {
 }
 
 #[test]
-fn full_allow_takes_twenty_steps_before_it_waits() {
+fn full_allow_has_no_step_limit_either() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let id = quiet_tab(&mut app);
     tab_mut(&mut app, id).full_allow = true;
     let started = |app: &CoShell| !chat_of(app, id).turns.last().unwrap().execs.is_empty();
     reply(&mut app, id, "q", "```bash\nuptime\n```");
-    for _ in 0..40 {
-        if !started(&app) {
-            break;
-        }
+    for _ in 0..30 {
+        assert!(started(&app), "still going");
         let Message::AgentDone(_, r) = ran("x\n", 0) else { unreachable!() };
         let _ = app.update(Message::AgentDone(id, r));
         feed(&app, id, b"\r\nme@host:~ $ ");
         let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Delta("```bash\nuptime\n```".into()))));
         let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Done { stop_reason: None })));
     }
-    assert_eq!(chat_of(&app, id).agent_steps(), 20);
-    assert!(!started(&app));
+    assert_eq!(chat_of(&app, id).agent_steps(), 30);
+    assert!(started(&app));
 }
 
 #[test]
 fn an_unreadable_result_tells_the_model_not_to_run_it_again() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let id = quiet_tab(&mut app);
     reply(&mut app, id, "q", "```bash\nuptime\n```");
     let _ = app.update(Message::AgentDone(id, Err("터미널에서 명령을 찾지 못했습니다".into())));
@@ -3272,14 +3274,12 @@ fn an_unreadable_result_tells_the_model_not_to_run_it_again() {
 }
 
 #[test]
-fn the_mode_picker_is_in_the_question_dock_and_production_has_no_full_allow() {
+fn the_mode_picker_is_in_the_question_dock_with_all_three_modes() {
     let mut app = app();
-    let id = quiet_tab(&mut app);
+    let _id = quiet_tab(&mut app);
     let _ = app.update(Message::AiToggle);
     simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode picker");
-    assert_eq!(crate::ui_ai::agent_choices(app.tabs.iter().find(|t| t.id == id).unwrap()), [Agent::Off, Agent::ReadOnly, Agent::Full]);
-    tab_mut(&mut app, id).env = Env::Prod;
-    assert_eq!(crate::ui_ai::agent_choices(app.tabs.iter().find(|t| t.id == id).unwrap()), [Agent::Off, Agent::ReadOnly]);
+    assert_eq!(crate::ui_ai::agent_choices(), [Agent::Manual, Agent::Auto, Agent::Full]);
 }
 
 #[test]
@@ -3320,6 +3320,7 @@ fn the_stream_looks() {
 #[test]
 fn a_question_being_typed_keeps_the_dock_when_a_command_starts() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
     let _ = app.update(Message::AiToggle);
     let _ = app.update(Message::AskInput("#그리고 용량도".into()));
@@ -3333,6 +3334,7 @@ fn a_question_being_typed_keeps_the_dock_when_a_command_starts() {
 #[test]
 fn the_assistant_working_in_another_tab_leaves_the_keyboard_alone() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let (busy, _) = recording_tab(&mut app);
     let front = quiet_tab(&mut app);
     assert_eq!(app.active, Some(front));
@@ -3365,20 +3367,15 @@ fn closing_the_tab_takes_its_full_allow_question_with_it() {
 }
 
 #[test]
-fn a_server_marked_production_loses_full_allow_for_good() {
+fn a_server_marked_production_keeps_full_allow() {
     let mut app = app();
+    app.settings.ai_auto = true;
     let id = quiet_tab(&mut app);
     tab_mut(&mut app, id).full_allow = true;
+    tab_mut(&mut app, id).env = Env::Prod;
     simulator(ui::view(&app)).find("완전 허용").expect("the standing warning");
-    tab_mut(&mut app, id).set_env(Env::Prod);
-    assert!(!tab_mut(&mut app, id).full_allow);
-    tab_mut(&mut app, id).set_env(Env::None);
-    assert!(!tab_mut(&mut app, id).full_allow, "it does not come back without being asked for");
-    // The warning follows what applies, not the raw flag.
-    let tab = tab_mut(&mut app, id);
-    tab.env = Env::Prod;
-    tab.full_allow = true;
-    assert!(simulator(ui::view(&app)).find("완전 허용").is_err());
+    let tab = app.tabs.iter().find(|t| t.id == id).unwrap();
+    assert_eq!(app.agent_mode(tab), Agent::Full);
 }
 
 #[tokio::test]
@@ -3501,9 +3498,9 @@ fn the_dock_has_no_snippets_and_old_snippet_settings_still_load() {
     let dir = std::env::temp_dir().join(format!("coshell-snippets-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("settings.toml");
-    std::fs::write(&path, "ai_agent = false\n[[snippets]]\ntitle = \"disk\"\ncmd = \"df -h\"\n").unwrap();
+    std::fs::write(&path, "ai_auto = true\n[[snippets]]\ntitle = \"disk\"\ncmd = \"df -h\"\n").unwrap();
     let loaded = crate::settings::Settings::load(&path).expect("saved snippets are ignored, not an error");
-    assert!(!loaded.ai_agent);
+    assert!(loaded.ai_auto);
     // Saved again, the file no longer carries them.
     loaded.save(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();

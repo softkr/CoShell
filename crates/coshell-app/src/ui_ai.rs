@@ -91,20 +91,16 @@ fn profile_pick(app: &CoShell) -> El<'_> {
 /// The mode picker in the question dock's tools, found on screen by tests.
 pub const MODE_PICK: &str = "ai-mode";
 
-/// The modes on offer in `tab`: a production server has no full allow.
-pub(crate) fn agent_choices(tab: &Tab) -> Vec<Agent> {
-    let mut all = vec![Agent::Off, Agent::ReadOnly];
-    if tab.env != crate::hosts::Env::Prod {
-        all.push(Agent::Full);
-    }
-    all
+/// The modes on offer, on any server.
+pub(crate) fn agent_choices() -> Vec<Agent> {
+    vec![Agent::Manual, Agent::Auto, Agent::Full]
 }
 
 impl std::fmt::Display for Agent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Agent::Off => tr("끔"),
-            Agent::ReadOnly => tr("조회만"),
+            Agent::Manual => tr("수동"),
+            Agent::Auto => tr("자동"),
             Agent::Full => tr("완전 허용"),
         })
     }
@@ -114,10 +110,10 @@ impl std::fmt::Display for Agent {
 /// (the terminal itself, an attached piece of output) and which profile answers.
 pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
     let id = tab.id;
-    // How much the assistant may do by itself here: nothing, look, or (this tab only) change things too.
+    // How much the assistant may do by itself here: nothing, all but destructive commands, or (this tab only) everything.
     let mode = app.agent_mode(tab);
     let full = mode == Agent::Full;
-    let picker = pick_list(agent_choices(tab), Some(mode), move |m: Agent| Message::AiMode(id, m))
+    let picker = pick_list(agent_choices(), Some(mode), move |m: Agent| Message::AiMode(id, m))
         .text_size(10.5)
         .padding([2, 8])
         .handle(pick_list::Handle::None)
@@ -129,10 +125,11 @@ pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
             border: Border { color: if full { alpha(theme::WARN, 0.6) } else { theme::LINE }, width: 1.0, radius: crate::ui::R_PILL.into() },
         })
         .menu_style(crate::ui::menu_style);
-    let hint = match (mode, tab.env == crate::hosts::Env::Prod) {
-        (Agent::Off, _) => tr("AI는 명령을 제안만 합니다 (실행은 ▶로 직접)"),
-        (Agent::ReadOnly, true) => tr("AI가 조회 명령을 직접 실행합니다 · 운영 서버에서는 완전 허용을 쓸 수 없습니다"),
-        (Agent::ReadOnly, false) => tr("AI가 조회 명령을 직접 실행하고 결과를 읽어 답합니다 (변경·위험 명령은 ▶로 직접)"),
+    // A guarded production server keeps changes for ▶ in auto too.
+    let hint = match (mode, tab.env == crate::hosts::Env::Prod && app.prod_guard) {
+        (Agent::Manual, _) => tr("AI는 명령을 제안만 합니다 (실행은 ▶로 직접, 결과는 AI가 이어서 읽습니다)"),
+        (Agent::Auto, true) => tr("AI가 조회 명령을 직접 실행하고 이어서 진행합니다 (운영 잠금: 변경·위험 명령은 ▶로 직접)"),
+        (Agent::Auto, false) => tr("AI가 위험 명령을 뺀 모든 명령을 직접 실행하고 이어서 진행합니다 (위험 명령은 ▶로 직접)"),
         (Agent::Full, _) => tr("AI가 변경·삭제 명령까지 스스로 실행합니다 (이 탭만)"),
     };
     let mut tools = row![container(tip(picker, hint, iced::widget::tooltip::Position::Top)).id(iced::widget::Id::new(MODE_PICK))].spacing(8).align_y(Alignment::Center);
@@ -207,8 +204,6 @@ fn reply_pieces<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32
                         flush(&mut said, here, out);
                         if !e.seq.is_some_and(visible) {
                             out.push((here, exec_panel(tab, index, j, e)));
-                        } else if let Some(wait) = waiting_row(tab, e) {
-                            out.push((here + 1, wait));
                         }
                         at = e.seq.map_or(at, |s| s + 1);
                     }
@@ -234,21 +229,6 @@ fn said_piece<'a>(content: El<'a>) -> El<'a> {
     row![container(crate::ui::face(8.0, crate::ui::Face::STILL)).padding(Padding { top: 6.0, right: 0.0, bottom: 0.0, left: 2.0 }), container(content).width(Length::Fill)]
         .spacing(10)
         .into()
-}
-
-/// On a production server a result waits for a look before it goes to the model.
-fn waiting_row<'a>(tab: &'a Tab, e: &Exec) -> Option<El<'a>> {
-    let waiting = tab.env == crate::hosts::Env::Prod && !e.sent && matches!(e.state, ExecState::Done { .. } | ExecState::Failed(_));
-    waiting.then(|| {
-        row![
-            muted(tr("운영 서버라 결과를 AI에 보내기 전에 확인합니다")),
-            Space::new().width(Length::Fill),
-            btn(tr("AI에 보내기"), Btn::Primary, (!tab.chat.is_streaming()).then_some(Message::AgentSend(tab.id))),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
-    })
 }
 
 /// What the assistant is doing in `tab` right now, if anything (for the strip over the dock).
@@ -575,11 +555,7 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     }
     let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill).padding([8, 12]);
     let panel = container(column![input, crate::ui::rule(true), output]).width(Length::Fill).clip(true).style(cmd_card_style(theme::LINE));
-    let mut col = column![head, panel].spacing(8);
-    if let Some(wait) = waiting_row(tab, e) {
-        col = col.push(wait);
-    }
-    col.into()
+    column![head, panel].spacing(8).into()
 }
 
 /// The IN / OUT labels' column, and how many lines of output show before it is opened.
