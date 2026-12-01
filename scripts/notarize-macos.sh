@@ -9,7 +9,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
-DMG="$ROOT/target/release/bundle/CoShell-${VERSION}.dmg"
+DMG="$ROOT/target/release/bundle/CoShell-${VERSION}-macos-arm64.dmg"
 
 [[ "$(uname)" == "Darwin" ]] || { echo "macOS only" >&2; exit 1; }
 [[ -n "${COSHELL_SIGN_IDENTITY:-}" ]] || { echo "set COSHELL_SIGN_IDENTITY (Developer ID Application: …)" >&2; exit 1; }
