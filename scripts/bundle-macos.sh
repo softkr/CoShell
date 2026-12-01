@@ -3,6 +3,7 @@
 # Usage: scripts/bundle-macos.sh            → target/release/bundle/CoShell.app
 #        COSHELL_BUNDLE_ID=com.example.coshell scripts/bundle-macos.sh
 #        COSHELL_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" scripts/bundle-macos.sh
+#        (without it: the self-signed CoShell certificate if in the keychain, else ad-hoc)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,6 +44,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
+# CoShell's self-signed code signing certificate, used when this Mac has it: one signer for
+# every build, so privacy (TCC) permissions survive rebuilds. Keychain prompts still return
+# after a rebuild: without an Apple-issued Team ID the keychain partitions by cdhash.
+LOCAL_IDENTITY="09D017BA6C4ECC3E992DD0250A43CA8C245FC6E6"
+if [[ -z "${COSHELL_SIGN_IDENTITY:-}" ]] && security find-identity -v -p codesigning | grep -q "$LOCAL_IDENTITY"; then
+  COSHELL_SIGN_IDENTITY="$LOCAL_IDENTITY"
+fi
 if [[ -n "${COSHELL_SIGN_IDENTITY:-}" ]]; then
   # Distribution build: Developer ID + hardened runtime (required for notarization).
   codesign --force --options runtime --timestamp --sign "$COSHELL_SIGN_IDENTITY" "$APP"
