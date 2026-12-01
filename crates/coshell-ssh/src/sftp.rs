@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, FileType};
@@ -12,7 +12,17 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::{Connection, SshError};
 
 /// Bytes moved per read; progress and cancellation are checked between chunks.
-const CHUNK: usize = 64 * 1024;
+const CHUNK: usize = 256 * 1024;
+/// Largest SFTP write request (the server's advertised limit still applies). The library's
+/// 32 KiB default keeps too little in flight to fill a link with any latency.
+const WRITE_LEN: u32 = 256 * 1024;
+/// Files of a folder sent at once: besides its bytes, each file costs several round trips.
+const PARALLEL_FILES: usize = 4;
+/// Read requests in flight: enough to keep the connection's receive window full.
+const CONCURRENT_READS: usize = 32;
+/// How long one request may wait for its reply. Generous: with many requests in flight on a
+/// slow link, the last of them waits for all the others' bytes to cross.
+const REQUEST_TIMEOUT_SECS: u64 = 60;
 /// Suffix of a transfer in progress, renamed over the real name once complete.
 const PART_SUFFIX: &str = ".coshell-part";
 /// Permission bits a client may set (no file-type bits).
@@ -102,7 +112,13 @@ impl Connection {
                 Some(_) => {}
             }
         }
-        let session = SftpSession::new(channel.into_stream()).await.map_err(|e| err("sftp", e))?;
+        let config = russh_sftp::client::Config {
+            max_write_packet_len: WRITE_LEN,
+            max_concurrent_reads: CONCURRENT_READS,
+            request_timeout_secs: REQUEST_TIMEOUT_SECS,
+            ..Default::default()
+        };
+        let session = SftpSession::new_with_config(channel.into_stream(), config).await.map_err(|e| err("sftp", e))?;
         Ok(Sftp(Arc::new(session)))
     }
 }
@@ -176,10 +192,23 @@ impl Sftp {
             }
             self.ensure_dir(dir).await?;
         }
-        for (path, to, _) in &files {
-            self.put(path, to, progress).await?;
-        }
-        Ok(())
+        // A few senders take the next file in turn. After a failure they start no new file, and
+        // the ones under way still finish (or clean up their partial file) before the error returns.
+        let next = AtomicUsize::new(0);
+        let failed = std::sync::Mutex::new(None);
+        let sender = || async {
+            while let Some((path, to, _)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if failed.lock().unwrap().is_some() {
+                    return;
+                }
+                if let Err(e) = self.put(path, to, progress).await {
+                    failed.lock().unwrap().get_or_insert(e);
+                    return;
+                }
+            }
+        };
+        futures::future::join_all((0..PARALLEL_FILES).map(|_| sender())).await;
+        failed.into_inner().unwrap().map_or(Ok(()), Err)
     }
 
     /// A folder at `path`, made unless one is there already.

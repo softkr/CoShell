@@ -37,6 +37,18 @@ const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_KEEPALIVE: Duration = Duration::from_secs(30);
 /// Missed keepalives before the connection is considered dead.
 const KEEPALIVE_MAX: usize = 3;
+/// Bytes each channel lets the server send ahead (russh default: 2 MiB). Downloads move at
+/// most this much per round trip, so a larger window keeps far-away servers fast.
+const WINDOW_SIZE: u32 = 8 * 1024 * 1024;
+/// Ciphers in order of preference: russh puts ChaCha20-Poly1305 first, but AES-GCM runs on the
+/// CPU's AES instructions and moves bytes faster. The rest is russh's own list.
+const CIPHERS: &[russh::cipher::Name] = &[
+    russh::cipher::AES_256_GCM,
+    russh::cipher::CHACHA20_POLY1305,
+    russh::cipher::AES_256_CTR,
+    russh::cipher::AES_192_CTR,
+    russh::cipher::AES_128_CTR,
+];
 /// Extra handshake time allowed while a host-key question is on screen.
 const PROMPT_GRACE: Duration = Duration::from_secs(300);
 
@@ -245,6 +257,8 @@ fn client_config(opts: &ConnectOptions) -> Arc<client::Config> {
         keepalive_interval: Some(opts.keepalive),
         keepalive_max: KEEPALIVE_MAX,
         nodelay: true,
+        window_size: WINDOW_SIZE,
+        preferred: russh::Preferred { cipher: std::borrow::Cow::Borrowed(CIPHERS), ..Default::default() },
         ..Default::default()
     })
 }

@@ -1061,6 +1061,7 @@ name = "coshell-ssh"
 version = "0.5.23"
 dependencies = [
  "coshell-term",
+ "futures",
  "russh",
  "russh-sftp",
  "tempfile",
