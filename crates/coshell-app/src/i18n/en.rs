@@ -466,7 +466,6 @@ pub fn en(s: &str) -> Option<&'static str> {
         "빈 폴더입니다" => "This folder is empty",
         "파일·폴더를 끌어다 놓으면 올라갑니다 · 오른쪽 클릭으로 이름 변경·권한·삭제" => "Drop files or folders here to upload · right-click to rename, set permissions or delete",
         "놓으면 {0}에 올라갑니다" => "Drop to upload into {0}",
-        "터미널 따라가기" => "Follow terminal",
         "터미널에서 폴더를 옮기면 이 목록도 따라갑니다" => "The list follows the terminal as it changes folders",
         "폴더 이름" => "Folder name",
         "이름 변경 · {0}" => "Rename · {0}",

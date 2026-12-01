@@ -244,10 +244,16 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
 
 /// "Follow the terminal": the panel shows the folder the shell is in.
 fn follow_toggle<'a>(id: TabId, on: bool) -> El<'a> {
-    let b = button(text(tr("터미널 따라가기")).size(10.5)).padding([3, 9]).on_press(msg(id, FilesMsg::Follow(!on))).style(crate::ui::tint_style(
-        if on { theme::ACCENT_TX } else { theme::TEXT_2 },
-        on,
-    ));
+    let glyph = crate::icons::tinted(&crate::icons::FOLDER_LINK, 15.0, if on { theme::ACCENT_TX } else { theme::TEXT_2 });
+    let b = button(container(glyph).center(26)).padding(0).on_press(msg(id, FilesMsg::Follow(!on))).style(move |_, st| {
+        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
+        let (bg, line) = match (on, hover) {
+            (true, _) => (alpha(theme::ACCENT_TX, if hover { 0.22 } else { 0.12 }), alpha(theme::ACCENT_TX, 0.32)),
+            (false, true) => (theme::BG_3, theme::LINE_2),
+            (false, false) => (theme::BG_2, theme::LINE),
+        };
+        button::Style { background: Some(Background::Color(bg)), border: Border { color: line, width: 1.0, radius: R_CONTROL.into() }, ..Default::default() }
+    });
     crate::ui::tip(b, tr("터미널에서 폴더를 옮기면 이 목록도 따라갑니다"), iced::widget::tooltip::Position::Bottom)
 }
 

@@ -44,6 +44,7 @@ svg_handle!(PLUG, "icons/plug.svg");
 svg_handle!(UNPLUG, "icons/unplug.svg");
 svg_handle!(FOLDER, "icons/folder.svg");
 svg_handle!(FOLDER_PLUS, "icons/folder-plus.svg");
+svg_handle!(FOLDER_LINK, "icons/folder-link.svg");
 svg_handle!(FILE, "icons/file.svg");
 // What kind of file it is, in the file panel.
 svg_handle!(FILE_CODE, "icons/file-code.svg");

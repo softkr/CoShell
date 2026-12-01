@@ -596,7 +596,7 @@ fn file_panel_lists_the_folder_and_offers_actions() {
     let (mut app, id) = app_with_files();
     {
         let mut ui = simulator(ui::view(&app));
-        for t in ["srv", "app", "logs", "app.conf", "812 B", "46.1 MB", "터미널 따라가기"] {
+        for t in ["srv", "app", "logs", "app.conf", "812 B", "46.1 MB"] {
             ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
         }
         assert!(ui.find("다운로드").is_err(), "actions wait for a file to be picked");
