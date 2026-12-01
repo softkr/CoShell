@@ -623,6 +623,43 @@ fn file_panel_lists_the_folder_and_offers_actions() {
 }
 
 #[test]
+fn file_panel_hides_dotfiles_until_asked_and_remembers() {
+    use crate::files::FilesMsg;
+    use crate::settings::Settings;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.toml");
+    let (mut app, id) = app_with_files();
+    app.settings_path = Some(path.clone());
+    app.tabs[0].files.entries.push(file(".bashrc", coshell_ssh::FileKind::File, 3771));
+    assert!(simulator(ui::view(&app)).find(".bashrc").is_err(), "hidden by default");
+
+    // The gear opens the folder options; the item turns hidden files on and closes the menu.
+    let _ = app.update(Message::Files(id, FilesMsg::Options(true)));
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.find("숨김 파일 보기").expect("folder options menu");
+        if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+            let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("file-options"));
+        }
+    }
+    let _ = app.update(Message::Files(id, FilesMsg::ShowHidden(true)));
+    assert!(!app.tabs[0].files.options, "menu closes on choice");
+    simulator(ui::view(&app)).find(".bashrc").expect("shown once asked");
+    let _ = app.update(Message::PersistState);
+    assert!(Settings::load(&path).unwrap().show_hidden, "remembered");
+
+    // Esc closes the menu too.
+    let _ = app.update(Message::Files(id, FilesMsg::Options(true)));
+    let _ = app.update(Message::Files(id, FilesMsg::Dismiss));
+    assert!(!app.tabs[0].files.options);
+
+    // A folder of only dotfiles says so instead of looking empty.
+    let _ = app.update(Message::Files(id, FilesMsg::ShowHidden(false)));
+    app.tabs[0].files.entries.retain(|e| e.name.starts_with('.'));
+    simulator(ui::view(&app)).find("숨김 파일만 있습니다").expect("not called empty");
+}
+
+#[test]
 fn file_panel_checks_names_and_asks_before_anything_is_lost() {
     use crate::files::{FileConfirm, FileInput, FilesMsg};
     let (mut app, id) = app_with_files();

@@ -136,6 +136,8 @@ pub struct Files {
     pub confirm: Option<FileConfirm>,
     /// Show the folder the terminal is in.
     pub follow: bool,
+    /// The folder options menu is open.
+    pub options: bool,
     /// The prompt's folder (as the prompt shows it) last acted on, so a folder is followed once.
     followed: Option<String>,
     pub edits: Vec<RemoteEdit>,
@@ -238,6 +240,10 @@ pub enum FilesMsg {
     ConfirmNo,
     OpDone(Result<(), String>),
     Follow(bool),
+    /// Open or close the folder options menu.
+    Options(bool),
+    /// List dotfiles too (an app-wide setting).
+    ShowHidden(bool),
     /// Look where the terminal is now.
     FollowTick,
     /// The prompt showed only this folder name; the shells' folders the server reported.
@@ -453,6 +459,10 @@ impl CoShell {
     pub(crate) fn update_files(&mut self, id: TabId, m: FilesMsg) -> Task<Message> {
         // Read before the panel is borrowed for writing.
         let terminal_cwd = matches!(m, FilesMsg::FollowTick | FilesMsg::Follow(true)).then(|| self.terminal_cwd(id)).flatten();
+        if let FilesMsg::ShowHidden(on) = m {
+            self.settings.show_hidden = on;
+            self.state_dirty = true;
+        }
         let Some(f) = self.files_mut(id) else { return Task::none() };
         match m {
             FilesMsg::Opened(r) => match r.take() {
@@ -501,6 +511,8 @@ impl CoShell {
                 f.selected = (f.selected.as_deref() != Some(name.as_str())).then_some(name);
             }
             FilesMsg::Menu(name) => f.menu = name,
+            FilesMsg::Options(open) => f.options = open,
+            FilesMsg::ShowHidden(_) => f.options = false,
             FilesMsg::Upload => {
                 return Task::perform(
                     async move {
@@ -585,7 +597,7 @@ impl CoShell {
                 return focus_input();
             }
             FilesMsg::Dismiss => {
-                if f.confirm.take().is_none() && f.menu.take().is_none() {
+                if f.confirm.take().is_none() && f.menu.take().is_none() && !std::mem::take(&mut f.options) {
                     f.input = None;
                 }
             }

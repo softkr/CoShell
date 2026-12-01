@@ -9,7 +9,7 @@ use crate::app::{CoShell, Message, Tab, TabId};
 use crate::context_menu::ContextMenu;
 use crate::files::{FileConfirm, FileInput, Files, FilesMsg, Link, Transfer, TransferState};
 use crate::i18n::{tf, tr};
-use crate::icons::{ARROW_UP, CHEVRON_RIGHT, DOWNLOAD, EXTERNAL_LINK, FILE, FILE_ARCHIVE, FILE_CODE, FILE_CONFIG, FILE_IMAGE, FILE_TERMINAL, FILE_TEXT, FOLDER, FOLDER_PLUS, KEY, PENCIL, REFRESH, UPLOAD, X};
+use crate::icons::{ARROW_UP, CHECK, CHEVRON_RIGHT, DOWNLOAD, EXTERNAL_LINK, FILE, FILE_ARCHIVE, FILE_CODE, FILE_CONFIG, FILE_IMAGE, FILE_TERMINAL, FILE_TEXT, FOLDER, FOLDER_COG, FOLDER_PLUS, KEY, PENCIL, REFRESH, UPLOAD, X};
 use crate::theme::{self, alpha};
 use crate::ui::{Btn, El, R_CARD, R_CONTROL, SEMIBOLD, btn, btn_style, card_style, input_style, muted};
 
@@ -176,6 +176,7 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
         icon_btn(&FOLDER_PLUS, tr("새 폴더"), Some(msg(id, FilesMsg::NewFolder))),
         Space::new().width(Length::Fill),
         follow_toggle(id, f.follow),
+        options_button(id, f.options, app.settings.show_hidden),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -190,7 +191,8 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
     let mut list = column![].spacing(1);
     // A folder just opened slides in from the side it was entered from, a row at a time.
     let moved = f.moved_since();
-    for (i, e) in f.entries.iter().enumerate() {
+    let shown: Vec<&FileEntry> = f.entries.iter().filter(|e| app.settings.show_hidden || !e.name.starts_with('.')).collect();
+    for (i, e) in shown.iter().copied().enumerate() {
         let row = entry_row(id, f, e);
         list = list.push(match moved {
             Some((elapsed, side)) => {
@@ -202,6 +204,8 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
     }
     if f.entries.is_empty() {
         list = list.push(centered(muted(if f.loading { tr("불러오는 중…") } else { tr("빈 폴더입니다") })));
+    } else if shown.is_empty() {
+        list = list.push(centered(muted(tr("숨김 파일만 있습니다"))));
     } else {
         list = list.push(container(muted(tr("파일·폴더를 끌어다 놓으면 올라갑니다 · 오른쪽 클릭으로 이름 변경·권한·삭제"))).padding([8, 6]));
     }
@@ -255,6 +259,36 @@ fn follow_toggle<'a>(id: TabId, on: bool) -> El<'a> {
         button::Style { background: Some(Background::Color(bg)), border: Border { color: line, width: 1.0, radius: R_CONTROL.into() }, ..Default::default() }
     });
     crate::ui::tip(b, tr("터미널에서 폴더를 옮기면 이 목록도 따라갑니다"), iced::widget::tooltip::Position::Bottom)
+}
+
+/// Folder options: a menu dropped down from a button.
+fn options_button<'a>(id: TabId, open: bool, show_hidden: bool) -> El<'a> {
+    let color = if open { theme::ACCENT_TX } else { theme::TEXT_2 };
+    let b = button(container(crate::icons::tinted(&FOLDER_COG, 15.0, color)).center(26)).padding(0).on_press(msg(id, FilesMsg::Options(!open))).style(move |_, st| {
+        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if open { alpha(theme::ACCENT_TX, 0.12) } else if hover { theme::BG_3 } else { theme::BG_2 })),
+            border: Border { color: if open { alpha(theme::ACCENT_TX, 0.32) } else { theme::LINE }, width: 1.0, radius: R_CONTROL.into() },
+            ..Default::default()
+        }
+    });
+    let item = button(
+        row![
+            if show_hidden { crate::icons::tinted(&CHECK, 12.0, theme::TEXT) } else { Space::new().width(12).into() },
+            text(tr("숨김 파일 보기")).size(12.5),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([5, 10])
+    .on_press(msg(id, FilesMsg::ShowHidden(!show_hidden)))
+    .style(menu_item_style(theme::TEXT));
+    let anchor = if open { b.into() } else { crate::ui::tip(b, tr("폴더 설정"), iced::widget::tooltip::Position::Bottom) };
+    ContextMenu::new(anchor, msg(id, FilesMsg::Options(true)), msg(id, FilesMsg::Options(false)))
+        .menu(open.then(|| menu_card(column![item])))
+        .drop_down()
+        .into()
 }
 
 fn input_row<'a>(id: TabId, input: &'a FileInput) -> El<'a> {
@@ -347,17 +381,7 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
 }
 
 fn entry_menu<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
-    let item = |label: &'a str, color: Color, m: FilesMsg| {
-        button(text(label).size(12.5)).width(Length::Fill).padding([5, 10]).on_press(msg(id, m)).style(move |_, st| {
-            let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hover.then_some(Background::Color(theme::ACCENT)),
-                text_color: if hover { theme::ON_ACCENT } else { color },
-                border: Border { radius: 6.0.into(), ..Default::default() },
-                ..Default::default()
-            }
-        })
-    };
+    let item = |label: &'a str, color: Color, m: FilesMsg| button(text(label).size(12.5)).width(Length::Fill).padding([5, 10]).on_press(msg(id, m)).style(menu_item_style(color));
     let name = e.name.clone();
     let mut col = column![].spacing(2);
     if e.kind == FileKind::Dir {
@@ -370,7 +394,25 @@ fn entry_menu<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
         .push(item(tr("이름 변경"), theme::TEXT, FilesMsg::RenameAsk(name.clone())))
         .push(item(tr("권한 변경"), theme::TEXT, FilesMsg::ChmodAsk(name.clone())))
         .push(item(tr("삭제"), theme::ERR_TX, FilesMsg::DeleteAsk(name)));
-    container(col)
+    menu_card(col)
+}
+
+/// A menu row: the accent behind it under the pointer.
+fn menu_item_style(color: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
+    move |_, st| {
+        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: hover.then_some(Background::Color(theme::ACCENT)),
+            text_color: if hover { theme::ON_ACCENT } else { color },
+            border: Border { radius: 6.0.into(), ..Default::default() },
+            ..Default::default()
+        }
+    }
+}
+
+/// The card a menu's rows sit on.
+fn menu_card<'a>(rows: iced::widget::Column<'a, Message>) -> El<'a> {
+    container(rows.spacing(2))
         .padding(4)
         .width(MENU_W)
         .style(|_| container::Style {

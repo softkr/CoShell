@@ -469,7 +469,7 @@ pub struct CoShell {
     pub term_font: iced::Font,
     term_font_name: String,
     /// Remembered state changed since the last write.
-    state_dirty: bool,
+    pub(crate) state_dirty: bool,
     pub search: Option<Search>,
     /// Connected SSH tab waiting for "close it?" confirmation.
     pub close_confirm: Option<TabId>,

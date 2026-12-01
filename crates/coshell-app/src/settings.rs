@@ -136,6 +136,8 @@ pub struct Settings {
     pub statusbar_open: bool,
     /// Show commands and their output as blocks (the raw terminal for full-screen programs).
     pub block_view: bool,
+    /// The file panel lists dotfiles too.
+    pub show_hidden: bool,
     pub window: WindowSize,
 }
 
@@ -156,6 +158,7 @@ impl Default for Settings {
             statusbar_open: true,
             sidebar_width: SIDEBAR_W_DEFAULT,
             block_view: true,
+            show_hidden: false,
             window: WindowSize::default(),
         }
     }

@@ -17,13 +17,14 @@ pub struct ContextMenu<'a, Message> {
     menu: Option<Element<'a, Message, Theme, Renderer>>,
     on_open: Message,
     on_close: Message,
+    drop_down: bool,
 }
 
 impl<'a, Message: Clone> ContextMenu<'a, Message> {
     /// `on_open` is sent on a right click, `on_close` on a click elsewhere, a scroll
     /// or the window losing focus (Esc is the app's: its shortcuts see every key).
     pub fn new(content: impl Into<Element<'a, Message, Theme, Renderer>>, on_open: Message, on_close: Message) -> Self {
-        Self { content: content.into(), menu: None, on_open, on_close }
+        Self { content: content.into(), menu: None, on_open, on_close, drop_down: false }
     }
 
     /// The menu to show (the app passes it only while this one is open).
@@ -31,7 +32,16 @@ impl<'a, Message: Clone> ContextMenu<'a, Message> {
         self.menu = menu;
         self
     }
+
+    /// The menu hangs just below the element, right edges lined up (for a button that opens it).
+    pub fn drop_down(mut self) -> Self {
+        self.drop_down = true;
+        self
+    }
 }
+
+/// Space between a button and the menu it drops down.
+const DROP_GAP: f32 = 4.0;
 
 /// Where the right click landed, relative to the element.
 #[derive(Default)]
@@ -110,11 +120,17 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for ContextMenu<'_, Messag
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let at = tree.state.downcast_ref::<State>().at;
-        let anchor = layout.position() + translation + Vector::new(at.x, at.y);
+        let bounds = layout.bounds();
+        let anchor = if self.drop_down {
+            Point::new(bounds.x + bounds.width, bounds.y + bounds.height + DROP_GAP) + translation
+        } else {
+            layout.position() + translation + Vector::new(at.x, at.y)
+        };
+        let right_aligned = self.drop_down;
         let (first, rest) = tree.children.split_at_mut(1);
         let content = self.content.as_widget_mut().overlay(&mut first[0], layout, renderer, viewport, translation);
         let menu = self.menu.as_mut().zip(rest.first_mut()).map(|(menu, tree)| {
-            overlay::Element::new(Box::new(Menu { menu, tree, anchor, on_close: self.on_close.clone() }))
+            overlay::Element::new(Box::new(Menu { menu, tree, anchor, right_aligned, on_close: self.on_close.clone() }))
         });
         if content.is_none() && menu.is_none() {
             return None;
@@ -128,6 +144,8 @@ struct Menu<'a, 'b, Message> {
     tree: &'a mut Tree,
     /// The click point, in window coordinates.
     anchor: Point,
+    /// The menu ends at the anchor instead of starting there.
+    right_aligned: bool,
     on_close: Message,
 }
 
@@ -136,7 +154,8 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Menu<'_, '_,
         let node = self.menu.as_widget_mut().layout(self.tree, renderer, &layout::Limits::new(Size::ZERO, bounds));
         let size = node.size();
         // Kept inside the window: flipped up near the bottom, pushed left near the right edge.
-        let x = self.anchor.x.min(bounds.width - size.width).max(0.0);
+        let left = if self.right_aligned { self.anchor.x - size.width } else { self.anchor.x };
+        let x = left.min(bounds.width - size.width).max(0.0);
         let y = if self.anchor.y + size.height > bounds.height { self.anchor.y - size.height } else { self.anchor.y }.max(0.0);
         node.move_to(Point::new(x, y))
     }
