@@ -17,8 +17,6 @@ pub const BG_3: Color = hex(0x2B2734);
 /// The dock's lit item: an ember against the aubergine (not the amber that marks production).
 pub const EMBER: Color = hex(0xE95420);
 pub const EMBER_HI: Color = hex(0xFF7043);
-/// The assistant's dock item.
-pub const SKY: Color = hex(0x38BDF8);
 /// Cards on the canvas (command blocks, chat bubbles): a faint lift.
 pub const CARD: Color = alpha(WHITE, 0.035);
 /// Chips and quiet buttons inside cards.

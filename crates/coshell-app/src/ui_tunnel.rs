@@ -87,23 +87,15 @@ pub fn describe_spec(spec: &ForwardSpec, b: Option<u16>) -> (&'static str, Strin
     }
 }
 
-fn chip<'a>(label: &'a str, color: Color) -> El<'a> {
-    container(text(label).size(10.5).color(color))
-        .padding([1, 6])
-        .style(move |_| container::Style {
-            background: Some(Background::Color(alpha(color, 0.12))),
-            border: Border { radius: 4.0.into(), ..Default::default() },
-            ..Default::default()
-        })
-        .into()
-}
+/// The bar of its state's colour at the start of a tunnel's line.
+const STATE_BAR: (f32, f32) = (3.0, 26.0);
 
 fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
     let (kind, desc) = describe(e);
     let requested = match &e.spec {
         ForwardSpec::Local { port, .. } | ForwardSpec::Dynamic { port, .. } | ForwardSpec::Remote { port, .. } => *port,
     };
-    let (dot, status, status_color): (Color, String, Color) = match &e.state {
+    let (state, status, status_color): (Color, String, Color) = match &e.state {
         TunnelState::Starting => (theme::WARN, tr("시작 중…").into(), theme::TEXT_3),
         TunnelState::Stopped => (theme::TEXT_3, tr("중지됨").into(), theme::TEXT_3),
         TunnelState::Failed(err) => (theme::ERR, err.clone(), theme::ERR_TX),
@@ -135,47 +127,38 @@ fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
     }
     actions = match &e.state {
         TunnelState::Running(_) | TunnelState::Starting => actions.push(container(icon_btn(&STOP, tr("중지"), Btn::Plain, Some(Message::TunnelStop(tab_id, id)))).id(TUNNEL_STOP)),
-        TunnelState::Stopped | TunnelState::Failed(_) => actions.push(container(icon_btn(&PLAY, tr("시작"), Btn::Primary, Some(Message::TunnelStart(tab_id, id)))).id(TUNNEL_START)),
+        TunnelState::Stopped | TunnelState::Failed(_) => actions.push(container(icon_btn(&PLAY, tr("시작"), Btn::Plain, Some(Message::TunnelStart(tab_id, id)))).id(TUNNEL_START)),
     };
     actions = actions.push(
         button(crate::icons::tinted(&X, 11.0, theme::TEXT_3)).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::TunnelRemove(tab_id, id)),
     );
-    let exposed: El<'_> = if e.spec.is_exposed() { chip(tr("외부 노출"), theme::WARN) } else { Space::new().into() };
-    container(
-        row![
-            text("●").size(9).color(dot),
-            column![
-                row![chip(kind, theme::ACCENT), exposed, mono(desc, 11.5, theme::TEXT)].spacing(6).align_y(Alignment::Center),
-                text(status).size(10.5).color(status_color),
-            ]
-            .spacing(3)
-            .width(Length::Fill),
-            actions,
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    )
-    .padding([7, 2])
-    .into()
+    // What kind it is in quiet words, the route in the terminal's face; only a warning is coloured.
+    let mut head = row![text(kind).size(11).font(crate::ui::MEDIUM).color(theme::TEXT_2)].spacing(8).align_y(Alignment::Center);
+    if e.spec.is_exposed() {
+        head = head.push(text(tr("외부 노출")).size(11).font(crate::ui::MEDIUM).color(theme::WARN));
+    }
+    let bar = container(Space::new()).width(STATE_BAR.0).height(STATE_BAR.1).style(move |_| container::Style {
+        background: Some(Background::Color(state)),
+        border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
+        ..Default::default()
+    });
+    let line = row![bar, column![head, mono(desc, 11.5, theme::TEXT), text(status).size(10.5).color(status_color)].spacing(3).width(Length::Fill), actions].spacing(10).align_y(Alignment::Center);
+    column![container(line).padding([8, 0]), crate::ui::rule(true)].into()
 }
 
-fn purpose(kind: char, current: char, title: &'static str, desc: &'static str) -> El<'static> {
+/// One of the three purposes, as a tab: the one chosen has a line of the accent under it.
+fn purpose(kind: char, current: char, title: &'static str) -> El<'static> {
     let on = kind == current;
-    button(column![text(title).size(12.5).color(if on { theme::TEXT } else { theme::TEXT_2 }), text(desc).size(10.5).color(theme::TEXT_3)].spacing(2))
-        .width(Length::Fill)
-        .padding([7, 10])
-        .on_press(Message::TunnelKind(kind))
-        .style(move |_, status| iced::widget::button::Style {
-            background: Some(Background::Color(if on || matches!(status, iced::widget::button::Status::Hovered) {
-                theme::BG_3
-            } else {
-                Color::TRANSPARENT
-            })),
-            text_color: theme::TEXT,
-            border: Border { color: if on { alpha(theme::ACCENT, 0.7) } else { theme::LINE_2 }, width: 1.0, radius: 8.0.into() },
-            ..Default::default()
-        })
-        .into()
+    let label = button(text(title).size(12.5).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM })).padding([4, 2]).on_press(Message::TunnelKind(kind)).style(move |_, status| iced::widget::button::Style {
+        text_color: if on || matches!(status, iced::widget::button::Status::Hovered) { theme::TEXT } else { theme::TEXT_2 },
+        ..Default::default()
+    });
+    let under = container(Space::new()).width(Length::Fill).height(2).style(move |_| container::Style {
+        background: on.then_some(Background::Color(theme::ACCENT)),
+        border: Border { radius: 1.0.into(), ..Default::default() },
+        ..Default::default()
+    });
+    column![label, under].width(Length::Shrink).align_x(Alignment::Center).into()
 }
 
 fn port_input<'a>(label: &'a str, placeholder: &'a str, value: &'a str, f: TunnelField) -> El<'a> {
@@ -206,10 +189,10 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
         button(text(tr(name)).size(11).color(theme::TEXT_2))
             .padding([2, 8])
             .on_press(Message::TunnelPreset(*port))
-            .style(|_, _| iced::widget::button::Style {
-                background: Some(Background::Color(theme::BG_2)),
+            .style(|_, status| iced::widget::button::Style {
+                background: Some(Background::Color(if matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed) { alpha(Color::WHITE, 0.14) } else { theme::CHIP })),
                 text_color: theme::TEXT,
-                border: Border { color: theme::LINE_2, width: 1.0, radius: crate::ui::R_CARD.into() },
+                border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
                 ..Default::default()
             })
             .into()
@@ -240,15 +223,14 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
         Ok((ForwardSpec::Dynamic { port, .. }, _)) => muted(tf("브라우저·앱의 프록시를 SOCKS5 localhost:{0} 로 지정하세요", &[&port])),
         Err(_) => muted(tr("포트를 입력하거나 위에서 고르세요")),
     };
-    let mut col = column![
-        row![
-            purpose('L', f.kind, tr("서버 포트 열기"), tr("서버의 DB·웹을 내 PC에서 접속")),
-            purpose('R', f.kind, tr("내 PC 포트 공유"), tr("내 PC 서비스를 서버에 공개")),
-            purpose('D', f.kind, tr("SOCKS 프록시"), tr("브라우저 트래픽을 서버로")),
-        ]
-        .spacing(6),
-    ]
-    .spacing(8);
+    // What the chosen purpose is for, under the tabs.
+    let about = match f.kind {
+        'L' => tr("서버의 DB·웹을 내 PC에서 접속"),
+        'R' => tr("내 PC 서비스를 서버에 공개"),
+        _ => tr("브라우저 트래픽을 서버로"),
+    };
+    let tabs = row![purpose('L', f.kind, tr("서버 포트 열기")), purpose('R', f.kind, tr("내 PC 포트 공유")), purpose('D', f.kind, tr("SOCKS 프록시"))].spacing(20);
+    let mut col = column![column![tabs, crate::ui::rule(true)], muted(about)].spacing(8);
     if !presets.is_empty() {
         col = col.push(row(chips.collect::<Vec<El<'_>>>()).spacing(6).wrap());
     }
@@ -266,29 +248,22 @@ fn add_form(app: &CoShell) -> El<'_> {
     } else {
         muted(tr("서버 목록에 저장된 서버라면 다음 접속 때 자동으로 열도록 저장할 수 있습니다"))
     };
-    let mut col = column![text(tr("새 터널")).size(12.5), builder(f)].spacing(8);
+    let mut col = column![text(tr("새 터널")).size(12).font(crate::ui::SEMIBOLD).color(theme::TEXT_2), builder(f)].spacing(8);
     let connected = app.active_tab().is_some_and(|t| t.conn.is_some());
     let open_btn = btn(tr("터널 열기"), Btn::Primary, connected.then_some(Message::TunnelAdd));
     col = col.push(row![persist, Space::new().width(Length::Fill), open_btn].align_y(Alignment::Center));
     if !connected {
         col = col.push(muted(tr("연결이 끝나면 열 수 있습니다")));
     }
-    container(col)
-        .padding(12)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::BG_2)),
-            border: Border { color: theme::LINE_2, width: 1.0, radius: crate::ui::R_CARD.into() },
-            ..Default::default()
-        })
-        .into()
+    container(col).padding(Padding::ZERO.top(10.0)).into()
 }
 
 pub fn popover(app: &CoShell) -> El<'_> {
     let Some(tab) = app.active_tab().filter(|t| !t.is_local()) else { return Space::new().into() };
     let mut col = column![
         row![
-            crate::icons::icon(&crate::icons::PORT_FORWARDING, 16.0),
-            text(tr("터널")).size(14),
+            crate::icons::tinted(&crate::icons::PORT_FORWARDING, 15.0, theme::TEXT_2),
+            text(tr("터널")).size(14).font(crate::ui::SEMIBOLD),
             Space::new().width(Length::Fill),
             button(crate::icons::tinted(&X, 11.0, theme::TEXT_3)).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::TunnelPanel),
         ]
@@ -301,7 +276,7 @@ pub fn popover(app: &CoShell) -> El<'_> {
         let hops = tab.route[..tab.route.len() - 1].join(" › ");
         col = col.push(text(tf("경유: {0}", &[&hops])).size(10.5).color(theme::TEXT_3));
     }
-    let mut list = column![].spacing(0);
+    let mut list = column![crate::ui::rule(true)].spacing(0);
     for e in &tab.tunnels {
         list = list.push(tunnel_row(tab.id, e));
     }
@@ -310,10 +285,10 @@ pub fn popover(app: &CoShell) -> El<'_> {
     }
     col = col.push(add_form(app));
     let card = container(crate::ui::scroll(col).height(Length::Shrink))
-        .padding(14)
+        .padding(18)
         .width(POPOVER_W)
         .max_height(POPOVER_MAX_H)
-        .style(card_style(theme::LINE_2));
+        .style(card_style());
     container(card)
         .width(Length::Fill)
         .height(Length::Fill)

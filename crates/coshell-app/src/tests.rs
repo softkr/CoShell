@@ -2420,7 +2420,7 @@ fn design_sample_screen() {
     let settings = iced::Settings { default_font: crate::fonts::SANS, ..Default::default() };
     let mut ui = iced_test::Simulator::with_size(settings, (1440.0, 900.0), ui::view(&app));
     // The cards say where a command ran with a folder chip; who is in the status bar.
-    for t in ["사용자", "ops@app-01 (192.168.10.42)", "df -h /var", "06:34:12", "SSH 연결됨", "지연시간: ", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
+    for t in ["ops@app-01 (192.168.10.42)", "df -h /var", "06:34:12", "SSH 연결됨", "지연시간", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
@@ -2536,7 +2536,7 @@ fn tab_dot_shows_the_session_state() {
     let t = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
     t.env = crate::hosts::Env::Prod;
     t.metas.push(crate::blocks::Meta::new("sudo apt upgrade -y", crate::blocks::Source::User));
-    assert_eq!(color(&app), crate::theme::WARN, "a command is running");
+    assert_eq!(color(&app), crate::theme::INFO, "a command is running");
     let t = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
     t.metas.last_mut().unwrap().took = Some(std::time::Duration::from_secs(3));
     assert_eq!(color(&app), crate::theme::OK, "done: back to green, even on production");
@@ -2600,7 +2600,7 @@ fn clicking_the_prompt_bar_gives_the_keyboard_back_to_the_shell() {
 
     // A click elsewhere (the file panel) takes the keyboard off the terminal; the bar must bring it back.
     let mut ui = simulator(ui::view(&app));
-    ui.click("명령어 입력 (Tab 자동완성 · '#'으로 바로 AI 질문)...").expect("prompt bar shown");
+    ui.click("명령어, 또는 #으로 AI에게 질문").expect("prompt bar shown");
     let messages: Vec<Message> = ui.into_messages().collect();
     assert!(messages.iter().any(|m| matches!(m, Message::FocusTerminal)), "{messages:?}");
 }

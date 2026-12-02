@@ -8,24 +8,14 @@ use crate::i18n::{tf, tr};
 use crate::icons::{CHECK, COPY, KEY, PLUS, TRASH};
 use crate::keys::{SshKey, display_path, expand};
 use crate::theme::{self, alpha};
-use crate::ui::{Btn, El, R_CARD, R_CONTROL, btn, card_style, icon_btn, icon_text_btn, input_style, muted};
+use crate::ui::{Btn, El, R_CONTROL, btn, card_style, icon_btn, icon_text_btn, input_style, muted};
 
-const CARD_W: f32 = 300.0;
 const IMPORT_W: f32 = 560.0;
 const PRIVATE_H: f32 = 130.0;
 
-fn tag<'a>(label: String, color: iced::Color) -> El<'a> {
-    container(text(label).size(10.5).font(crate::fonts::MONO).color(color))
-        .padding([1, 6])
-        .style(move |_| container::Style {
-            background: Some(Background::Color(alpha(color, 0.12))),
-            border: Border { radius: 5.0.into(), ..Default::default() },
-            ..Default::default()
-        })
-        .into()
-}
-
-fn key_card<'a>(app: &'a CoShell, k: &'a SshKey) -> El<'a> {
+/// A key as a line of the list: its name and note, what kind it is, where it is kept, then
+/// what can be done with it.
+fn key_line<'a>(app: &'a CoShell, k: &'a SshKey) -> El<'a> {
     let mut actions = row![].spacing(2).align_y(Alignment::Center);
     if let Some(p) = &k.info.public {
         actions = actions.push(icon_btn(&COPY, tr("공개 키 복사"), Btn::Ghost, Some(Message::KeyCopyPublic(p.clone()))));
@@ -37,37 +27,23 @@ fn key_card<'a>(app: &'a CoShell, k: &'a SshKey) -> El<'a> {
             icon_btn(&TRASH, tr("삭제"), Btn::Ghost, Some(Message::KeyDeleteAsk(k.path.clone())))
         });
     }
-    let head = row![
-        crate::icons::tinted(&KEY, 15.0, theme::TEXT_2),
-        text(k.name.clone()).size(13.5).color(theme::TEXT).wrapping(text::Wrapping::None),
-        Space::new().width(Length::Fill),
-        actions,
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    let rule = container(Space::new()).height(1).width(Length::Fill).style(|_| container::Style {
-        background: Some(Background::Color(theme::LINE_2)),
-        ..Default::default()
-    });
-    let mut tags = row![tag(k.info.algorithm.clone(), theme::ACCENT)].spacing(6).align_y(Alignment::Center);
-    if k.info.encrypted {
-        tags = tags.push(tag(tr("암호").into(), theme::WARN));
-    }
-    tags = tags.push(Space::new().width(Length::Fill)).push(muted(if k.managed { "CoShell".to_string() } else { "~/.ssh".into() }));
-    let mut body = column![head, rule, tags].spacing(10);
+    let mut line = row![crate::icons::tinted(&KEY, 14.0, theme::TEXT_2), text(k.name.clone()).size(13).font(crate::ui::MEDIUM).color(theme::TEXT).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
     if let Some(n) = &k.note {
-        body = body.push(text(n.clone()).size(11.5).color(theme::TEXT_2));
+        line = line.push(text(n.clone()).size(11.5).color(theme::TEXT_3).wrapping(text::Wrapping::None));
     }
-    container(body)
-        .width(CARD_W)
-        .padding([12, 14])
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::BG_2)),
-            border: Border { color: theme::LINE, width: 1.0, radius: R_CARD.into() },
-            ..Default::default()
-        })
-        .into()
+    line = line.push(Space::new().width(Length::Fill)).push(text(k.info.algorithm.clone()).size(11).font(crate::fonts::MONO).color(theme::TEXT_2));
+    if k.info.encrypted {
+        line = line.push(text(tr("암호")).size(11).color(theme::WARN));
+    }
+    // Where it is kept, in a column so the lines' ends agree.
+    line = line.push(container(muted(if k.managed { "CoShell".to_string() } else { "~/.ssh".into() })).width(KEPT_W)).push(container(actions).width(ACTIONS_W).align_x(Alignment::End));
+    column![container(line).padding([6, 0]).height(LINE_H).center_y(LINE_H), crate::ui::rule(true)].into()
 }
+
+/// A key's line, and its last two columns: where the key is kept, and its actions.
+const LINE_H: f32 = 42.0;
+const KEPT_W: f32 = 56.0;
+const ACTIONS_W: f32 = 84.0;
 
 /// Settings › SSH keys.
 pub fn page(app: &CoShell) -> El<'_> {
@@ -92,8 +68,8 @@ pub fn page(app: &CoShell) -> El<'_> {
         .padding(40)
         .into()
     } else {
-        let cards: Vec<El<'_>> = app.keys.iter().map(|k| key_card(app, k)).collect();
-        crate::ui::scroll(container(row(cards).spacing(12).wrap().vertical_spacing(12)).padding(Padding::ZERO.right(12.0)))
+        let lines: Vec<El<'_>> = std::iter::once(crate::ui::rule(true)).chain(app.keys.iter().map(|k| key_line(app, k))).collect();
+        crate::ui::scroll(container(column(lines)).padding(Padding::ZERO.right(12.0)))
             .height(Length::Fill)
             .into()
     };
@@ -191,7 +167,7 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         ]
         .spacing(8),
     );
-    container(crate::ui::scroll(col)).padding(20).width(IMPORT_W).style(card_style(theme::LINE_2)).into()
+    container(crate::ui::scroll(col)).padding(20).width(IMPORT_W).style(card_style()).into()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

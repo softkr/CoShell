@@ -12,15 +12,6 @@ use crate::icons::{CHEVRON_DOWN, DOCK_TERMINAL, PLUG, PLUS, SEARCH, UNPLUG};
 use crate::theme::{self, alpha};
 use crate::ui::{El, R_CONTROL, SEMIBOLD, fill, mono};
 
-/// Width of a lit server card's edge, and how fast its light turns (radians a second).
-const CARD_GLOW_W: f32 = 1.5;
-const CARD_GLOW_SPEED: f32 = 2.4;
-/// How far a card under the pointer lifts (px).
-const CARD_LIFT: f32 = 2.0;
-/// A lit card's face: the card colour as it looks on the side panel, but opaque, so the
-/// light behind it shows only along the edge and not through what is written on it.
-const CARD_LIT_FACE: Color = Color::from_rgb(0x1F as f32 / 255.0, 0x1C as f32 / 255.0, 0x24 as f32 / 255.0);
-
 /// Width of a host's right-click menu.
 const HOST_MENU_W: f32 = 140.0;
 /// The connect / disconnect icon on the hovered host row.
@@ -79,7 +70,6 @@ fn head(app: &CoShell) -> El<'_> {
 /// Width of the dock's column, and the side of its buttons.
 pub const DOCK_W: f32 = 60.0;
 const DOCK_BTN: f32 = 40.0;
-const DOCK_R: f32 = 16.0;
 
 /// One of the dock's buttons. `lit`: what it opens is showing, so it is tinted with
 /// `tone` and a bar of that colour stands beside it.
@@ -89,8 +79,9 @@ fn dock_item<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, 
     let b = button(container(crate::icons::tinted(icon, 20.0, ink)).center(DOCK_BTN)).padding(0).on_press(msg).style(move |_, st| {
         let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
         button::Style {
-            background: Some(Background::Color(alpha(tone, if on { 0.2 } else if hover { 0.12 } else { 0.055 }))),
-            border: Border { color: if on { alpha(tone, 0.45) } else { theme::LINE }, width: 1.0, radius: 12.0.into() },
+            // Bare on the rail: only the open one, and the one under the pointer, have a ground.
+            background: (on || hover).then_some(Background::Color(alpha(tone, if on { 0.16 } else { 0.08 }))),
+            border: Border { radius: 10.0.into(), ..Default::default() },
             ..Default::default()
         }
     });
@@ -112,7 +103,7 @@ pub fn dock_server_id(tab: crate::app::TabId) -> String {
 pub fn dock(app: &CoShell) -> El<'_> {
     let ember = (theme::EMBER, theme::EMBER_HI);
     let panel = |tab: SidebarTab| (app.settings.sidebar_open && app.sidebar_tab == tab).then_some(ember);
-    let chat = app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active).then_some((theme::SKY, theme::SKY));
+    let chat = app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active).then_some(ember);
     let top = column![
         dock_item(&crate::icons::DOCK_TERMINAL, tr("서버"), panel(SidebarTab::Servers), Message::DockTab(SidebarTab::Servers)),
         dock_item(&crate::icons::SPARKLES, tr("AI 대화 (⌘L)"), chat, Message::AiToggle),
@@ -134,15 +125,7 @@ pub fn dock(app: &CoShell) -> El<'_> {
         top
     };
     let foot = dock_item(&crate::icons::GRID, tr("설정 (⌘,)"), None, Message::SettingsOpen);
-    let pill = container(column![top, Space::new().height(Length::Fill), foot])
-        .padding(Padding { top: 8.0, right: 6.0, bottom: 8.0, left: 0.0 })
-        .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(alpha(Color::WHITE, 0.035))),
-            border: Border { color: theme::LINE, width: 1.0, radius: DOCK_R.into() },
-            ..Default::default()
-        });
-    container(crate::ui::lit(pill, DOCK_R)).padding(Padding { top: 8.0, right: 4.0, bottom: 8.0, left: 4.0 }).width(DOCK_W).height(Length::Fill).style(fill(theme::SIDEBAR)).into()
+    container(column![top, Space::new().height(Length::Fill), foot]).padding(Padding { top: 10.0, right: 0.0, bottom: 10.0, left: 4.0 }).width(DOCK_W).height(Length::Fill).style(fill(theme::SIDEBAR)).into()
 }
 
 /// A group's chevron, `open` (0 → 1) of the way from pointing right to pointing down.
@@ -159,8 +142,8 @@ enum Link {
     On,
 }
 
-/// Corner radius of a server's card.
-const SERVER_R: f32 = 12.0;
+/// Corner radius of a server's line.
+const SERVER_R: f32 = 8.0;
 /// Space between the servers of a group, and above and below a server's line: less for one
 /// that is not connected, so a long list of them stays short.
 const ROW_GAP: f32 = 3.0;
@@ -213,8 +196,7 @@ pub fn group_id(label: &str) -> String {
     format!("server-group-{label}")
 }
 
-/// Corner radius of a group's widget, and the size of its mark.
-const GROUP_R: f32 = 18.0;
+/// Size of a group's mark.
 const GROUP_MARK: f32 = 16.0;
 
 /// A group's mark: a ring in its environment's colour round a dot, like a dial's centre.
@@ -232,25 +214,6 @@ impl<M> iced::widget::canvas::Program<M> for GroupMark {
         let r = bounds.width.min(bounds.height) / 2.0 - 1.0;
         frame.stroke(&Path::circle(c, r), Stroke::default().with_width(1.5).with_color(self.colour));
         frame.fill(&Path::circle(c, r * 0.38), self.colour);
-        vec![frame.into_geometry()]
-    }
-}
-
-/// The dashed line under a group's title.
-struct Dashes;
-
-impl<M> iced::widget::canvas::Program<M> for Dashes {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path};
-        let mut frame = Frame::new(renderer, bounds.size());
-        let (dash, gap): (f32, f32) = (4.0, 3.0);
-        let mut x = 4.0;
-        while x < bounds.width - 4.0 {
-            frame.fill(&Path::rectangle(iced::Point::new(x, 0.0), iced::Size::new(dash.min(bounds.width - 4.0 - x), 1.0)), theme::LINE_2);
-            x += dash + gap;
-        }
         vec![frame.into_geometry()]
     }
 }
@@ -315,7 +278,7 @@ fn env_groups() -> [(Env, &'static str, Color); 4] {
 fn servers(app: &CoShell) -> El<'_> {
     let q = app.host_filter.trim().to_lowercase();
     let active_alias = app.active_tab().filter(|_| !app.host_view).and_then(|t| t.alias.clone());
-    let mut col = column![].spacing(12);
+    let mut col = column![].spacing(14);
     let mut any = false;
     // Rows on screen so far, for their turn in the entrance.
     let mut shown_rows = 0;
@@ -332,11 +295,11 @@ fn servers(app: &CoShell) -> El<'_> {
         any = true;
         let key = label.to_string();
         let collapsed = app.collapsed_groups.contains(&key);
-        // A group is one widget: its mark and name, how many, and a fold.
+        // A group's heading: its mark and name, how many, and a fold. Its servers are listed under it.
         let header = button(
             row![
                 iced::widget::canvas(GroupMark { colour: color }).width(GROUP_MARK).height(GROUP_MARK),
-                text(label).size(13.5).font(SEMIBOLD).color(theme::TEXT),
+                text(label).size(12).font(SEMIBOLD).color(theme::TEXT_2),
                 Space::new().width(Length::Fill),
                 text(items.len().to_string()).size(11.5).font(crate::fonts::MONO).color(theme::TEXT_3),
                 chevron(app.group_folding(&key).unwrap_or(if collapsed { 0.0 } else { 1.0 }), theme::TEXT_3),
@@ -408,7 +371,6 @@ fn servers(app: &CoShell) -> El<'_> {
                 }
                 // The action comes with the pointer; a server not in use shows none until then.
                 line = line.push(if idle && !(hovered || menu_open) { El::from(Space::new().width(24).height(24)) } else { link_icon(open_tab, &alias, hovered || menu_open) });
-                let lit = hovered && !menu_open;
                 let pad_y = if idle { ROW_PAD_IDLE } else { ROW_PAD };
                 // Connected: its load as rings under its name, like gauges on a desk.
                 let line: El<'_> = match stats {
@@ -423,15 +385,12 @@ fn servers(app: &CoShell) -> El<'_> {
                     }
                     None => line.into(),
                 };
-                let row_btn = button(line).width(Length::Fill).padding(if lit { Padding::from([pad_y - CARD_GLOW_W, 10.0 - CARD_GLOW_W]) } else { Padding::from([pad_y, 10.0]) }).on_press_maybe(msg).style(move |_, st| {
+                let row_btn = button(line).width(Length::Fill).padding([pad_y, 10.0]).on_press_maybe(msg).style(move |_, st| {
                         let hover = hovered || menu_open || matches!(st, button::Status::Hovered | button::Status::Pressed);
                         button::Style {
-                            // Lines in the group's widget, not cards of their own: the open server
-                            // has a wash of the accent, one under the pointer a lighter one.
-                            background: Some(Background::Color(if lit {
-                                // On its lit edge: opaque, so the light shows only round it.
-                                CARD_LIT_FACE
-                            } else if active {
+                            // Lines of a list, not cards: the open server has a wash of the accent,
+                            // one under the pointer a lighter one.
+                            background: Some(Background::Color(if active {
                                 alpha(theme::ACCENT, 0.16)
                             } else if hover {
                                 alpha(Color::WHITE, 0.06)
@@ -439,28 +398,10 @@ fn servers(app: &CoShell) -> El<'_> {
                                 Color::TRANSPARENT
                             })),
                             text_color: theme::TEXT,
-                            border: Border {
-                                color: Color::TRANSPARENT,
-                                width: 0.0,
-                                radius: (SERVER_R - if lit { CARD_GLOW_W } else { 0.0 }).into(),
-                            },
+                            border: Border { radius: SERVER_R.into(), ..Default::default() },
                             ..Default::default()
                         }
                     });
-                // Under the pointer: it lifts, and a light runs round its edge.
-                let row_btn: El<'_> = if lit {
-                    let angle = app.host_hover_since.map_or(0.0, |since| since.elapsed().as_secs_f32() * CARD_GLOW_SPEED);
-                    let edge = iced::gradient::Linear::new(iced::Radians(angle)).add_stop(0.0, theme::PURPLE).add_stop(0.5, theme::BLUE).add_stop(1.0, theme::TEAL);
-                    let framed = container(row_btn).padding(CARD_GLOW_W).width(Length::Fill).style(move |_| container::Style {
-                        background: Some(Background::Gradient(edge.into())),
-                        border: Border { radius: SERVER_R.into(), ..Default::default() },
-                        shadow: iced::Shadow { color: alpha(theme::PURPLE, 0.3), offset: iced::Vector::new(0.0, 4.0), blur_radius: 16.0 },
-                        ..Default::default()
-                    });
-                    crate::motion::Shift::new(framed, 1.0, iced::Vector::new(0.0, -CARD_LIFT), true).into()
-                } else {
-                    row_btn.into()
-                };
                 let row_btn = mouse_area(row_btn).on_enter(Message::HostHover(alias.clone(), true)).on_exit(Message::HostHover(alias.clone(), false));
                 let row: El<'_> = ContextMenu::new(row_btn, Message::HostMenu(Some(alias.clone())), Message::HostMenu(None)).menu(menu_open.then(|| host_menu(app, &alias))).into();
                 // The panel just opened: the rows slide in from the left, one after another.
@@ -479,15 +420,11 @@ fn servers(app: &CoShell) -> El<'_> {
             Some(open) => crate::motion::Fold::new(rows, open).into(),
             None => rows.into(),
         };
-        let mut widget = column![header].spacing(6);
+        let mut widget = column![header].spacing(2);
         if !collapsed || folding.is_some() {
-            widget = widget.push(iced::widget::canvas(Dashes).width(Length::Fill).height(1)).push(rows);
+            widget = widget.push(rows);
         }
-        let widget = container(widget).id(iced::widget::Id::from(group_id(label))).padding(Padding { top: 6.0, right: 6.0, bottom: 8.0, left: 6.0 }).width(Length::Fill).style(|_| container::Style {
-            background: Some(Background::Color(alpha(Color::WHITE, 0.035))),
-            border: Border { color: theme::LINE, width: 1.0, radius: GROUP_R.into() },
-            ..Default::default()
-        });
+        let widget = container(widget).id(iced::widget::Id::from(group_id(label))).width(Length::Fill);
         col = col.push(widget);
     }
     if !any {
@@ -586,9 +523,3 @@ pub(crate) fn load_colour(v: u8) -> Color {
         _ => theme::OK,
     }
 }
-
-/// What CPU and memory are marked with.
-pub(crate) const CPU_COLOUR: Color = theme::TEAL;
-pub(crate) const MEM_COLOUR: Color = theme::PURPLE;
-
-

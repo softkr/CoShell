@@ -2,7 +2,7 @@
 //! right-aligned against its control, with explanations lined up under the controls.
 
 use iced::widget::{Space, column, container, pick_list, row, text};
-use iced::{Alignment, Background, Border, Font, Length, Padding};
+use iced::{Alignment, Font, Length, Padding};
 
 use crate::app::Message;
 use crate::theme;
@@ -11,7 +11,7 @@ use crate::ui::{El, muted};
 /// Space between a label and its control.
 pub(crate) const GAP: f32 = 12.0;
 /// Height of a dialog's title bar.
-const TITLE_H: f32 = 40.0;
+const TITLE_H: f32 = 44.0;
 
 pub(crate) fn section<'a>(title: &'a str) -> El<'a> {
     text(title).size(12.5).font(Font { weight: iced::font::Weight::Bold, ..crate::fonts::SANS }).color(theme::TEXT).into()
@@ -65,16 +65,11 @@ pub(crate) fn dropdown<'a, T: Copy + PartialEq + 'a>(all: &[T], current: T, name
         .into()
 }
 
-/// A dialog's title bar: the title centred over a hairline, rounded like the dialog it tops.
+/// A dialog's title: at the left, where its content starts, over a hairline.
 pub(crate) fn title_bar<'a>(title: impl text::IntoFragment<'a>) -> El<'a> {
-    let bar = container(text(title).size(13).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::TEXT))
-        .center_x(Length::Fill)
-        .center_y(TITLE_H)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::BG_1)),
-            // One less than the dialog's: the bar sits inside its outline.
-            border: Border { radius: iced::border::Radius { top_left: crate::ui::R_DIALOG - 1.0, top_right: crate::ui::R_DIALOG - 1.0, ..Default::default() }, ..Default::default() },
-            ..Default::default()
-        });
+    let bar = container(text(title).size(14).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::TEXT))
+        .padding(Padding { top: 0.0, right: 18.0, bottom: 0.0, left: 18.0 })
+        .width(Length::Fill)
+        .center_y(TITLE_H);
     column![bar, crate::ui::rule(true)].into()
 }

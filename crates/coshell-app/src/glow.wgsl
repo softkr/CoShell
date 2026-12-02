@@ -1,5 +1,5 @@
-// The AI's light: an orb of glass with a voice inside it, and the wave over the conversation.
-// Every pixel adds up the light that reaches it, so nothing here has an edge.
+// The AI's light: its mark (a ball of light, petals of colour circling in it), and the wave
+// over the conversation. Every pixel adds up the light that reaches it, so nothing has an edge.
 
 struct Light {
     // x: seconds, y: voice (0 sea → 1 speaking), z: surge (1 → 0 on arrival), w: 0 orb, 1 wave
@@ -50,144 +50,64 @@ fn syllable(t: f32, rate: f32, seed: f32) -> f32 {
 
 // ---------------------------------------------------------------- orb
 
-// ---------------------------------------------------------------- mist
-
-fn hash(p: vec2<f32>) -> f32 {
-    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
-}
-
-fn noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let s = f * f * (3.0 - 2.0 * f);
-    let a = hash(i);
-    let b = hash(i + vec2<f32>(1.0, 0.0));
-    let c = hash(i + vec2<f32>(0.0, 1.0));
-    let d = hash(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
-}
-
-fn fbm(p: vec2<f32>) -> f32 {
-    var q = p;
-    var v = 0.0;
-    var amp = 0.5;
-    for (var i = 0; i < 5; i++) {
-        v += amp * noise(q);
-        q = mat2x2<f32>(1.6, 1.2, -1.2, 1.6) * q;
-        amp *= 0.5;
-    }
-    return v;
-}
-
-// Coloured mist rising slowly through the glass, folding over itself; brighter as it speaks.
-fn mist(p: vec2<f32>, t: f32, voice: f32) -> vec3<f32> {
-    let q = p * 1.5;
-    let w = vec2<f32>(fbm(q + vec2<f32>(0.0, t * 0.11)), fbm(q + vec2<f32>(5.2, 1.3) - vec2<f32>(0.0, t * 0.08)));
-    let n = fbm(q + 1.9 * w + vec2<f32>(0.0, -t * 0.16));
-    let colour = mix(mix(PURPLE, BLUE, smoothstep(0.2, 0.8, w.x)), TEAL, smoothstep(0.5, 0.95, n) * 0.6);
-    let pulse = 0.75 + 0.6 * voice * syllable(t, 2.4, 0.7);
-    return colour * smoothstep(0.32, 0.95, n) * pulse;
-}
-
-// A few motes of light drifting up through the glass, each twinkling on its own.
-fn motes(p: vec2<f32>, t: f32) -> vec3<f32> {
-    var lit = vec3<f32>(0.0);
-    for (var i = 0; i < 7; i++) {
-        let f = f32(i);
-        let rise = fract(t * 0.045 + f * 0.137) * 1.8 - 0.9;
-        let at = vec2<f32>(0.62 * sin(t * 0.21 + f * 2.3), -rise);
-        let d = p - at;
-        let twinkle = 0.5 + 0.5 * sin(t * (2.0 + 0.4 * f) + f * 1.7);
-        let life = sin(fract(t * 0.045 + f * 0.137) * PI);
-        lit += mix(vec3<f32>(0.85, 0.9, 1.0), tint(i % 4), 0.4) * exp(-dot(d, d) / 0.0009) * twinkle * life;
-    }
-    return lit;
-}
-
-// ---------------------------------------------------------------- orb
-
-// The orb: a glass ball with mist rising in it and, through the mist, the voice's threads of
-// light, which roll like the sea while it waits and swell like a voice while it answers.
+// The AI's mark: a ball of light. Four soft petals of colour circle its middle, each at its
+// own pace, drawn out along a swirl; where they cross the light adds up toward white. While it
+// waits they drift; while it answers they swell and reach out with each thing said.
 fn orb(uv: vec2<f32>) -> vec4<f32> {
     let t = u.a.x;
     let voice = u.a.y;
-    // The glass keeps a little of its box free for the light it gives off.
-    let R = 0.9;
-    let p = (uv * 2.0 - 1.0) / R;
-    let r = length(p);
-    let px = fwidth(p.x);
-    let inside = 1.0 - smoothstep(1.0 - 1.5 * px, 1.0 + 0.5 * px, r);
-
-    // Depth of the glass: a ball seen from the front.
+    // The ball keeps a little of its box free for the light it gives off.
+    let R = 0.86;
+    let q = (uv * 2.0 - 1.0) / R;
+    let r = length(q);
+    let px = fwidth(q.x);
+    let inside = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
+    // Depth of the ball, seen from the front.
     let z = sqrt(max(1.0 - r * r, 0.0));
 
-    // The dark of the glass, a little lighter where the light comes from.
-    var col = mix(vec3<f32>(0.016, 0.014, 0.04), vec3<f32>(0.085, 0.075, 0.17), smoothstep(1.3, -0.9, p.x + p.y));
-    // A faint light at its heart.
-    col += vec3<f32>(0.1, 0.09, 0.2) * exp(-r * r * 3.2) * (0.7 + 0.5 * voice);
+    // The swirl: the page is turned more the nearer the middle, so petals trail like a current.
+    let turn = 1.5 * (1.0 - r) + 0.25 * sin(0.4 * t);
+    let p = vec2<f32>(cos(turn) * q.x - sin(turn) * q.y, sin(turn) * q.x + cos(turn) * q.y);
 
     var lit = vec3<f32>(0.0);
-    // The mist, quiet behind the threads, and motes of light drifting up through it.
-    lit += mist(p, t, voice) * 0.5 * smoothstep(1.0, 0.55, r);
-    lit += motes(p, t) * 0.6;
-
-    // The threads: each a fine bright core inside a soft glow, thicker where it swells,
-    // tapering to nothing at the glass, its colour turning along it like light through a
-    // prism, and a faint veil between it and the middle that fades out before the middle (so
-    // no line is ruled across the ball).
-    let x = p.x;
-    let room = sqrt(max(1.0 - x * x, 0.0));
-    let py = fwidth(p.y);
-    let fine = max(0.9 * py, 0.012);
-    for (var k = 0; k < 5; k++) {
-        let b = f32(k);
-        let share = 1.0 - 0.12 * b;
-        let at = 0.8 * room * tanh(ribbon(0.5 + 0.5 * x, t + 0.7 * b, k, voice, 0.42) * share * 2.4);
-        let lift = smoothstep(0.0, 0.35, abs(at));
-        // Along the thread its colour turns from one of the palette to the next.
-        let turn = 0.5 + 0.5 * sin(2.2 * x + 0.35 * t + 1.7 * b);
-        let colour = mix(tint(k % 4), tint((k + 1) % 4), turn);
-        let width = fine * (0.8 + 1.6 * lift);
-        let d = abs(p.y - at);
-        let core = exp(-pow(d / width, 2.0));
-        let glow = exp(-d / (4.0 * width)) * 0.22 + exp(-d / (16.0 * width)) * 0.07;
-        let between = step(min(at, 0.0), p.y) * step(p.y, max(at, 0.0));
-        let veil = between * smoothstep(0.15, 1.0, abs(p.y) / max(abs(at), 0.001)) * 0.2 * lift;
-        let strength = (1.0 - 0.13 * b) * (0.35 + 0.65 * lift);
-        // The core is whiter where the thread swells highest.
-        lit += (mix(colour, vec3<f32>(1.0), 0.35 * lift) * core * 0.85 + colour * (glow + veil)) * strength;
+    for (var k = 0; k < 4; k++) {
+        let f = f32(k);
+        let loud = voice * syllable(t, 2.4 + 0.5 * f, 0.7 + 1.9 * f);
+        // Every other petal goes round the other way.
+        let way = 1.0 - 2.0 * f32(k % 2);
+        let a = way * (0.35 + 0.12 * f) * t + 1.571 * f + 0.5 * sin(0.23 * t + f);
+        let out = vec2<f32>(cos(a), sin(a));
+        let along = vec2<f32>(-out.y, out.x);
+        let d = p - out * (0.36 + 0.16 * loud);
+        let e = vec2<f32>(dot(d, along) / (0.52 + 0.1 * loud), dot(d, out) / (0.24 + 0.1 * loud));
+        lit += tint(k) * exp(-dot(e, e)) * (0.95 + 0.7 * loud);
     }
-    // Out of nothing at the glass's edge.
-    lit *= mix(0.25, 1.0, smoothstep(0.0, 0.75, room));
-    // Light adds up, then rolls off toward white where it is crowded.
-    lit *= 0.8 + 0.2 * z;
-    col += vec3<f32>(1.0) - exp(-lit * 1.1);
+    // Its heart, whiter as it speaks.
+    let said = voice * (0.4 + 0.6 * syllable(t, 2.6, 0.7));
+    lit += vec3<f32>(0.9, 0.92, 1.0) * exp(-r * r / 0.07) * (0.3 + 0.55 * said);
 
-    // The glass itself: darker toward its edge, a rim that catches colour, a soft highlight.
-    col *= 0.5 + 0.5 * smoothstep(0.0, 0.55, z);
-    let fres = pow(1.0 - z, 2.6);
-    let around = 0.5 + 0.5 * sin(atan2(p.y, p.x) * 1.0 + 0.9);
-    let rim = mix(mix(PURPLE, TEAL, around), BLUE, smoothstep(0.0, 1.0, p.x * 0.5 + p.y * 0.5 + 0.5));
-    col += rim * fres * (0.55 + 0.25 * voice) * 1.35;
-    let hp = (p - vec2<f32>(-0.3, -0.5)) / vec2<f32>(0.5, 0.24);
-    col += vec3<f32>(0.85, 0.9, 1.0) * exp(-dot(hp, hp) * 1.6) * 0.13;
-    let lp = (p - vec2<f32>(0.25, 0.66)) / vec2<f32>(0.5, 0.16);
-    col += mix(PURPLE, BLUE, 0.5) * exp(-dot(lp, lp) * 1.8) * 0.1;
+    // Dark behind the light; light adds up, then rolls off toward white where it is crowded.
+    var col = vec3<f32>(0.03, 0.026, 0.075) + (vec3<f32>(1.0) - exp(-lit * 1.7));
+    // The ball itself: a little darker toward its edge, a rim that catches colour, a highlight.
+    col *= 0.62 + 0.38 * smoothstep(0.0, 0.6, z);
+    let around = 0.5 + 0.5 * sin(atan2(q.y, q.x) + 0.3 * t);
+    col += mix(mix(PURPLE, TEAL, around), ROSE, 0.25) * pow(1.0 - z, 2.4) * (0.5 + 0.3 * said);
+    let hp = (q - vec2<f32>(-0.3, -0.52)) / vec2<f32>(0.48, 0.22);
+    col += vec3<f32>(0.9, 0.93, 1.0) * exp(-dot(hp, hp) * 1.6) * 0.16;
 
     // The light it gives off, fading to nothing before its box ends.
     let out_r = max(r - 1.0, 0.0);
     let reach = (1.0 / R - 1.0);
     let fade = 1.0 - smoothstep(0.0, reach, out_r);
-    let aura = mix(PURPLE, BLUE, smoothstep(-1.0, 1.0, p.x)) * fade * fade * (0.2 + 0.28 * voice);
+    let aura = mix(PURPLE, TEAL, smoothstep(-1.0, 1.0, q.x + q.y)) * fade * fade * (0.2 + 0.32 * said);
 
-    // Glass over what is behind it; the aura only adds light.
     return vec4<f32>(col * inside + aura * (1.0 - inside), inside);
 }
 
 // ---------------------------------------------------------------- wave
 
 // Where ribbon `k` is at `x` (0 → 1), from the middle, in shares of the half height.
-// `lengths` scales how many waves fit across (1 for the wide sheet, fewer in the orb).
+// `lengths` scales how many waves fit across (1 for the wide sheet).
 fn ribbon(x: f32, t: f32, k: i32, voice: f32, lengths: f32) -> f32 {
     let b = f32(k);
     let cycles = (1.25 + 0.42 * b) * lengths;

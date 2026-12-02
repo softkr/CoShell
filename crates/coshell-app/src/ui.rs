@@ -202,27 +202,32 @@ fn scroll_style(theme: &Theme, status: scrollable::Status, area: u64) -> scrolla
     scrollable::Style { vertical_rail: rail, horizontal_rail: rail, ..scrollable::default(theme, status) }
 }
 
-/// `content` with a line of light along its upper edge, as glass catches it. The line
-/// fades out towards the corners, which are rounded by `radius`.
-pub(crate) fn lit<'a>(content: impl Into<El<'a>>, radius: f32) -> El<'a> {
-    let light = container(Space::new()).width(Length::Fill).height(1).style(|_| {
-        let across = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
-            .add_stop(0.0, Color::TRANSPARENT)
-            .add_stop(0.2, alpha(Color::WHITE, EDGE_LIGHT))
-            .add_stop(0.8, alpha(Color::WHITE, EDGE_LIGHT))
-            .add_stop(1.0, Color::TRANSPARENT);
-        container::Style { background: Some(Background::Gradient(across.into())), ..Default::default() }
+/// The stream's left margin: when a command ran, `#` beside a question, the assistant's mark.
+pub(crate) const GUTTER_W: f32 = 62.0;
+/// The line down the margin's edge, and the space between it and what it marks.
+const SPINE_W: f32 = 2.0;
+const GUTTER_GAP: f32 = 16.0;
+
+/// One entry of the stream: `mark` in the margin, a length of the margin's line in `spine`
+/// (a command's; transparent for anything else), then the entry itself.
+pub(crate) fn gutter_row<'a>(mark: impl Into<El<'a>>, spine: Color, content: impl Into<El<'a>>) -> El<'a> {
+    let mark = container(mark).align_right(GUTTER_W).padding(Padding::ZERO.right(10.0));
+    let line = container(Space::new()).width(SPINE_W).height(Length::Fill).style(move |_| container::Style {
+        background: Some(Background::Color(spine)),
+        border: Border { radius: (SPINE_W / 2.0).into(), ..Default::default() },
+        ..Default::default()
     });
-    stack![content.into(), container(light).padding(Padding { top: 1.0, right: radius, bottom: 0.0, left: radius })].into()
+    let entry = row![mark, Space::new().width(SPINE_W + GUTTER_GAP), container(content).width(Length::Fill)];
+    // The line is laid over the entry, so it is as tall as the entry and no taller.
+    stack![entry, container(line).padding(Padding::ZERO.left(GUTTER_W))].width(Length::Fill).height(Length::Shrink).into()
 }
 
-/// How bright the light on a panel's upper edge is.
-const EDGE_LIGHT: f32 = 0.09;
-
-pub(crate) fn card_style(border_color: Color) -> impl Fn(&Theme) -> container::Style {
-    move |_| container::Style {
+/// A dialog's frame: one quiet outline whatever it is about. What it concerns (production, a
+/// warning, an error) is said by `marked`.
+pub(crate) fn card_style() -> impl Fn(&Theme) -> container::Style {
+    |_| container::Style {
         background: Some(Background::Color(theme::BG_2)),
-        border: Border { color: border_color, width: 1.0, radius: R_DIALOG.into() },
+        border: Border { color: theme::LINE_2, width: 1.0, radius: R_DIALOG.into() },
         text_color: Some(theme::TEXT),
         shadow: iced::Shadow {
             color: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
@@ -231,6 +236,19 @@ pub(crate) fn card_style(border_color: Color) -> impl Fn(&Theme) -> container::S
         },
         ..Default::default()
     }
+}
+
+/// `dialog` with a length of line in `colour` down its left edge, as a command has in the
+/// stream's margin: the one mark of what it concerns. None: as it is.
+pub(crate) fn marked<'a>(dialog: impl Into<El<'a>>, colour: Option<Color>) -> El<'a> {
+    let Some(colour) = colour else { return dialog.into() };
+    let line = container(Space::new()).width(SPINE_W + 1.0).height(Length::Fill).style(move |_| container::Style {
+        background: Some(Background::Color(colour)),
+        border: Border { radius: R_PILL.into(), ..Default::default() },
+        ..Default::default()
+    });
+    // Clear of the rounded corners.
+    stack![dialog.into(), container(line).padding(Padding { top: R_DIALOG, right: 0.0, bottom: R_DIALOG, left: 0.0 })].into()
 }
 
 /// Drop-down in the app's colours (the stock one is grey with a heavy arrow).
@@ -311,7 +329,7 @@ pub(crate) fn kbd<'a>(s: impl Into<String>) -> El<'a> {
     .into()
 }
 
-/// The AI's state as its mark shows it: the moment of the wave in its orb, and whether it is
+/// The AI's state as its mark shows it: the moment of the wave across it, and whether it is
 /// speaking (a reply is coming). Blink and glance pace the conversation's other marks.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Face {
@@ -338,12 +356,12 @@ impl Face {
     }
 }
 
-/// The orb's width (and height) over the `height` a face is asked for: as wide as the pill
+/// The mark's width (and height) over the `height` a face is asked for: as wide as the pill
 /// it replaced, so it has room to show what moves in it.
 pub(crate) const FACE_ASPECT: f32 = 1.8;
 
-/// The AI's mark: a glass orb with the conversation's wave inside it, rolling like the sea
-/// while it waits and flickering like a voice while it answers. `height` (about) tall.
+/// The AI's mark: a ball of light, petals of colour circling in it. They drift while it waits
+/// and swell while it answers. `height` (about) tall.
 pub(crate) fn face<'a>(height: f32, f: Face) -> El<'a> {
     let d = height * FACE_ASPECT;
     let soft = iced::widget::canvas(Orb(f)).width(d).height(d);
@@ -352,10 +370,10 @@ pub(crate) fn face<'a>(height: f32, f: Face) -> El<'a> {
 
 struct Orb(Face);
 
-/// The voice's bands, back to front: colour and how tall they get (over the room there is).
-const ORB_BANDS: [(Color, f32); 3] = [(theme::PURPLE, 0.95), (theme::BLUE, 0.8), (theme::TEAL, 0.62)];
+/// The mark's petals, in the order they sit round its middle.
+const ORB_PETALS: [Color; 4] = [theme::PURPLE, theme::BLUE, theme::TEAL, theme::EMBER];
 
-/// How tall band `band` is at `x` (0 → 1 across the orb), at time `t`: 0 at the edges, up to
+/// How loud the voice is at `x` (0 → 1 across the mark), at time `t`: 0 at the edges, up to
 /// about 1. A few soft swells drift slowly along it. Waiting, they breathe; speaking, each
 /// rises and falls a few times a second, like syllables.
 /// (Every speed is a whole number of hundredths, so the time can wrap at τ·100 unseen.)
@@ -381,57 +399,26 @@ pub(crate) fn orb_level(x: f32, t: f32, band: usize, voice: bool) -> f32 {
 impl<Message> iced::widget::canvas::Program<Message> for Orb {
     type State = ();
 
+    /// The mark without a GPU: the same ball and petals, as plain discs of colour.
     fn draw(&self, _: &(), renderer: &iced::Renderer, _: &Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path, Stroke, gradient};
+        use iced::widget::canvas::{Frame, Path};
         use iced::Point;
         let mut frame = Frame::new(renderer, bounds.size());
-        // A hair inside its box, so the rim is never cut.
+        // A hair inside its box, so the edge is never cut.
         let r = bounds.width.min(bounds.height) / 2.0 - 0.75;
         let c = Point::new(bounds.width / 2.0, bounds.height / 2.0);
         let t = f32::from(self.0.turn) / 100.0;
-        // The glass: deep at the bottom right, lighter where the light comes from.
-        let glass = gradient::Linear::new(Point::new(c.x - r, c.y - r), Point::new(c.x + r, c.y + r))
-            .add_stop(0.0, Color::from_rgb8(0x2C, 0x29, 0x46))
-            .add_stop(1.0, Color::from_rgb8(0x08, 0x07, 0x12));
-        frame.fill(&Path::circle(c, r), glass);
-        // A soft light in the middle, behind the wave.
-        for (share, a) in [(0.7, 0.05), (0.45, 0.08), (0.25, 0.12)] {
-            frame.fill(&Path::circle(c, r * share), Color { a, ..Color::WHITE });
+        frame.fill(&Path::circle(c, r), Color::from_rgb8(0x0C, 0x0A, 0x1C));
+        for (k, colour) in ORB_PETALS.into_iter().enumerate() {
+            let f = k as f32;
+            let loud = orb_level(0.5, t, k % 3, self.0.voice);
+            // Every other petal goes round the other way.
+            let way = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let a = way * (0.35 + 0.12 * f) * t + std::f32::consts::FRAC_PI_2 * f;
+            let at = Point::new(c.x + 0.36 * r * a.cos(), c.y + 0.36 * r * a.sin());
+            frame.fill(&Path::circle(at, r * (0.4 + 0.2 * loud)), Color { a: 0.6, ..colour });
         }
-        // The voice across the middle: each band swells up and down from the centre line
-        // alike, pinched at the edges and never taller than the orb is there.
-        let steps = (2.0 * r).clamp(16.0, 72.0) as usize;
-        let span = r * 0.9;
-        for (k, (colour, height)) in ORB_BANDS.into_iter().enumerate() {
-            let levels: Vec<(f32, f32)> = (0..=steps)
-                .map(|i| {
-                    let x = i as f32 / steps as f32;
-                    let u = 2.0 * x - 1.0;
-                    let room = span * 0.92 * (1.0 - u * u).max(0.0).sqrt();
-                    (c.x + u * span, room * orb_level(x, t, k, self.0.voice) * height)
-                })
-                .collect();
-            let band = Path::new(|p| {
-                p.move_to(Point::new(c.x - span, c.y));
-                for (x, h) in &levels {
-                    p.line_to(Point::new(*x, c.y - h));
-                }
-                for (x, h) in levels.iter().rev() {
-                    p.line_to(Point::new(*x, c.y + h * 0.9));
-                }
-                p.close();
-            });
-            // A glow round it, its body, then its bright edge.
-            frame.stroke(&band, Stroke::default().with_width((r * 0.16).max(1.2)).with_color(Color { a: 0.08, ..colour }));
-            frame.fill(&band, Color { a: 0.3, ..colour });
-            frame.stroke(&band, Stroke::default().with_width((r * 0.035).max(0.6)).with_color(Color { a: 0.85, ..colour }));
-        }
-        // An iridescent rim, brightest where the light falls.
-        let rim = gradient::Linear::new(Point::new(c.x - r, c.y - r), Point::new(c.x + r, c.y + r))
-            .add_stop(0.0, Color { a: 0.75, ..theme::PURPLE })
-            .add_stop(0.5, Color { a: 0.35, ..theme::TEAL })
-            .add_stop(1.0, Color { a: 0.65, ..theme::BLUE });
-        frame.stroke(&Path::circle(c, r - r * 0.04), Stroke { style: iced::widget::canvas::Style::Gradient(rim.into()), width: (r * 0.08).max(0.8), ..Stroke::default() });
+        frame.fill(&Path::circle(c, r * 0.22), Color { a: 0.7, ..Color::WHITE });
         vec![frame.into_geometry()]
     }
 }
@@ -702,13 +689,13 @@ fn tab_group(t: &Tab) -> Option<&'static str> {
     }
 }
 
-/// Dot colour of a tab, by session state: connected green, running a command amber,
+/// Dot colour of a tab, by session state: connected green, running a command blue,
 /// disconnected red (grey while still connecting).
 pub(crate) fn tab_color(t: &Tab) -> Color {
     match (&t.phase, t.exited) {
         (Phase::Failed(_), _) | (Phase::Live(_), true) => theme::ERR_TX,
         (Phase::Connecting, _) => theme::TEXT_3,
-        _ if t.metas.last().is_some_and(|m| m.took.is_none()) => theme::WARN,
+        _ if t.metas.last().is_some_and(|m| m.took.is_none()) => theme::INFO,
         _ => theme::OK,
     }
 }
@@ -818,7 +805,7 @@ fn tab_bar(app: &CoShell) -> El<'_> {
         bar = bar
             .push(container(tools).padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 8.0 }).center_y(BAR_H - 1.0));
     }
-    container(column![bar, rule(true)]).width(Length::Fill).style(fill(theme::BG_1)).into()
+    container(bar).width(Length::Fill).height(BAR_H).style(fill(theme::BG_0)).into()
 }
 
 /// `user@name (address)` of a session's target.
@@ -834,26 +821,26 @@ fn target_line(t: &Tab) -> String {
 /// Width of a load figure's bar in the status bar.
 const LOAD_BAR_W: f32 = 28.0;
 
-/// One load figure in the status bar: what it is, how much, and a small bar of it. High
-/// values (85 % and up) take the warning colour.
-fn load_figure<'a>(label: String, mark: Option<Color>, v: u8) -> El<'a> {
-    let colour = crate::ui_sidebar::load_colour(v);
-    let mut r = row![].spacing(5).align_y(Alignment::Center);
-    if let Some(m) = mark {
-        r = r.push(dot(m, 5.0));
-    }
-    r.push(text(label).size(10.5).color(theme::TEXT_3))
-        .push(text(format!("{v}%")).size(11).font(crate::fonts::MONO).color(if v >= 85 { colour } else { theme::SLATE_300 }))
-        .push(container(crate::ui_sidebar::meter(v, colour)).height(3).width(LOAD_BAR_W).clip(true).style(|_| container::Style {
+/// One load figure in the status bar: what it is, how much, and a small bar of it. Only a
+/// high value (85 % and up) is coloured.
+fn load_figure<'a>(label: String, v: u8) -> El<'a> {
+    let high = v >= 85;
+    let colour = if high { crate::ui_sidebar::load_colour(v) } else { theme::TEXT_3 };
+    row![
+        text(label).size(11).color(theme::TEXT_3),
+        text(format!("{v}%")).size(11).font(crate::fonts::MONO).color(if high { colour } else { theme::SLATE_300 }),
+        container(crate::ui_sidebar::meter(v, colour)).height(3).width(LOAD_BAR_W).clip(true).style(|_| container::Style {
             background: Some(Background::Color(alpha(Color::WHITE, 0.09))),
             border: Border { radius: 2.0.into(), ..Default::default() },
             ..Default::default()
-        }))
-        .into()
+        }),
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn status_bar(app: &CoShell) -> El<'_> {
-    let sep = || -> El<'_> { container(Space::new()).width(1).height(10).style(fill(theme::LINE_2)).into() };
     let small = |s: String, c: Color| -> El<'_> { text(s).size(11).color(c).into() };
     let mut left: Vec<El<'_>> = Vec::new();
     let mut right: Vec<El<'_>> = Vec::new();
@@ -866,8 +853,9 @@ fn status_bar(app: &CoShell) -> El<'_> {
                 (Phase::Live(_), false) if t.is_local() => (tr("로컬 셸"), theme::OK),
                 (Phase::Live(_), false) => (tr("SSH 연결됨"), theme::OK),
             };
-            left.push(row![dot(color, 7.0), text(state).size(11).font(MEDIUM).color(color)].spacing(6).align_y(Alignment::Center).into());
-            left.push(sep());
+            // The dot carries the state's colour; the words stay quiet unless something is wrong.
+            let words = if color == theme::OK { theme::TEXT_2 } else { color };
+            left.push(row![dot(color, 7.0), text(state).size(11).font(MEDIUM).color(words)].spacing(6).align_y(Alignment::Center).into());
             if t.is_local() {
                 left.push(small(format!("{}@{} (localhost)", crate::login_user(), coshell_term::local_shell_name()), theme::SLATE_300));
             } else {
@@ -896,28 +884,23 @@ fn status_bar(app: &CoShell) -> El<'_> {
                     let total: std::time::Duration = t.steps.iter().filter_map(|s| if let Step::Done(d) = s { Some(*d) } else { None }).sum();
                     format!("{}ms", total.as_millis())
                 });
-                right.push(row![small(tr("지연시간: ").into(), theme::TEXT_2), small(ms, theme::OK)].into());
-                right.push(sep());
+                right.push(row![small(tr("지연시간").into(), theme::TEXT_3), text(ms).size(11).font(crate::fonts::MONO).color(theme::SLATE_300)].spacing(5).align_y(Alignment::Center).into());
             }
             // The session's load, wherever the sidebar is: the latest CPU, memory and disk.
             if let Some(st) = t.stats.as_ref().filter(|_| matches!(t.phase, Phase::Live(_)) && !t.exited) {
                 let mount = if st.disk_mount.is_empty() { "/" } else { st.disk_mount.as_str() };
-                let figures = [("CPU".to_string(), Some(crate::ui_sidebar::CPU_COLOUR), st.cpu), ("MEM".to_string(), Some(crate::ui_sidebar::MEM_COLOUR), st.mem), (format!("DISK {mount}"), None, st.disk)];
-                for (label, mark, v) in figures {
-                    right.push(load_figure(label, mark, v));
+                for (label, v) in [("CPU".to_string(), st.cpu), ("MEM".to_string(), st.mem), (format!("DISK {mount}"), st.disk)] {
+                    right.push(load_figure(label, v));
                 }
-                right.push(sep());
             }
             right.push(small("UTF-8".into(), theme::TEXT_2));
             if let Some(os) = t.stats.as_ref().and_then(|s| s.os.clone()) {
-                right.push(sep());
                 right.push(small(os, theme::SLATE_300));
             }
         }
         None => left.push(small(tr("세션 없음").into(), theme::TEXT_3)),
     }
     if let Some(u) = &app.update {
-        right.push(sep());
         right.push(
             button(
                 row![crate::icons::tinted(&ARROW_UP, 11.0, theme::ACCENT_TX), text(tf("{0} 업데이트", &[&u.version])).size(11).color(theme::ACCENT_TX)]
@@ -932,18 +915,17 @@ fn status_bar(app: &CoShell) -> El<'_> {
     }
     // The sidebar lists the servers while it is open.
     if !app.settings.sidebar_open {
-        right.push(sep());
         right.push(small(tf("서버 {0}", &[&app.hosts.len()]), theme::TEXT_3));
     }
     let bar = row![
-        row(left).spacing(10).align_y(Alignment::Center),
+        row(left).spacing(14).align_y(Alignment::Center),
         Space::new().width(Length::Fill),
-        row(right).spacing(12).align_y(Alignment::Center),
+        row(right).spacing(18).align_y(Alignment::Center),
     ]
     .align_y(Alignment::Center);
     container(column![rule(true), container(bar).padding([0, 16]).height(STATUSBAR_H - 1.0).center_y(STATUSBAR_H - 1.0)])
         .width(Length::Fill)
-        .style(fill(theme::BG_1))
+        .style(fill(theme::BG_0))
         .into()
 }
 
@@ -1042,7 +1024,7 @@ fn exited_banner(tab: &Tab) -> El<'_> {
     .style(|_| container::Style {
         background: Some(Background::Color(alpha(theme::BG_1, 0.97))),
         border: Border { color: alpha(theme::ERR, 0.45), width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: alpha(theme::ERR, 0.18), offset: iced::Vector::new(0.0, 8.0), blur_radius: 28.0 },
+        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 8.0), blur_radius: 28.0 },
         ..Default::default()
     });
     let rise = tab.exited_at.map_or(1.0, |at| (at.elapsed().as_secs_f32() / BANNER_IN.as_secs_f32()).min(1.0));
@@ -1102,7 +1084,7 @@ fn full_allow_dialog(tab: &Tab) -> El<'_> {
         .push(line(tr("이 탭에만 적용되고, 탭을 닫거나 앱을 다시 켜면 꺼집니다.")))
         .push(Space::new().height(4))
         .push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8));
-    container(col).padding(20).width(MODAL_W - 60.0).style(card_style(alpha(theme::WARN, 0.6))).into()
+    marked(container(col).padding(20).width(MODAL_W - 60.0).style(card_style()), Some(theme::WARN))
 }
 
 fn close_dialog(tab: &Tab) -> El<'_> {
@@ -1138,7 +1120,7 @@ fn close_dialog(tab: &Tab) -> El<'_> {
         ]
         .spacing(8),
     );
-    container(col).padding(20).width(MODAL_W - 60.0).style(card_style(alpha(colour, 0.6))).into()
+    marked(container(col).padding(20).width(MODAL_W - 60.0).style(card_style()), Some(colour))
 }
 
 /// "Delete this server?", asked from the sidebar's right-click menu.
@@ -1155,7 +1137,7 @@ fn delete_dialog<'a>(app: &CoShell, alias: &'a str) -> El<'a> {
         .spacing(8),
     ]
     .spacing(6);
-    container(col).padding(18).width(MODAL_W - 80.0).style(card_style(env_color(app.env_of(alias)).map_or(theme::LINE_2, |c| alpha(c, 0.6)))).into()
+    marked(container(col).padding(18).width(MODAL_W - 80.0).style(card_style()), env_color(app.env_of(alias)))
 }
 
 pub(crate) fn dark<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -1224,7 +1206,7 @@ fn connect_card(tab: &Tab) -> El<'_> {
     container(col).padding(22).width(CONNECT_W).style(move |_| container::Style {
         background: Some(Background::Color(theme::BG_1)),
         border: Border { color: alpha(colour, 0.35), width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: alpha(colour, 0.16), offset: iced::Vector::new(0.0, 12.0), blur_radius: 40.0 },
+        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 12.0), blur_radius: 40.0 },
         ..Default::default()
     })
     .into()
@@ -1439,7 +1421,7 @@ fn failed_card<'a>(tab: &'a Tab, err: &'a str) -> El<'a> {
     .style(|_| container::Style {
         background: Some(Background::Color(theme::BG_1)),
         border: Border { color: alpha(theme::ERR, 0.45), width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: alpha(theme::ERR, 0.14), offset: iced::Vector::new(0.0, 12.0), blur_radius: 40.0 },
+        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 12.0), blur_radius: 40.0 },
         ..Default::default()
     })
     .into()
@@ -1473,7 +1455,7 @@ fn about_dialog(app: &CoShell) -> El<'_> {
     )
     .padding(24)
     .width(320)
-    .style(card_style(theme::LINE_2))
+    .style(card_style())
     .into()
 }
 
@@ -1505,7 +1487,7 @@ fn update_dialog(u: &crate::update::Release, busy: bool) -> El<'_> {
     )
     .padding(20)
     .width(MODAL_W)
-    .style(card_style(theme::LINE_2))
+    .style(card_style())
     .into()
 }
 
@@ -1627,7 +1609,7 @@ fn palette(app: &CoShell) -> El<'_> {
     )
     .width(PALETTE_W)
     .clip(true)
-    .style(card_style(theme::LINE_2));
+    .style(card_style());
     let scrim = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
         background: Some(Background::Color(theme::SCRIM)),
         ..Default::default()
@@ -1664,11 +1646,11 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
         )
         .padding(18)
         .width(MODAL_W)
-        .style(card_style(theme::LINE_2))
+        .style(card_style())
         .into(),
         HostKeyKind::Changed { line } => {
             let matches = confirm == q.host;
-            container(
+            marked(container(
                 column![
                     row![crate::icons::icon(&crate::icons::SAFE_GUARD, 18.0), text(tr("서버 호스트 키가 변경되었습니다")).size(14).color(theme::ERR_TX)]
                         .spacing(8)
@@ -1709,8 +1691,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
             )
             .padding(18)
             .width(MODAL_W + 40.0)
-            .style(card_style(alpha(theme::ERR, 0.6)))
-            .into()
+            .style(card_style()), Some(theme::ERR))
         }
     }
 }
@@ -1767,5 +1748,5 @@ fn interactive_dialog<'a>(tab: &'a Tab, q: &'a InteractiveQuery, answers: &'a [Z
         ]
         .spacing(8),
     );
-    container(col).padding(18).width(MODAL_W - 80.0).style(card_style(alpha(theme::WARN, 0.45))).into()
+    marked(container(col).padding(18).width(MODAL_W - 80.0).style(card_style()), Some(theme::WARN))
 }

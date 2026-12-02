@@ -1,4 +1,4 @@
-//! Server list page: hosts grouped like a card board.
+//! Server list page: hosts listed under their groups, a line each.
 
 use crate::i18n::{tf, tr};
 use coshell_ssh::DEFAULT_PORT;
@@ -10,10 +10,11 @@ use crate::hosts::Env;
 use crate::theme::{self, alpha};
 use crate::icons::{MORE, PLUS};
 use crate::ui::{Btn, El, btn_style, icon_text_btn, input_style, mono, muted};
-use crate::ui_hosts::env_tag;
 
-const CARD_W: f32 = 270.0;
-const CARD_H: f32 = 104.0;
+/// Widest the list gets: a line stays readable on a wide window.
+const LIST_MAX_W: f32 = 880.0;
+/// The bar of its environment's colour at the start of a server's line.
+const ENV_BAR: (f32, f32) = (3.0, 16.0);
 /// Group for hosts that live only in ~/.ssh/config.
 const SSH_CONFIG_GROUP: &str = "~/.ssh/config";
 const NO_GROUP: &str = "그룹 없음";
@@ -65,50 +66,47 @@ pub(crate) fn cards(app: &CoShell) -> Vec<(String, Vec<Card>)> {
     groups
 }
 
-fn card(c: Card) -> El<'static> {
-    let accent = crate::ui_hosts::env_color(c.env);
-    let head = row![
-        text(c.title).size(14).color(theme::TEXT),
-        env_tag(c.env),
-        Space::new().width(Length::Fill),
-        button(crate::icons::tinted(&MORE, 14.0, theme::TEXT_3))
-            .padding([2, 6])
-            .style(btn_style(Btn::Ghost))
-            .on_press(Message::HostEdit(c.alias.clone())),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    let rule = container(Space::new()).height(1).width(Length::Fill).style(|_| container::Style {
-        background: Some(Background::Color(theme::LINE_2)),
+/// A server as a line of the list: a bar of its environment's colour, its name, how it is
+/// reached, then `trailing`. `size` is its name's.
+fn line(c: Card, size: f32, on_press: Message, trailing: El<'static>) -> El<'static> {
+    let colour = crate::ui_hosts::env_color(c.env);
+    let bar = container(Space::new()).width(ENV_BAR.0).height(ENV_BAR.1).style(move |_| container::Style {
+        background: colour.map(Background::Color),
+        border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
         ..Default::default()
     });
-    let mut body = column![head, rule, mono(c.command, 12.0, theme::TEXT_2)].spacing(10);
-    if let Some(v) = c.via {
-        body = body.push(text(format!("via {v}")).size(11).color(theme::TEXT_3));
+    let mut content = row![bar, text(c.title).size(size).font(crate::ui::MEDIUM).color(theme::TEXT).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
+    if let Some(colour) = colour {
+        content = content.push(text(c.env.label()).size(11).color(colour));
     }
-    button(body)
-        .width(CARD_W)
-        .height(CARD_H)
-        .padding([12, 14])
-        .on_press(Message::HostConnect(c.alias))
-        .style(move |_, status| {
-            let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            iced::widget::button::Style {
-                background: Some(Background::Color(if hover { theme::BG_3 } else { theme::BG_2 })),
-                text_color: theme::TEXT,
-                border: Border {
-                    color: match (accent, hover) {
-                        (Some(a), _) => alpha(a, if hover { 0.8 } else { 0.45 }),
-                        (None, true) => alpha(theme::ACCENT, 0.6),
-                        (None, false) => theme::LINE_2,
-                    },
-                    width: 1.0,
-                    radius: 12.0.into(),
-                },
-                ..Default::default()
-            }
+    content = content.push(mono(c.command, 11.5, theme::TEXT_3));
+    if let Some(v) = c.via {
+        content = content.push(text(format!("via {v}")).size(11).color(theme::TEXT_3).wrapping(text::Wrapping::None));
+    }
+    content = content.push(Space::new().width(Length::Fill)).push(trailing);
+    button(content)
+        .width(Length::Fill)
+        .padding(Padding { top: 7.0, right: 8.0, bottom: 7.0, left: 0.0 })
+        .on_press(on_press)
+        .style(|_, status| button::Style {
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(alpha(iced::Color::WHITE, 0.06))),
+            text_color: theme::TEXT,
+            border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
+            ..Default::default()
         })
         .into()
+}
+
+/// A group's heading: its name and how many, over a hairline; `action` at the right.
+fn heading<'a>(group: &str, count: usize, action: Option<El<'a>>) -> El<'a> {
+    let mut head = row![text(tr(group).to_string()).size(12).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::TEXT_2), mono(count.to_string(), 11.0, theme::TEXT_3)]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .height(26);
+    if let Some(action) = action {
+        head = head.push(Space::new().width(Length::Fill)).push(action);
+    }
+    column![head, crate::ui::rule(true)].spacing(4).into()
 }
 
 pub fn page(app: &CoShell) -> El<'_> {
@@ -128,7 +126,7 @@ pub fn page(app: &CoShell) -> El<'_> {
     .spacing(12)
     .align_y(Alignment::Center);
 
-    let mut col = column![header].spacing(22);
+    let mut col = column![header].spacing(22).max_width(LIST_MAX_W);
     let groups = cards(app);
     if groups.is_empty() {
         col = col.push(
@@ -147,17 +145,15 @@ pub fn page(app: &CoShell) -> El<'_> {
     for (group, list) in groups {
         let addable = group != SSH_CONFIG_GROUP;
         let target = (group != NO_GROUP).then(|| group.clone());
-        let mut head = row![
-            text(tr(&group).to_string()).size(14).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }),
-            muted(format!("{}", list.len())),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        if addable {
-            head = head.push(Space::new().width(Length::Fill)).push(icon_text_btn(&PLUS, tr("추가"), Btn::Ghost, Some(Message::HostNewIn(target))));
+        let add = addable.then(|| icon_text_btn(&PLUS, tr("추가"), Btn::Ghost, Some(Message::HostNewIn(target))));
+        let mut rows = column![heading(&group, list.len(), add)].spacing(2);
+        for c in list {
+            // The line connects; its mark at the end opens the editor.
+            let edit = button(crate::icons::tinted(&MORE, 14.0, theme::TEXT_3)).padding([2, 6]).style(btn_style(Btn::Ghost)).on_press(Message::HostEdit(c.alias.clone()));
+            let connect = Message::HostConnect(c.alias.clone());
+            rows = rows.push(line(c, 13.5, connect, edit.into()));
         }
-        let grid = row(list.into_iter().map(card).collect::<Vec<_>>()).spacing(14).wrap().vertical_spacing(14);
-        col = col.push(column![head, grid].spacing(10));
+        col = col.push(rows);
     }
     container(crate::ui::scroll(container(col).padding(Padding { top: 20.0, right: 24.0, bottom: 28.0, left: 24.0 })))
         .width(Length::Fill)
@@ -181,7 +177,7 @@ pub fn manage(app: &CoShell) -> El<'_> {
     .align_y(Alignment::Center);
 
     let groups = cards(app);
-    let mut list = column![].spacing(14);
+    let mut list = column![].spacing(18);
     if groups.is_empty() {
         list = list.push(
             container(muted(if app.hosts.is_empty() { tr("저장된 서버가 없습니다") } else { tr("검색 결과가 없습니다") }))
@@ -190,32 +186,10 @@ pub fn manage(app: &CoShell) -> El<'_> {
         );
     }
     for (group, cards) in groups {
-        let mut rows = column![row![text(tr(&group).to_string()).size(11.5).color(theme::TEXT_3), muted(format!("{}", cards.len()))].spacing(6)]
-            .spacing(6);
+        let mut rows = column![heading(&group, cards.len(), None)].spacing(2);
         for c in cards {
-            let mut line = row![
-                text(c.title).size(12.5).color(theme::TEXT),
-                env_tag(c.env),
-                mono(c.command, 11.0, theme::TEXT_3),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center);
-            if let Some(v) = c.via {
-                line = line.push(text(format!("via {v}")).size(11).color(theme::TEXT_3));
-            }
-            line = line.push(Space::new().width(Length::Fill)).push(text(tr("편집")).size(11.5).color(theme::TEXT_2));
-            rows = rows.push(
-                button(line)
-                    .width(Length::Fill)
-                    .padding([7, 10])
-                    .on_press(Message::HostEdit(c.alias))
-                    .style(|_, status| button::Style {
-                        background: Some(Background::Color(if matches!(status, button::Status::Hovered) { theme::BG_3 } else { theme::BG_2 })),
-                        text_color: theme::TEXT,
-                        border: Border { color: theme::LINE, width: 1.0, radius: crate::ui::R_CONTROL.into() },
-                        ..Default::default()
-                    }),
-            );
+            let edit = Message::HostEdit(c.alias.clone());
+            rows = rows.push(line(c, 12.5, edit, text(tr("편집")).size(11.5).color(theme::TEXT_2).into()));
         }
         list = list.push(rows);
     }

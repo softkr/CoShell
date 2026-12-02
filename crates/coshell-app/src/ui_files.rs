@@ -235,11 +235,9 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
         border: Border { radius: (R_CARD - DROP_GLOW_W).into(), ..Default::default() },
         ..Default::default()
     });
-    let edge = iced::gradient::Linear::new(iced::Radians(2.2)).add_stop(0.0, theme::PURPLE).add_stop(0.5, theme::BLUE).add_stop(1.0, theme::TEAL);
     container(container(inner).padding(DROP_GLOW_W).style(move |_| container::Style {
-        background: Some(Background::Gradient(edge.into())),
+        background: Some(Background::Color(theme::ACCENT)),
         border: Border { radius: R_CARD.into(), ..Default::default() },
-        shadow: iced::Shadow { color: alpha(theme::BLUE, 0.35), offset: iced::Vector::ZERO, blur_radius: 18.0 },
         ..Default::default()
     }))
     .padding([0, 6])
@@ -537,8 +535,7 @@ pub fn confirm_dialog<'a>(tab: &'a Tab, c: &'a FileConfirm) -> El<'a> {
         .spacing(8),
     ]
     .spacing(8);
-    let border = crate::ui_hosts::env_color(tab.env).map_or(theme::LINE_2, |c| alpha(c, 0.6));
-    container(col).padding(18).width(CONFIRM_W).style(card_style(border)).into()
+    crate::ui::marked(container(col).padding(18).width(CONFIRM_W).style(card_style()), crate::ui_hosts::env_color(tab.env))
 }
 
 

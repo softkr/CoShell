@@ -173,7 +173,7 @@ pub(crate) fn pieces<'a>(tab: &'a Tab, guard: bool, fold: f32, visible: &dyn Fn(
         }
     }
     if let Some(e) = &chat.error {
-        out.push((tab.next_seq, error_card(tab.id, e)));
+        out.push((tab.next_seq, under_margin(error_card(tab.id, e))));
     }
     out
 }
@@ -209,7 +209,7 @@ fn reply_pieces<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32
                     }
                     None => {
                         flush(&mut said, at, out);
-                        out.push((at, command_card(tab, index, lang, code, closed, guard)));
+                        out.push((at, under_margin(command_card(tab, index, lang, code, closed, guard))));
                     }
                 }
             }
@@ -224,11 +224,14 @@ fn reply_pieces<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32
     }
 }
 
-/// Something the assistant says in the stream: its small face, then the words.
+/// Something the assistant says in the stream: its mark in the margin, then the words.
 fn said_piece<'a>(content: El<'a>) -> El<'a> {
-    row![container(crate::ui::face(8.0, crate::ui::Face::STILL)).padding(Padding { top: 6.0, right: 0.0, bottom: 0.0, left: 2.0 }), container(content).width(Length::Fill)]
-        .spacing(10)
-        .into()
+    crate::ui::gutter_row(container(crate::ui::face(8.0, crate::ui::Face::STILL)).padding(Padding::ZERO.top(5.0)), Color::TRANSPARENT, content)
+}
+
+/// A piece with nothing of its own in the margin (a suggested command, an error).
+fn under_margin<'a>(content: El<'a>) -> El<'a> {
+    crate::ui::gutter_row(Space::new(), Color::TRANSPARENT, content)
 }
 
 /// What the assistant is doing in `tab` right now, if anything (for the strip over the dock).
@@ -338,19 +341,14 @@ fn user_turn(t: &Turn) -> El<'_> {
     if let Some(a) = &t.attachment {
         col = col.push(chip(a.to_string()));
     }
-    col = col.push(plain(&t.text, crate::fonts::SANS, 13.0, 13.0 * 1.625, theme::TEXT));
-    // A question: a box across the conversation, the reply's timeline under it.
-    container(col)
-        .padding([10, 14])
-        .width(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(alpha(Color::WHITE, 0.035))),
-            border: Border { color: theme::LINE_2, width: 1.0, radius: 10.0.into() },
-            text_color: Some(theme::TEXT),
-            ..Default::default()
-        })
-        .into()
+    col = col.push(plain(&t.text, crate::ui::MEDIUM, QUESTION_TEXT, (QUESTION_TEXT * 1.55).round(), theme::SLATE_100));
+    // A question: the `#` that asked it in the margin, the words in the interface's face.
+    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold)).color(theme::PURPLE)).center_y((QUESTION_TEXT * 1.55).round());
+    container(crate::ui::gutter_row(mark, Color::TRANSPARENT, col)).padding(Padding::ZERO.top(8.0)).into()
 }
+
+/// Size of a question's words: a step above the replies under it.
+const QUESTION_TEXT: f32 = 15.0;
 
 const BOLD: Font = Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS };
 
@@ -528,7 +526,7 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     head = head.push(text(status).size(11).font(crate::ui::MEDIUM).color(color));
     // What went in and what came out, each under a small grey label; both can be selected.
     let label = |s: &'static str| container(text(s).size(10.5).font(crate::fonts::MONO).color(theme::TEXT_3)).width(IO_LABEL_W);
-    let input = row![label("IN"), container(mono_sel(&e.cmd, 11.5, theme::TEXT)).width(Length::Fill)].padding([8, 12]);
+    let input = row![label("IN"), container(mono_sel(&e.cmd, 11.5, theme::TEXT)).width(Length::Fill)];
     let out_text = match &e.state {
         ExecState::Done { output, .. } if output.trim().is_empty() => tr("(출력 없음)").to_string(),
         ExecState::Done { output, .. } => output.trim_end().to_string(),
@@ -553,9 +551,8 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
             ..Default::default()
         }));
     }
-    let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill).padding([8, 12]);
-    let panel = container(column![input, crate::ui::rule(true), output]).width(Length::Fill).clip(true).style(cmd_card_style(theme::LINE));
-    column![head, panel].spacing(8).into()
+    let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill);
+    crate::ui::gutter_row(Space::new(), alpha(theme::PURPLE, 0.8), column![head, input, output].spacing(6))
 }
 
 /// The IN / OUT labels' column, and how many lines of output show before it is opened.

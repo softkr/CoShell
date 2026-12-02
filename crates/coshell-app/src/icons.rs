@@ -21,7 +21,7 @@ svg_handle!(APP, "svg/coshell-app.svg");
 svg_handle!(PORT_FORWARDING, "features/port-forwarding.svg");
 svg_handle!(SAFE_GUARD, "features/safe-guard.svg");
 // Symbolic UI icons (drawn black, tinted where used).
-svg_handle!(SEND, "icons/send.svg");
+svg_handle!(RETURN, "icons/return.svg");
 svg_handle!(STOP, "icons/stop.svg");
 svg_handle!(COPY, "icons/copy.svg");
 svg_handle!(KEY, "icons/key.svg");
