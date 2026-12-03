@@ -12,7 +12,7 @@ use crate::app::{ASK_INPUT, CoShell, Message, RUN_INPUT, SEARCH_INPUT, Tab};
 use crate::blocks::{self, Block, Mark, Prompt, Screen, Source};
 use crate::fonts::MONO;
 use crate::selectable::Selectable;
-use crate::icons::{COPY, FOLDER, GIT_BRANCH, OS_LINUX, OS_MAC, OS_WINDOWS, RETURN, SEARCH, STOP, X};
+use crate::icons::{ARROW_UP, COPY, FOLDER, GIT_BRANCH, OS_LINUX, OS_MAC, OS_WINDOWS, RETURN, SEARCH, STOP, X};
 use crate::theme::{self, alpha};
 use coshell_term::alacritty_terminal::vte::ansi::Color as AnsiColor;
 use coshell_term::{Run, StyledLine};
@@ -365,14 +365,25 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     if !value.is_empty() {
         r = r.push(mono(tr("Enter 전송 · Esc 취소"), 11.0, theme::TEXT_3));
     }
-    // Ctrl+C for the program, wherever the keyboard is.
-    let stop = button(text(tr("중단")).size(11.5).font(crate::ui::MEDIUM))
-        .padding([5, 10])
-        .on_press(Message::Input(tab.id, b"\x03".to_vec()))
-        .style(crate::ui::tint_style(theme::ERR_TX, true));
-    r = r.push(crate::ui::tip(stop, tr("Ctrl+C 보내기"), iced::widget::tooltip::Position::Top));
-    let send = send_button(theme::ACCENT).on_press(if value.is_empty() { Message::Input(tab.id, b"\r".to_vec()) } else { Message::RunSubmit });
-    r = r.push(send);
+    // One button, as in the question dock: with nothing typed it sends Ctrl+C to the program
+    // (wherever the keyboard is); with a line typed it sends the line. Same square either way.
+    let square = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, ink: Color, fill: Color, glow: Color| {
+        button(container(crate::icons::tinted(icon, size, ink)).center(SEND_D)).padding(0).style(move |_, st| {
+            let lit = matches!(st, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: Some(Background::Color(if matches!(st, button::Status::Pressed) { alpha(fill, 0.8) } else { fill })),
+                border: Border { radius: RUN_ACTION_R.into(), ..Default::default() },
+                shadow: iced::Shadow { color: alpha(glow, if lit { 0.9 } else { 0.55 }), offset: iced::Vector::ZERO, blur_radius: if lit { 18.0 } else { 12.0 } },
+                ..Default::default()
+            }
+        })
+    };
+    let (act, says): (iced::widget::Button<'a, Message>, &str) = if value.is_empty() {
+        (square(&STOP, 22.0, Color::WHITE, theme::ERR, theme::ERR).on_press(Message::Input(tab.id, b"\x03".to_vec())), tr("중단 · Ctrl+C"))
+    } else {
+        (square(&ARROW_UP, 14.0, theme::BG_0, Color::WHITE, theme::ACCENT).on_press(Message::RunSubmit), tr("보내기"))
+    };
+    r = r.push(crate::ui::tip(container(act).id(iced::widget::Id::new(RUN_ACTION)), says, iced::widget::tooltip::Position::Top));
     let focused = app.run_input.as_ref().is_some_and(|(id, _)| *id == tab.id);
     container(r)
         .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 14.0 })
@@ -562,6 +573,11 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
         })
         .into()
 }
+
+/// The corner of the program dock's button.
+const RUN_ACTION_R: f32 = 10.0;
+/// The program dock's one button (interrupt or send), found on screen by tests.
+pub const RUN_ACTION: &str = "run-action";
 
 /// The question dock's one button (stop, send or close), found on screen by tests.
 pub const ASK_ACTION: &str = "ask-action";

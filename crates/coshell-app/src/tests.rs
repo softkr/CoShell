@@ -2502,7 +2502,7 @@ fn input_dock_stays_while_a_command_runs() {
     // Still an input row: typed into, then sent to the program.
     let mut ui = simulator(ui::view(&app));
     ui.find("실행 중").expect("running badge");
-    ui.find("중단").expect("interrupt button");
+    ui.find(iced::widget::Id::new(crate::ui_term::RUN_ACTION)).expect("one button: interrupt while nothing is typed");
     drop(ui);
     let _ = app.update(Message::RunInput("y".into()));
     assert_eq!(app.run_input, Some((id, "y".to_string())));
@@ -3186,7 +3186,7 @@ fn the_dock_takes_program_input_while_an_ai_command_runs() {
     {
         let mut ui = simulator(ui::view(&app));
         assert!(ui.find("Enter 질문 · Esc 닫기").is_err(), "the dock belongs to the running program");
-        ui.find("중단").expect("the program's dock: a password or [Y/n] can be answered");
+        ui.find(iced::widget::Id::new(crate::ui_term::RUN_ACTION)).expect("the program's dock: a password or [Y/n] can be answered");
     }
     let _ = app.update(Message::AiStop(id));
     simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("asking again once it is over");
