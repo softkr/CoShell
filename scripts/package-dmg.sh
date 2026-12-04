@@ -6,10 +6,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/target/release/bundle/CoShell.app"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
-# Apple Silicon only; the name says so next to the Windows and Linux downloads.
-DMG="$ROOT/target/release/bundle/CoShell-${VERSION}-macos-arm64.dmg"
 
 [[ -d "$APP" ]] || { echo "missing $APP — run scripts/bundle-macos.sh first" >&2; exit 1; }
+# One DMG per Mac CPU (arm64 or x86_64), named after the CPU the bundle was built for: the
+# in-app updater picks its own by that name.
+ARCH="$(lipo -archs "$APP/Contents/MacOS/CoShell")"
+DMG="$ROOT/target/release/bundle/CoShell-${VERSION}-macos-${ARCH}.dmg"
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT

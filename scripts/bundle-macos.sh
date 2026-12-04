@@ -2,6 +2,7 @@
 # Build CoShell.app (release) with the brand icon from crates/coshell-app/assets/.
 # Usage: scripts/bundle-macos.sh            → target/release/bundle/CoShell.app
 #        COSHELL_BUNDLE_ID=com.example.coshell scripts/bundle-macos.sh
+#        COSHELL_ARCH=x86_64 scripts/bundle-macos.sh   (Intel build; default: this Mac's CPU)
 #        COSHELL_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" scripts/bundle-macos.sh
 #        (without it: the self-signed CoShell certificate if in the keychain, else ad-hoc)
 set -euo pipefail
@@ -11,15 +12,21 @@ BUNDLE_ID="${COSHELL_BUNDLE_ID:-app.coshell.CoShell}"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 ICNS="$ROOT/crates/coshell-app/assets/macos/CoShell.icns"
 APP="$ROOT/target/release/bundle/CoShell.app"
+ARCH="${COSHELL_ARCH:-$(uname -m)}"
+case "$ARCH" in
+  arm64) TRIPLE=aarch64-apple-darwin ;;
+  x86_64) TRIPLE=x86_64-apple-darwin ;;
+  *) echo "COSHELL_ARCH must be arm64 or x86_64, not $ARCH" >&2; exit 1 ;;
+esac
 
 [[ "$(uname)" == "Darwin" ]] || { echo "macOS only" >&2; exit 1; }
 [[ -f "$ICNS" ]] || { echo "missing $ICNS" >&2; exit 1; }
 
-cargo build --release -p coshell-app --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -p coshell-app --target "$TRIPLE" --manifest-path "$ROOT/Cargo.toml"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$ROOT/target/release/coshell" "$APP/Contents/MacOS/CoShell"
+cp "$ROOT/target/$TRIPLE/release/coshell" "$APP/Contents/MacOS/CoShell"
 cp "$ICNS" "$APP/Contents/Resources/CoShell.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST

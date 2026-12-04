@@ -1,4 +1,4 @@
-# Release builds: macOS (Apple Silicon only, DMG), Windows (x64, zip), Linux (x86_64, tar.gz).
+# Release builds: macOS (Apple Silicon and Intel, one DMG each), Windows (x64, zip), Linux (x86_64, tar.gz).
 # Every archive gets a `.sha256` file next to it; the app's updater checks the DMG against it.
 #
 # - Pull requests: build only, so a change that breaks a platform shows up before merging.
@@ -35,6 +35,11 @@ jobs:
         include:
           - name: macos-arm64
             os: macos-latest # Apple Silicon
+            arch: arm64
+          - name: macos-x86_64
+            os: macos-latest # cross-compiled for Intel on the Apple Silicon runner
+            arch: x86_64
+            target: x86_64-apple-darwin
           - name: windows-x86_64
             os: windows-latest
           - name: linux-x86_64
@@ -45,6 +50,8 @@ jobs:
           ref: ${{ env.TAG || github.ref }}
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -99,6 +106,8 @@ jobs:
 
       - name: Build app bundle (macOS)
         if: runner.os == 'macOS'
+        env:
+          COSHELL_ARCH: ${{ matrix.arch }}
         run: scripts/bundle-macos.sh
 
       - name: Package (macOS)
@@ -161,14 +170,17 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           ls -la dist
-          if gh release view "$TAG" -R "$REPO" > /dev/null 2>&1; then
-            gh release upload "$TAG" dist/* -R "$REPO" --clobber
-          else
-            gh release create "$TAG" dist/* -R "$REPO" --title "CoShell ${TAG#v}" --generate-notes --draft
+          if ! gh release view "$TAG" -R "$REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" --title "CoShell ${TAG#v}" --generate-notes --draft
           fi
+          # Apps up to 0.5.27 install the first `.dmg` a release lists and are all Apple Silicon:
+          # attach that DMG on its own, before the Intel one.
+          arm=(dist/*-macos-arm64.dmg)
+          gh release upload "$TAG" "${arm[@]}" -R "$REPO" --clobber
+          find dist -type f ! -name '*-macos-arm64.dmg' -exec gh release upload "$TAG" -R "$REPO" --clobber {} +
           # Apps up to 0.4.0 only read the DMG's hash from a `SHA-256 (`file`): `hash`` line
           # of the notes, not from the `.sha256` file, so put that line in before publishing.
-          read -r hash dmg < "$(ls dist/*.dmg.sha256)"
+          read -r hash dmg < "${arm[0]}.sha256"
           gh release view "$TAG" -R "$REPO" --json body -q .body \
             | grep -v "^SHA-256 (\`$dmg\`)" > notes.md || true
           printf '\nSHA-256 (`%s`): `%s`\n' "$dmg" "$hash" >> notes.md

@@ -16,6 +16,8 @@ const LATEST: &str = "https://api.github.com/repos/softkr/CoShell/releases/lates
 pub const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 const TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// End of the DMG built for this CPU; a release carries one per Mac CPU.
+const DMG_SUFFIX: &str = if cfg!(target_arch = "x86_64") { "-macos-x86_64.dmg" } else { "-macos-arm64.dmg" };
 
 /// A release newer than this build.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +25,7 @@ pub struct Release {
     pub version: String,
     /// Release page (shown when it cannot be installed in place).
     pub page: String,
-    /// The `.dmg` asset.
+    /// This CPU's `.dmg` asset.
     pub dmg: Option<String>,
     /// `SHA-256 (`….dmg`): `…`` line of the notes.
     pub sha256: Option<String>,
@@ -57,7 +59,7 @@ pub fn parse_latest(v: &Value, current: &str) -> Option<Release> {
     if !is_newer(current, &version) {
         return None;
     }
-    let asset = v["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".dmg")));
+    let asset = v["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(DMG_SUFFIX)));
     let name = asset.and_then(|a| a["name"].as_str()).unwrap_or_default();
     let hash_file = format!("{name}.sha256");
     let sha256_url = v["assets"]
@@ -252,8 +254,8 @@ mod tests {
             "html_url": "https://github.com/softkr/CoShell/releases/tag/v0.4.0",
             "draft": false,
             "prerelease": false,
-            "body": format!("## 설치\n…\nSHA-256 (`CoShell-0.4.0.dmg`): `{hash}`"),
-            "assets": [{"name": "CoShell-0.4.0.dmg", "browser_download_url": "https://example.com/CoShell-0.4.0.dmg"}],
+            "body": format!("## 설치\n…\nSHA-256 (`CoShell-0.4.0{DMG_SUFFIX}`): `{hash}`"),
+            "assets": [{"name": format!("CoShell-0.4.0{DMG_SUFFIX}"), "browser_download_url": "https://example.com/CoShell-0.4.0.dmg"}],
         });
         let r = parse_latest(&v, "0.3.0").expect("newer");
         assert_eq!(r.version, "0.4.0");
@@ -265,8 +267,8 @@ mod tests {
             "tag_name": "v0.5.0", "html_url": "", "body": "",
             "assets": [
                 {"name": "CoShell-0.5.0-windows-x86_64.zip", "browser_download_url": "https://example.com/w.zip"},
-                {"name": "CoShell-0.5.0-macos-arm64.dmg", "browser_download_url": "https://example.com/m.dmg"},
-                {"name": "CoShell-0.5.0-macos-arm64.dmg.sha256", "browser_download_url": "https://example.com/m.dmg.sha256"},
+                {"name": format!("CoShell-0.5.0{DMG_SUFFIX}"), "browser_download_url": "https://example.com/m.dmg"},
+                {"name": format!("CoShell-0.5.0{DMG_SUFFIX}.sha256"), "browser_download_url": "https://example.com/m.dmg.sha256"},
             ],
         });
         // Files still being built: not offered yet.
@@ -284,6 +286,23 @@ mod tests {
         let mut pre = v.clone();
         pre["prerelease"] = true.into();
         assert_eq!(parse_latest(&pre, "0.3.0"), None, "pre-releases are not offered");
+    }
+
+    #[test]
+    fn takes_the_dmg_for_this_cpu() {
+        let (own, other) = if cfg!(target_arch = "x86_64") { ("x86_64", "arm64") } else { ("arm64", "x86_64") };
+        let asset = |n: String| serde_json::json!({"name": n, "browser_download_url": format!("https://example.com/{n}")});
+        let mut v = serde_json::json!({ "tag_name": "v0.6.0", "html_url": "", "body": "", "assets": [] });
+        for arch in [other, own] {
+            let dmg = format!("CoShell-0.6.0-macos-{arch}.dmg");
+            v["assets"].as_array_mut().unwrap().extend([asset(format!("{dmg}.sha256")), asset(dmg)]);
+        }
+        let r = parse_latest(&v, "0.5.0").unwrap();
+        assert_eq!(r.dmg, Some(format!("https://example.com/CoShell-0.6.0-macos-{own}.dmg")));
+        assert_eq!(r.sha256_url, Some(format!("https://example.com/CoShell-0.6.0-macos-{own}.dmg.sha256")));
+        // Only the other CPU's DMG: nothing to install.
+        v["assets"].as_array_mut().unwrap().truncate(2);
+        assert_eq!(parse_latest(&v, "0.5.0").and_then(|r| r.dmg), None);
     }
 
     /// Real DMG, throwaway target: `COSHELL_TEST_DMG=… cargo test -p coshell-app swaps -- --ignored`.
