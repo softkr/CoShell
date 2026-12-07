@@ -253,9 +253,9 @@ fn working_label<'a>(t: &Turn, fold: f32) -> El<'a> {
     text(format!("{doing}{dots}")).size(12).font(SEMIBOLD).color(theme::ACCENT_TX).into()
 }
 
-/// The AI page's mark: a white sparkle on the purple tile it has in the settings sidebar.
+/// The AI page's mark: a white speech bubble on the purple tile it has in the settings sidebar.
 fn ai_tile<'a>() -> El<'a> {
-    container(crate::icons::tinted(&crate::icons::SPARKLES, 14.0, Color::WHITE))
+    container(crate::icons::tinted(&crate::icons::CHAT, 14.0, Color::WHITE))
         .center(24)
         .style(|_| {
             let face = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stop(0.0, Color::from_rgb8(0xC2, 0x74, 0xFF)).add_stop(1.0, Color::from_rgb8(0xA8, 0x55, 0xE8));

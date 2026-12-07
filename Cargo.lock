@@ -1037,7 +1037,6 @@ dependencies = [
  "coshell-term",
  "futures",
  "iced",
- "iced_renderer",
  "iced_test",
  "muda",
  "objc2 0.6.5",

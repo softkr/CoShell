@@ -8,7 +8,7 @@ use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 use crate::app::{CoShell, Message, SettingsDraft, SettingsTab, TermTab};
 use crate::settings::{self, CursorKind, Language, Scheme};
-use crate::icons::{DOCK_TERMINAL, GRID, KEY, MINUS, PLUG, PLUS, SPARKLES, ZAP};
+use crate::icons::{CHAT, DOCK_TERMINAL, GRID, KEY, MINUS, PLUG, PLUS, ZAP};
 use crate::theme::{self, alpha};
 use crate::form::group;
 use crate::ui::{Btn, El, btn, card_style, input_style, mono, muted};
@@ -136,7 +136,7 @@ fn nav<'a>(current: SettingsTab) -> El<'a> {
         heading(tr("연결")),
         item(SettingsTab::Servers, tr("서버"), &PLUG),
         item(SettingsTab::Keys, tr("SSH 키"), &KEY),
-        item(SettingsTab::Ai, "AI", &SPARKLES),
+        item(SettingsTab::Ai, "AI", &CHAT),
     ]
     .spacing(2);
     container(list.width(NAV_W)).padding(Padding { top: 6.0, right: 10.0, bottom: 10.0, left: 8.0 }).height(Length::Fill).into()

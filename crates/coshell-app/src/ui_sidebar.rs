@@ -106,7 +106,7 @@ pub fn dock(app: &CoShell) -> El<'_> {
     let chat = app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active).then_some(ember);
     let top = column![
         dock_item(&crate::icons::DOCK_TERMINAL, tr("서버"), panel(SidebarTab::Servers), Message::DockTab(SidebarTab::Servers)),
-        dock_item(&crate::icons::SPARKLES, tr("AI 대화 (⌘L)"), chat, Message::AiToggle),
+        dock_item(&crate::icons::CHAT, tr("AI 대화 (⌘L)"), chat, Message::AiToggle),
         dock_item(&SEARCH, tr("서버 검색 · 명령 (⌘K)"), None, Message::OpenPalette),
     ]
     .spacing(8);

@@ -440,7 +440,7 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
         r = r.push(kbd("Tab ⇥"));
     }
     // The conversation (⌘L, or `#`), for the mouse.
-    let chat = button(container(crate::ui::face(13.0, app.face.idle())).center(28)).padding(0).on_press(Message::AiToggle).style(|_, st| button::Style {
+    let chat = button(container(crate::icons::tinted(&crate::icons::CHAT, 16.0, theme::TEXT_2)).center(28)).padding(0).on_press(Message::AiToggle).style(|_, st| button::Style {
         background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::BG_3)),
         border: Border { radius: 10.0.into(), ..Default::default() },
         ..Default::default()
@@ -484,23 +484,6 @@ fn search_strip<'a>(query: &'a str, shown: usize, total: usize) -> El<'a> {
     column![container(strip).padding([8, 16]).width(Length::Fill).style(crate::ui::fill(theme::BG_1)), crate::ui::rule(true)].into()
 }
 
-/// Width of the lit edge around the dock in question mode.
-const GLOW_W: f32 = 1.5;
-/// Where the edge's light rests while nothing is being answered.
-const GLOW_REST: f32 = 2.2;
-/// What is left of an entrance at `progress` (0 → 1): all of it at first, easing out to nothing.
-fn settle(progress: f32) -> f32 {
-    (1.0 - progress.clamp(0.0, 1.0)).powi(3)
-}
-
-/// The light along the dock's edge. It rests at one angle and travels round while a reply is coming.
-fn glow(app: &CoShell, working: bool) -> iced::gradient::Linear {
-    // On opening the light makes one turn of the edge before it comes to rest.
-    let entrance = settle(app.chat_intro()) * std::f32::consts::TAU;
-    let angle = if working { app.fold / crate::ui_status::CYCLE_SECS * std::f32::consts::TAU } else { GLOW_REST + entrance };
-    iced::gradient::Linear::new(iced::Radians(angle)).add_stop(0.0, theme::PURPLE).add_stop(0.5, theme::BLUE).add_stop(1.0, theme::TEAL)
-}
-
 /// The side of a dock's round buttons.
 const SEND_D: f32 = 28.0;
 
@@ -542,7 +525,7 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
     } else if typed.trim().is_empty() {
         (face(&X, 12.0, theme::TEXT_2).on_press(Message::AskCancel).style(quiet), tr("대화 닫기"))
     } else {
-        (send_button(theme::PURPLE).on_press(Message::AskSubmit), tr("보내기"))
+        (send_button(theme::ACCENT).on_press(Message::AskSubmit), tr("보내기"))
     };
     let action = crate::ui::tip(container(act).id(iced::widget::Id::new(ASK_ACTION)), says, iced::widget::tooltip::Position::Top);
     let r = row![
@@ -554,21 +537,13 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
     .spacing(8)
     .align_y(Alignment::Center);
     // The same size as the prompt's dock, so nothing moves when `#` is pressed.
-    let inner = container(r).padding(Padding { top: 8.0 - GLOW_W, right: 8.0 - GLOW_W, bottom: 8.0 - GLOW_W, left: 14.0 - GLOW_W }).width(Length::Fill).style(|_| container::Style {
-        background: Some(Background::Color(theme::BG_2)),
-        border: Border { radius: (R_DOCK - GLOW_W).into(), ..Default::default() },
-        ..Default::default()
-    });
-    let edge = glow(app, working);
-    let flare = settle(app.chat_intro());
-    container(inner)
-        .padding(GLOW_W)
+    container(r)
+        .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 14.0 })
         .width(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Gradient(edge.into())),
-            border: Border { radius: R_DOCK.into(), ..Default::default() },
-            // It flares as the mode changes, then dims to its resting glow.
-            shadow: iced::Shadow { color: alpha(theme::PURPLE, if working { 0.45 } else { 0.25 } + 0.5 * flare), offset: iced::Vector::new(0.0, 4.0), blur_radius: 28.0 + 36.0 * flare },
+        .style(|_| container::Style {
+            background: Some(Background::Color(theme::BG_2)),
+            border: Border { color: theme::ACCENT, width: 1.5, radius: R_DOCK.into() },
+            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: iced::Vector::new(0.0, 6.0), blur_radius: 18.0 },
             ..Default::default()
         })
         .into()
@@ -790,15 +765,6 @@ mod tests {
 #[cfg(test)]
 mod system_tests {
     use super::*;
-
-    #[test]
-    fn an_entrance_starts_whole_and_eases_out_to_nothing() {
-        assert_eq!(settle(0.0), 1.0);
-        assert_eq!(settle(1.0), 0.0);
-        assert!(settle(0.5) < 0.5, "most of the movement comes early");
-        assert!(settle(0.2) > settle(0.6));
-        assert_eq!(settle(7.0), 0.0, "never past the end");
-    }
 
     #[test]
     fn systems_are_told_apart_by_name() {

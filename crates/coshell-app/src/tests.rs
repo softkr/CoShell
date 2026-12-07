@@ -2848,45 +2848,6 @@ fn file_panel_path_steps_open_folders_and_drops_and_transfers_light_up() {
 }
 
 #[test]
-fn the_orb_draws_at_any_point_of_its_turn() {
-    // Large, so its lobes can be looked at (COSHELL_SNAPSHOT_DIR); small, as in the dock.
-    for size in [64.0, 10.0] {
-        let row_of = |voice: bool| iced::widget::row((0..4u16).map(move |i| crate::ui::face(size, crate::ui::Face { turn: i * 90, voice, at: f32::from(i) * 0.9, level: if voice { 1.0 } else { 0.0 }, ..crate::ui::Face::STILL }))).spacing(16);
-        let light = |at: f32, voice: f32| crate::glow::light(crate::glow::Light { kind: crate::glow::Kind::Wave, at, voice, surge: 0.0 }, iced::Length::Fixed(700.0), iced::Length::Fixed(44.0), iced::widget::Space::new());
-        let waves = iced::widget::container(iced::widget::column![light(0.0, 0.0), light(2.0, 0.0), light(0.5, 1.0), light(1.3, 1.0), light(1.3, 0.5)].spacing(6)).style(crate::ui::fill(crate::theme::BG_3));
-        let faces = iced::widget::column![row_of(false), row_of(true), waves].spacing(16);
-        let mut ui = simulator(iced::widget::container(faces).padding(16).style(crate::ui::fill(crate::theme::BG_0)));
-        if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
-            let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join(format!("orb-{size}")));
-        }
-    }
-}
-
-#[test]
-fn the_orbs_voice_rests_at_its_edges_and_speaks_livelier_than_it_waits() {
-    use crate::ui::orb_level;
-    for voice in [false, true] {
-        for t in [0.0, 2.5, 600.0] {
-            for band in 0..3 {
-                assert!(orb_level(0.0, t, band, voice) < 1e-3 && orb_level(1.0, t, band, voice) < 1e-3, "pinched at the edges");
-                for i in 0..=20 {
-                    let l = orb_level(i as f32 / 20.0, t, band, voice);
-                    assert!((0.0..=1.0).contains(&l), "{l}");
-                }
-            }
-        }
-    }
-    // Over a moment, speaking moves the middle a lot more than waiting does.
-    let swing = |voice| {
-        let ls: Vec<f32> = (0..60).map(|i| orb_level(0.5, i as f32 * 0.05, 0, voice)).collect();
-        ls.iter().cloned().fold(0.0, f32::max) - ls.iter().cloned().fold(1.0, f32::min)
-    };
-    assert!(swing(true) > 2.0 * swing(false), "{} vs {}", swing(true), swing(false));
-    let wrap = std::f32::consts::TAU * 100.0;
-    assert!((orb_level(0.4, 0.0, 1, true) - orb_level(0.4, wrap, 1, true)).abs() < 1e-2, "no jump when time wraps");
-}
-
-#[test]
 fn server_panel_folds_both_ways_and_lights_hovered_rows() {
     let reading = |cpu, mem| crate::metrics::Stats { cpu, mem, disk: 40, ..Default::default() };
 
@@ -2950,18 +2911,6 @@ fn connecting_closing_and_failing_screens_say_where_and_what() {
     for t in ["라즈베리파이에 연결하지 못했습니다", "오류 내용", "Permission denied (publickey)", "다시 시도"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
-}
-
-#[test]
-fn the_orb_waits_and_speaks() {
-    // To look at (COSHELL_SNAPSHOT_DIR): waiting (top) and speaking (bottom), at a few moments.
-    use crate::glow::{Kind, Light, light};
-    let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") else { return };
-    let orb = |at: f32, voice: f32| -> iced::Element<'static, Message> { light(Light { kind: Kind::Orb, at, voice, surge: 0.0 }, iced::Length::Fixed(220.0), iced::Length::Fixed(220.0), iced::widget::Space::new()) };
-    let line = |voice: f32| iced::widget::row![orb(3.0, voice), orb(9.5, voice), orb(4.2, voice), orb(7.7, voice)].spacing(20);
-    let all = iced::widget::column![line(0.0), line(1.0)].spacing(20).padding(20);
-    let mut ui = simulator(iced::widget::container(all).style(crate::ui::fill(crate::theme::BG_0)));
-    let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("orb-looks"));
 }
 
 #[tokio::test]

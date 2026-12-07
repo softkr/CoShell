@@ -356,71 +356,19 @@ impl Face {
     }
 }
 
-/// The mark's width (and height) over the `height` a face is asked for: as wide as the pill
-/// it replaced, so it has room to show what moves in it.
+/// The room kept round the mark, over the `height` a face is asked for.
 pub(crate) const FACE_ASPECT: f32 = 1.8;
 
-/// The AI's mark: a ball of light, petals of colour circling in it. They drift while it waits
-/// and swell while it answers. `height` (about) tall.
+/// The AI's mark: a dot in the accent colour, `height` across. It dims and brightens about
+/// once a second while a reply is coming.
 pub(crate) fn face<'a>(height: f32, f: Face) -> El<'a> {
-    let d = height * FACE_ASPECT;
-    let soft = iced::widget::canvas(Orb(f)).width(d).height(d);
-    crate::glow::light(crate::glow::Light { kind: crate::glow::Kind::Orb, at: f.at, voice: f.level, surge: 0.0 }, d.into(), d.into(), soft)
-}
-
-struct Orb(Face);
-
-/// The mark's petals, in the order they sit round its middle.
-const ORB_PETALS: [Color; 4] = [theme::PURPLE, theme::BLUE, theme::TEAL, theme::EMBER];
-
-/// How loud the voice is at `x` (0 → 1 across the mark), at time `t`: 0 at the edges, up to
-/// about 1. A few soft swells drift slowly along it. Waiting, they breathe; speaking, each
-/// rises and falls a few times a second, like syllables.
-/// (Every speed is a whole number of hundredths, so the time can wrap at τ·100 unseen.)
-pub(crate) fn orb_level(x: f32, t: f32, band: usize, voice: bool) -> f32 {
-    use std::f32::consts::PI;
-    let b = band as f32;
-    let edges = (x * PI).sin().abs().powf(1.6);
-    let mut level = 0.0;
-    for (j, (drift, rate)) in [(0.31, 6.0), (0.23, 8.0), (0.17, 5.0)].into_iter().enumerate() {
-        let j = j as f32;
-        let centre = 0.5 + 0.28 * (drift * t + 2.3 * j + 1.9 * b).sin();
-        let strength = if voice {
-            0.15 + 0.85 * ((rate * t + 1.3 * j + 2.1 * b).sin() * (0.5 * rate * t + j + b).sin()).abs()
-        } else {
-            0.45 + 0.2 * (0.6 * t + 1.7 * j + 2.6 * b).sin()
-        };
-        level += strength * (-((x - centre) / 0.2).powi(2)).exp();
-    }
-    // Loud swells lean toward full height instead of stopping flat at it.
-    (edges * level).tanh()
-}
-
-impl<Message> iced::widget::canvas::Program<Message> for Orb {
-    type State = ();
-
-    /// The mark without a GPU: the same ball and petals, as plain discs of colour.
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path};
-        use iced::Point;
-        let mut frame = Frame::new(renderer, bounds.size());
-        // A hair inside its box, so the edge is never cut.
-        let r = bounds.width.min(bounds.height) / 2.0 - 0.75;
-        let c = Point::new(bounds.width / 2.0, bounds.height / 2.0);
-        let t = f32::from(self.0.turn) / 100.0;
-        frame.fill(&Path::circle(c, r), Color::from_rgb8(0x0C, 0x0A, 0x1C));
-        for (k, colour) in ORB_PETALS.into_iter().enumerate() {
-            let f = k as f32;
-            let loud = orb_level(0.5, t, k % 3, self.0.voice);
-            // Every other petal goes round the other way.
-            let way = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let a = way * (0.35 + 0.12 * f) * t + std::f32::consts::FRAC_PI_2 * f;
-            let at = Point::new(c.x + 0.36 * r * a.cos(), c.y + 0.36 * r * a.sin());
-            frame.fill(&Path::circle(at, r * (0.4 + 0.2 * loud)), Color { a: 0.6, ..colour });
-        }
-        frame.fill(&Path::circle(c, r * 0.22), Color { a: 0.7, ..Color::WHITE });
-        vec![frame.into_geometry()]
-    }
+    let dim = 0.5 * f.level * (0.5 + 0.5 * (f.at * std::f32::consts::TAU).sin());
+    let dot = container(Space::new()).width(height).height(height).style(move |_| container::Style {
+        background: Some(Background::Color(alpha(theme::ACCENT, 1.0 - dim))),
+        border: Border { radius: (height / 2.0).into(), ..Default::default() },
+        ..Default::default()
+    });
+    container(dot).center(height * FACE_ASPECT).into()
 }
 
 pub(crate) fn mono<'a>(s: impl Into<String>, size: f32, color: Color) -> El<'a> {
