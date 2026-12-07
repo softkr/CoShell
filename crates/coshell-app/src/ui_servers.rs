@@ -79,7 +79,7 @@ fn line(c: Card, size: f32, on_press: Message, trailing: El<'static>) -> El<'sta
     if let Some(colour) = colour {
         content = content.push(text(c.env.label()).size(11).color(colour));
     }
-    content = content.push(mono(c.command, 11.5, theme::TEXT_3));
+    content = content.push(mono(c.command, 12.0, theme::TEXT_3));
     if let Some(v) = c.via {
         content = content.push(text(format!("via {v}")).size(11).color(theme::TEXT_3).wrapping(text::Wrapping::None));
     }
@@ -117,7 +117,7 @@ pub fn page(app: &CoShell) -> El<'_> {
         Space::new().width(Length::Fill),
         text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
             .on_input(Message::HostFilter)
-            .size(12.5)
+            .size(13.0)
             .padding([6, 10])
             .width(260)
             .style(input_style),
@@ -167,7 +167,7 @@ pub fn manage(app: &CoShell) -> El<'_> {
     let header = row![
         text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
             .on_input(Message::HostFilter)
-            .size(12.5)
+            .size(13.0)
             .padding([6, 10])
             .width(Length::Fill)
             .style(input_style),
@@ -189,7 +189,7 @@ pub fn manage(app: &CoShell) -> El<'_> {
         let mut rows = column![heading(&group, cards.len(), None)].spacing(2);
         for c in cards {
             let edit = Message::HostEdit(c.alias.clone());
-            rows = rows.push(line(c, 12.5, edit, text(tr("편집")).size(11.5).color(theme::TEXT_2).into()));
+            rows = rows.push(line(c, 13.0, edit, text(tr("편집")).size(12.0).color(theme::TEXT_2).into()));
         }
         list = list.push(rows);
     }

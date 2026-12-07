@@ -71,26 +71,34 @@ fn head(app: &CoShell) -> El<'_> {
 pub const DOCK_W: f32 = 60.0;
 const DOCK_BTN: f32 = 40.0;
 
-/// One of the dock's buttons. `lit`: what it opens is showing, so it is tinted with
-/// `tone` and a bar of that colour stands beside it.
-fn dock_item<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, lit: Option<(Color, Color)>, msg: Message) -> El<'a> {
-    let on = lit.is_some();
-    let (tone, ink) = lit.unwrap_or((Color::WHITE, theme::SLATE_300));
+/// How a dock button shows what it opens.
+#[derive(Clone, Copy, PartialEq)]
+enum Lit {
+    Off,
+    /// Its panel is the one showing: a neutral ground under a white icon. Only one at a time.
+    Panel,
+    /// A mode that is on over whatever panel shows (the conversation): the accent, no ground.
+    Mode,
+}
+
+/// One of the dock's buttons.
+fn dock_item<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, lit: Lit, msg: Message) -> El<'a> {
+    let on = lit == Lit::Panel;
+    let ink = match lit {
+        Lit::Off => theme::TEXT_2,
+        Lit::Panel => theme::TEXT,
+        Lit::Mode => theme::ACCENT,
+    };
     let b = button(container(crate::icons::tinted(icon, 20.0, ink)).center(DOCK_BTN)).padding(0).on_press(msg).style(move |_, st| {
         let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             // Bare on the rail: only the open one, and the one under the pointer, have a ground.
-            background: (on || hover).then_some(Background::Color(alpha(tone, if on { 0.16 } else { 0.08 }))),
+            background: (on || hover).then_some(Background::Color(alpha(Color::WHITE, if on { 0.11 } else { 0.06 }))),
             border: Border { radius: 10.0.into(), ..Default::default() },
             ..Default::default()
         }
     });
-    let bar = container(Space::new()).width(3).height(16).style(move |_| container::Style {
-        background: on.then_some(Background::Color(tone)),
-        border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-        ..Default::default()
-    });
-    row![bar, crate::ui::tip(b, label, iced::widget::tooltip::Position::Right)].spacing(3).align_y(Alignment::Center).into()
+    row![Space::new().width(3), crate::ui::tip(b, label, iced::widget::tooltip::Position::Right)].spacing(3).align_y(Alignment::Center).into()
 }
 
 /// A connected server's button in the dock, found on screen by tests.
@@ -101,13 +109,12 @@ pub fn dock_server_id(tab: crate::app::TabId) -> String {
 /// The dock down the left edge: the servers, the conversation, the search, then a button for
 /// each connected server (its files), and the settings at the foot.
 pub fn dock(app: &CoShell) -> El<'_> {
-    let ember = (theme::EMBER, theme::EMBER_HI);
-    let panel = |tab: SidebarTab| (app.settings.sidebar_open && app.sidebar_tab == tab).then_some(ember);
-    let chat = app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active).then_some(ember);
+    let panel = |tab: SidebarTab| if app.settings.sidebar_open && app.sidebar_tab == tab { Lit::Panel } else { Lit::Off };
+    let chat = if app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active) { Lit::Mode } else { Lit::Off };
     let top = column![
         dock_item(&crate::icons::DOCK_TERMINAL, tr("서버"), panel(SidebarTab::Servers), Message::DockTab(SidebarTab::Servers)),
         dock_item(&crate::icons::CHAT, tr("AI 대화 (⌘L)"), chat, Message::AiToggle),
-        dock_item(&SEARCH, tr("서버 검색 · 명령 (⌘K)"), None, Message::OpenPalette),
+        dock_item(&SEARCH, tr("서버 검색 · 명령 (⌘K)"), Lit::Off, Message::OpenPalette),
     ]
     .spacing(8);
     // Each connected server, by what it runs: its files in the side panel.
@@ -119,12 +126,12 @@ pub fn dock(app: &CoShell) -> El<'_> {
         let mut top = top.push(container(rule).width(DOCK_BTN + 6.0).center_x(DOCK_BTN + 6.0));
         for t in servers {
             let icon = t.stats.as_ref().and_then(|s| s.os.as_deref()).map_or(&DOCK_TERMINAL, crate::ui_term::system_icon);
-            let lit = (app.active == Some(t.id) && app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Files).then_some(ember);
+            let lit = if app.active == Some(t.id) && app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Files { Lit::Panel } else { Lit::Off };
             top = top.push(container(dock_item(icon, t.display_name(), lit, Message::DockServer(t.id))).id(iced::widget::Id::from(dock_server_id(t.id))));
         }
         top
     };
-    let foot = dock_item(&crate::icons::GRID, tr("설정 (⌘,)"), None, Message::SettingsOpen);
+    let foot = dock_item(&crate::icons::GRID, tr("설정 (⌘,)"), Lit::Off, Message::SettingsOpen);
     container(column![top, Space::new().height(Length::Fill), foot]).padding(Padding { top: 10.0, right: 0.0, bottom: 10.0, left: 4.0 }).width(DOCK_W).height(Length::Fill).style(fill(theme::SIDEBAR)).into()
 }
 
@@ -261,7 +268,7 @@ fn ring_owned<'a>(label: String, value: u8) -> El<'a> {
         iced::widget::canvas(Ring { value }).width(RING_D).height(RING_D),
         container(text(format!("{value}%")).size(9).font(crate::fonts::MONO).color(theme::TEXT)).center(RING_D),
     ];
-    column![dial, text(label).size(8.5).font(crate::ui::MEDIUM).color(theme::TEXT_3)].spacing(0).align_x(Alignment::Center).into()
+    column![dial, text(label).size(9.0).font(crate::ui::MEDIUM).color(theme::TEXT_3)].spacing(0).align_x(Alignment::Center).into()
 }
 
 /// Environments in the order the sidebar lists them, with their header colour.
@@ -301,7 +308,7 @@ fn servers(app: &CoShell) -> El<'_> {
                 iced::widget::canvas(GroupMark { colour: color }).width(GROUP_MARK).height(GROUP_MARK),
                 text(label).size(12).font(SEMIBOLD).color(theme::TEXT_2),
                 Space::new().width(Length::Fill),
-                text(items.len().to_string()).size(11.5).font(crate::fonts::MONO).color(theme::TEXT_3),
+                text(items.len().to_string()).size(12.0).font(crate::fonts::MONO).color(theme::TEXT_3),
                 chevron(app.group_folding(&key).unwrap_or(if collapsed { 0.0 } else { 1.0 }), theme::TEXT_3),
             ]
             .spacing(8)
@@ -462,7 +469,7 @@ fn link_icon<'a>(open_tab: Option<&crate::app::Tab>, alias: &str, hovered: bool)
 /// (not ones from ~/.ssh/config).
 fn host_menu<'a>(app: &CoShell, alias: &str) -> El<'a> {
     let item = |label: &'a str, color: Color, msg: Option<Message>| {
-        button(text(label).size(12.5))
+        button(text(label).size(13.0))
             .width(Length::Fill)
             .padding([5, 10])
             .on_press_maybe(msg)

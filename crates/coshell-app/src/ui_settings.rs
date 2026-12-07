@@ -87,7 +87,7 @@ fn stepper<'a>(value: El<'a>, minus: Option<Message>, plus: Option<Message>) -> 
 
 /// A typed number with − / + beside it.
 fn number<'a>(value: &'a str, on_input: fn(String) -> Message, on_step: fn(i8) -> Message) -> El<'a> {
-    let input = text_input("", value).on_input(on_input).on_submit(Message::SettingsSave).font(crate::fonts::MONO).size(12.5).padding(0).style(crate::ui::bare_input_style);
+    let input = text_input("", value).on_input(on_input).on_submit(Message::SettingsSave).font(crate::fonts::MONO).size(13.0).padding(0).style(crate::ui::bare_input_style);
     stepper(input.into(), Some(on_step(-1)), Some(on_step(1)))
 }
 
@@ -96,20 +96,15 @@ fn shortcuts<'a>() -> El<'a> {
     group(tr("단축키"), rows.collect())
 }
 
-/// The list of pages: each a line with its icon, the one showing on a wash with a bar of the
-/// dock's colour beside it, under quiet group headings.
+/// The list of pages: each a line with its icon, the one showing on a neutral wash, under
+/// quiet group headings.
 fn nav<'a>(current: SettingsTab) -> El<'a> {
     let item = |tab: SettingsTab, name: &'a str, icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>| -> El<'a> {
         let on = tab == current;
-        let bar = container(Space::new()).width(3).height(14).style(move |_| container::Style {
-            background: on.then_some(Background::Color(theme::EMBER)),
-            border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-            ..Default::default()
-        });
         let label = text(name).size(13).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }).color(if on { theme::TEXT } else { theme::TEXT_2 });
-        button(row![bar, crate::icons::tinted(icon, 14.0, if on { theme::EMBER_HI } else { theme::TEXT_2 }), label].spacing(9).align_y(Alignment::Center))
+        button(row![crate::icons::tinted(icon, 14.0, if on { theme::TEXT } else { theme::TEXT_2 }), label].spacing(9).align_y(Alignment::Center))
             .width(Length::Fill)
-            .padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 0.0 })
+            .padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 10.0 })
             .on_press(Message::SettingsTab(tab))
             .style(move |_, status| button::Style {
                 background: Some(Background::Color(if on {
@@ -151,7 +146,7 @@ fn framed<'a>(content: impl Into<El<'a>>) -> El<'a> {
 fn tabs<'a>(current: TermTab) -> El<'a> {
     let tab = |t: TermTab, name: &'a str| -> El<'a> {
         let on = t == current;
-        let label = button(text(name).size(12.5).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }))
+        let label = button(text(name).size(13.0).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }))
             .padding([4, 2])
             .on_press(Message::SettingsTermTab(t))
             .style(move |_, st| button::Style {
@@ -189,7 +184,7 @@ pub fn dialog<'a>(app: &'a CoShell, d: &'a SettingsDraft) -> El<'a> {
     // The sidebar runs the dialog's whole height; the page and its buttons sit beside it.
     let mut side = column![container(page).width(Length::Fill).height(Length::Fill)].spacing(12);
     if let Some(e) = &d.error {
-        side = side.push(text(e.clone()).size(11.5).color(theme::ERR_TX));
+        side = side.push(text(e.clone()).size(12.0).color(theme::ERR_TX));
     }
     side = side.push(
         row![
@@ -219,7 +214,7 @@ fn general(d: &SettingsDraft) -> El<'_> {
         group(
             tr("업데이트"),
             vec![
-                checkbox(s.update_check).label(tr("업데이트 자동 확인 (10분마다)")).on_toggle(Message::SettingsUpdateCheck).size(14).text_size(12.5).into(),
+                checkbox(s.update_check).label(tr("업데이트 자동 확인 (10분마다)")).on_toggle(Message::SettingsUpdateCheck).size(14).text_size(13.0).into(),
                 muted(tr("GitHub에서 새 버전이 있는지만 확인합니다. 설치는 상태바에서 직접 고릅니다.")),
             ]
         ),
@@ -234,14 +229,14 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
     match d.term_tab {
         TermTab::Text => {
             let size = stepper(
-                mono(format!("{}", s.font_size), 12.5, theme::TEXT),
+                mono(format!("{}", s.font_size), 13.0, theme::TEXT),
                 (s.font_size > settings::FONT_SIZE_MIN).then_some(Message::SettingsFontSize(-1)),
                 (s.font_size < settings::FONT_SIZE_MAX).then_some(Message::SettingsFontSize(1)),
             );
             let family = text_input(tr("시스템 고정폭 글꼴"), &s.font_family)
                 .on_input(Message::SettingsFontFamily)
                 .on_submit(Message::SettingsSave)
-                .size(12.5)
+                .size(13.0)
                 .padding([6, 10])
                 .width(FIELD_W)
                 .style(input_style);
@@ -273,7 +268,7 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
         TermTab::Compatibility => group(
             tr("키보드"),
             vec![
-                checkbox(s.option_as_meta).label(tr("Option 키를 Meta로 사용 (셸에서 단어 단위 이동)")).on_toggle(Message::SettingsOptionMeta).size(14).text_size(12.5).into(),
+                checkbox(s.option_as_meta).label(tr("Option 키를 Meta로 사용 (셸에서 단어 단위 이동)")).on_toggle(Message::SettingsOptionMeta).size(14).text_size(13.0).into(),
                 muted(tr("끄면 Option 조합으로 특수 문자를 입력합니다.")),
             ],
         ),

@@ -160,7 +160,7 @@ fn jump_chain<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
             Space::new().width(HOP_BTNS_W)
         ]);
     }
-    column![text(tr("경유 서버")).size(11.5).color(theme::TEXT_2), chain].spacing(4).into()
+    column![text(tr("경유 서버")).size(12.0).color(theme::TEXT_2), chain].spacing(4).into()
 }
 
 /// The extras as tabs (the one showing has a line of the accent under it); jump and tunnel
@@ -173,7 +173,7 @@ fn tab_bar(ed: &HostEditor) -> El<'_> {
     ]
     .map(|(t, label)| {
         let on = ed.tab == t;
-        let label = button(text(label).size(12.5).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM }))
+        let label = button(text(label).size(13.0).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM }))
             .padding([4, 2])
             .on_press(Message::HostTab(t))
             .style(move |_, st| iced::widget::button::Style {
@@ -257,7 +257,7 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
 fn tunnels_tab(ed: &HostEditor) -> El<'_> {
     let d = &ed.def;
     let mut fw = column![
-        text(tr("자동 터널")).size(11.5).color(theme::TEXT_2),
+        text(tr("자동 터널")).size(12.0).color(theme::TEXT_2),
         muted(tr("접속하면 바로 열립니다. 접속 중에 상태바의 ‘터널’에서 추가할 수도 있습니다.")),
     ]
     .spacing(4);
@@ -269,7 +269,7 @@ fn tunnels_tab(ed: &HostEditor) -> El<'_> {
         };
         let line = row![
             text(kind).size(11).font(crate::ui::MEDIUM).color(theme::TEXT_2),
-            mono(desc, 11.5, theme::TEXT),
+            mono(desc, 12.0, theme::TEXT),
             Space::new().width(Length::Fill),
             button(crate::icons::tinted(&X, 11.0, theme::TEXT_3)).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::HostForwardRemove(i)),
         ]
@@ -302,7 +302,7 @@ pub fn editor<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     let body = if ed.external.is_none() { body.height(EDITOR_BODY_H) } else { body.max_height(EDITOR_BODY_H) };
     let mut col = column![body].spacing(12);
     if let Some(e) = &ed.error {
-        col = col.push(text(e.clone()).size(11.5).color(theme::ERR_TX));
+        col = col.push(text(e.clone()).size(12.0).color(theme::ERR_TX));
     }
     let delete_label = if ed.external.is_some() { tr("표시 설정 지우기") } else { tr("서버 삭제") };
     let can_delete = ed.original.as_deref().is_some_and(|a| app.host_store.get(a).is_some());
@@ -346,7 +346,7 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
                 ..Default::default()
             }),
             muted(tf("{0} · 마스킹 {1}건", &[&a.label, &a.secrets])),
-            container(crate::ui::scroll(container(mono(a.masked.clone(), 11.5, theme::TEXT)).padding(10)).height(PREVIEW_H))
+            container(crate::ui::scroll(container(mono(a.masked.clone(), 12.0, theme::TEXT)).padding(10)).height(PREVIEW_H))
                 .width(Length::Fill)
                 .style(|_| container::Style {
                     background: Some(Background::Color(theme::BG_0)),

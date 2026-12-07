@@ -73,9 +73,9 @@ fn profile_pick(app: &CoShell) -> El<'_> {
         ai.store.profiles.iter().map(|p| ProfileChoice { id: p.id.clone(), name: p.name.clone() }).collect();
     let selected = choices.iter().find(|c| c.id == active.id).cloned();
     let profile = pick_list(choices, selected, |c: ProfileChoice| Message::AiProfile(c.id))
-        .text_size(10)
+        .text_size(11.0)
         .font(crate::fonts::MONO)
-        .padding([1, 7])
+        .padding([2, 8])
         .handle(pick_list::Handle::None)
         .style(|_, st| pick_list::Style {
             text_color: theme::TEXT_2,
@@ -114,7 +114,7 @@ pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
     let mode = app.agent_mode(tab);
     let full = mode == Agent::Full;
     let picker = pick_list(agent_choices(), Some(mode), move |m: Agent| Message::AiMode(id, m))
-        .text_size(10.5)
+        .text_size(11.0)
         .padding([2, 8])
         .handle(pick_list::Handle::None)
         .style(move |_, st| pick_list::Style {
@@ -253,18 +253,14 @@ fn working_label<'a>(t: &Turn, fold: f32) -> El<'a> {
     text(format!("{doing}{dots}")).size(12).font(SEMIBOLD).color(theme::ACCENT_TX).into()
 }
 
-/// The AI page's mark: a white speech bubble on the purple tile it has in the settings sidebar.
+/// The AI page's mark: a speech bubble on a plain tile.
 fn ai_tile<'a>() -> El<'a> {
-    container(crate::icons::tinted(&crate::icons::CHAT, 14.0, Color::WHITE))
+    container(crate::icons::tinted(&crate::icons::CHAT, 14.0, theme::TEXT))
         .center(24)
-        .style(|_| {
-            let face = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI)).add_stop(0.0, Color::from_rgb8(0xC2, 0x74, 0xFF)).add_stop(1.0, Color::from_rgb8(0xA8, 0x55, 0xE8));
-            container::Style {
-                background: Some(Background::Gradient(face.into())),
-                border: Border { radius: 7.0.into(), ..Default::default() },
-                shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.25), offset: iced::Vector::new(0.0, 1.0), blur_radius: 2.0 },
-                ..Default::default()
-            }
+        .style(|_| container::Style {
+            background: Some(Background::Color(theme::CHIP)),
+            border: Border { radius: 7.0.into(), color: theme::LINE_2, width: 1.0 },
+            ..Default::default()
         })
         .into()
 }
@@ -288,7 +284,7 @@ pub(crate) fn welcome(tab: &Tab) -> El<'_> {
     .align_x(Alignment::Center);
     for (s, attach) in suggestions {
         col = col.push(
-            button(text(*s).size(12.5))
+            button(text(*s).size(13.0))
                 .width(Length::Fill)
                 .padding([10, 14])
                 .on_press(Message::AiSuggest(id, (*s).to_string(), *attach))
@@ -343,7 +339,7 @@ fn user_turn(t: &Turn) -> El<'_> {
     }
     col = col.push(plain(&t.text, crate::ui::MEDIUM, QUESTION_TEXT, (QUESTION_TEXT * 1.55).round(), theme::SLATE_100));
     // A question: the `#` that asked it in the margin, the words in the interface's face.
-    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold)).color(theme::PURPLE)).center_y((QUESTION_TEXT * 1.55).round());
+    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold)).color(theme::TEXT_3)).center_y((QUESTION_TEXT * 1.55).round());
     container(crate::ui::gutter_row(mark, Color::TRANSPARENT, col)).padding(Padding::ZERO.top(8.0)).into()
 }
 
@@ -512,7 +508,7 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     let interpret = tf("방금 실행한 `{0}` 결과를 해석하고 다음 단계를 알려줘.", &[&e.cmd]);
     let mut head = row![
         text(if e.manual { tr("실행") } else { tr("조회") }).size(13).font(SEMIBOLD).color(theme::TEXT),
-        container(text(e.cmd.lines().next().unwrap_or("").to_string()).size(12.5).color(theme::TEXT_2).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
+        container(text(e.cmd.lines().next().unwrap_or("").to_string()).size(13.0).color(theme::TEXT_2).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -525,8 +521,8 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     }
     head = head.push(text(status).size(11).font(crate::ui::MEDIUM).color(color));
     // What went in and what came out, each under a small grey label; both can be selected.
-    let label = |s: &'static str| container(text(s).size(10.5).font(crate::fonts::MONO).color(theme::TEXT_3)).width(IO_LABEL_W);
-    let input = row![label("IN"), container(mono_sel(&e.cmd, 11.5, theme::TEXT)).width(Length::Fill)];
+    let label = |s: &'static str| container(text(s).size(11.0).font(crate::fonts::MONO).color(theme::TEXT_3)).width(IO_LABEL_W);
+    let input = row![label("IN"), container(mono_sel(&e.cmd, 12.0, theme::TEXT)).width(Length::Fill)];
     let out_text = match &e.state {
         ExecState::Done { output, .. } if output.trim().is_empty() => tr("(출력 없음)").to_string(),
         ExecState::Done { output, .. } => output.trim_end().to_string(),
@@ -552,7 +548,7 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
         }));
     }
     let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill);
-    crate::ui::gutter_row(Space::new(), alpha(theme::PURPLE, 0.8), column![head, input, output].spacing(6))
+    crate::ui::gutter_row(Space::new(), alpha(theme::ACCENT, 0.8), column![head, input, output].spacing(6))
 }
 
 /// The IN / OUT labels' column, and how many lines of output show before it is opened.
@@ -744,7 +740,7 @@ fn adv_editor<'a>(content: &'a text_editor::Content, placeholder: &'a str, on: f
         .placeholder(placeholder)
         .on_action(on)
         .font(crate::fonts::MONO)
-        .size(11.5)
+        .size(12.0)
         .height(ADV_EDITOR_H)
         .padding(8)
         .style(|_, st| text_editor::Style {
@@ -786,7 +782,7 @@ fn advanced(s: &Settings) -> El<'_> {
     if !s.advanced_open {
         return column![toggle, muted(tr("프록시·호환 서버용: 요청 경로, 키 전달 방식, 추가 헤더, 최대 토큰, temperature, 추가 JSON"))].spacing(2).into();
     }
-    let label = |t: &str| text(t.to_string()).size(11.5).color(theme::TEXT_2);
+    let label = |t: &str| text(t.to_string()).size(12.0).color(theme::TEXT_2);
     let input = |placeholder: &str, value: &str, f: AdvField| {
         text_input(placeholder, value)
             .on_input(move |v| Message::AiSettingsAdv(f, v))
@@ -819,7 +815,7 @@ fn advanced(s: &Settings) -> El<'_> {
         ]
         .spacing(10),
         muted(tr("Base URL 뒤에 붙습니다. http(s)://로 시작하면 그 주소를 그대로 씁니다 (예: Azure ?api-version=…).")),
-        mono(format!("GET {}", models_url(p)), 10.5, theme::TEXT_3),
+        mono(format!("GET {}", models_url(p)), 10.0, theme::TEXT_3),
         label(tr("API 키 전달 방식")),
         auth_row,
         label(tr("추가 헤더")),
@@ -840,7 +836,7 @@ fn advanced(s: &Settings) -> El<'_> {
         .push(adv_editor(&s.adv.extra, "{\"top_p\": 0.9}", Message::AiSettingsExtra))
         .push(muted(tr("요청 본문에 합쳐집니다. 같은 키는 이 값이 이깁니다 (예: thinking, reasoning_effort).")));
     if let Some(e) = &s.adv.error {
-        col = col.push(text(format!("✗ {e}")).size(11.5).color(theme::ERR_TX));
+        col = col.push(text(format!("✗ {e}")).size(12.0).color(theme::ERR_TX));
     }
     col.into()
 }
@@ -873,9 +869,9 @@ pub fn settings_page(s: &Settings) -> El<'_> {
         col.push(
             button(
                 column![
-                    row![text(prof.name.clone()).size(12.5), if using { text(tr("사용 중")).size(10).color(theme::ACCENT) } else { text("") }]
+                    row![text(prof.name.clone()).size(13.0), if using { text(tr("사용 중")).size(10).color(theme::ACCENT) } else { text("") }]
                         .spacing(6),
-                    text(prof.format.label()).size(10.5).color(theme::TEXT_3),
+                    text(prof.format.label()).size(11.0).color(theme::TEXT_3),
                 ]
                 .spacing(1),
             )
@@ -908,12 +904,12 @@ pub fn settings_page(s: &Settings) -> El<'_> {
         model_row = model_row.push(pick_list(s.models.clone(), sel, Message::AiSettingsModel).text_size(12).padding([5, 8]).style(crate::ui::pick_style).menu_style(crate::ui::menu_style));
     }
     let status: El<'_> = match &s.status {
-        Some(Ok(m)) => row![crate::icons::tinted(&CHECK, 12.0, theme::OK), text(m.clone()).size(11.5).color(theme::OK)].spacing(5).align_y(Alignment::Center).into(),
-        Some(Err(e)) => row![crate::icons::tinted(&X, 12.0, theme::ERR_TX), text(e.clone()).size(11.5).color(theme::ERR_TX)].spacing(5).align_y(Alignment::Center).into(),
+        Some(Ok(m)) => row![crate::icons::tinted(&CHECK, 12.0, theme::OK), text(m.clone()).size(12.0).color(theme::OK)].spacing(5).align_y(Alignment::Center).into(),
+        Some(Err(e)) => row![crate::icons::tinted(&X, 12.0, theme::ERR_TX), text(e.clone()).size(12.0).color(theme::ERR_TX)].spacing(5).align_y(Alignment::Center).into(),
         None => Space::new().into(),
     };
     let form = column![
-        field(tr("이름"), text_input("", &p.name).on_input(Message::AiSettingsName).size(12.5).padding([6, 10]).style(input_style).into()),
+        field(tr("이름"), text_input("", &p.name).on_input(Message::AiSettingsName).size(13.0).padding([6, 10]).style(input_style).into()),
         field(
             tr("API 형식"),
             pick_list(formats, Some(FormatChoice(p.format)), |f: FormatChoice| Message::AiSettingsFormat(f.0))
@@ -932,7 +928,7 @@ pub fn settings_page(s: &Settings) -> El<'_> {
             "Base URL",
             text_input(p.format.default_base(), &p.base_url).on_input(Message::AiSettingsBase).font(crate::fonts::MONO).size(12).padding([6, 10]).style(input_style).into()
         ),
-        note(mono(format!("POST {}", chat_url(p)), 10.5, theme::TEXT_3)),
+        note(mono(format!("POST {}", chat_url(p)), 10.0, theme::TEXT_3)),
         field(tr("API 키"), row![
             text_input(tr("새 키 입력 (화면에 다시 표시되지 않음)"), s.key_input.as_str())
                 .on_input(Message::AiSettingsKey)
@@ -947,7 +943,7 @@ pub fn settings_page(s: &Settings) -> El<'_> {
         ]
         .spacing(8)
         .into()),
-        note(text(key_text).size(11.5).color(key_color).into()),
+        note(text(key_text).size(12.0).color(key_color).into()),
         field(tr("모델"), model_row.into()),
         note(
             row![btn(tr("연결 테스트"), Btn::Plain, (!s.busy).then_some(Message::AiSettingsFetch(true))), status]

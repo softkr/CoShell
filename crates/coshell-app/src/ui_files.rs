@@ -75,7 +75,7 @@ fn breadcrumb(id: TabId, f: &Files) -> El<'_> {
             r = r.push(crate::icons::tinted(&CHEVRON_RIGHT, 10.0, theme::TEXT_3));
         }
         let here = i == last;
-        let step = button(text(label).size(11.5).font(if here { crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold) } else { crate::fonts::MONO }).wrapping(text::Wrapping::None))
+        let step = button(text(label).size(12.0).font(if here { crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold) } else { crate::fonts::MONO }).wrapping(text::Wrapping::None))
             .padding([2, 5])
             .on_press_maybe((!here).then(|| msg(id, FilesMsg::Go(to))))
             .style(move |_, st| {
@@ -124,7 +124,7 @@ fn icon_btn<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, l
 }
 
 fn small_btn<'a>(label: &'a str, primary: bool, on_press: Option<Message>) -> El<'a> {
-    button(text(label).size(10.5))
+    button(text(label).size(11.0))
         .padding([2, 9])
         .on_press_maybe(on_press)
         .style(crate::ui::tint_style(if primary { theme::ACCENT_TX } else { theme::TEXT_2 }, primary))
@@ -134,7 +134,7 @@ fn small_btn<'a>(label: &'a str, primary: bool, on_press: Option<Message>) -> El
 /// A `small_btn` with an icon before its label.
 fn small_icon_btn<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, primary: bool, on_press: Option<Message>) -> El<'a> {
     let color = if primary { theme::ACCENT_TX } else { theme::TEXT_2 };
-    button(row![crate::icons::tinted(icon, 10.0, color), text(label).size(10.5)].spacing(4).align_y(Alignment::Center))
+    button(row![crate::icons::tinted(icon, 10.0, color), text(label).size(11.0)].spacing(4).align_y(Alignment::Center))
         .padding([2, 9])
         .on_press_maybe(on_press)
         .style(crate::ui::tint_style(color, primary))
@@ -222,7 +222,7 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
     }
     // Files are being dragged over the window: the panel lights up and says where they will go.
     let hint = container(
-        row![crate::icons::tinted(&UPLOAD, 13.0, theme::ACCENT_TX), text(tf("놓으면 {0}에 올라갑니다", &[&f.path])).size(11.5).color(theme::TEXT).wrapping(text::Wrapping::None)]
+        row![crate::icons::tinted(&UPLOAD, 13.0, theme::ACCENT_TX), text(tf("놓으면 {0}에 올라갑니다", &[&f.path])).size(12.0).color(theme::TEXT).wrapping(text::Wrapping::None)]
             .spacing(7)
             .align_y(Alignment::Center),
     )
@@ -273,7 +273,7 @@ fn options_button<'a>(id: TabId, open: bool, show_hidden: bool) -> El<'a> {
     let item = button(
         row![
             if show_hidden { crate::icons::tinted(&CHECK, 12.0, theme::TEXT) } else { Space::new().width(12).into() },
-            text(tr("숨김 파일 보기")).size(12.5),
+            text(tr("숨김 파일 보기")).size(13.0),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -330,8 +330,8 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
     // Hidden entries (`.cache`, `.bashrc`) step back a little.
     let hidden = e.name.starts_with('.');
     let (tint, name_colour) = if hidden { (alpha(tint, 0.6), theme::TEXT_2) } else { (tint, theme::TEXT) };
-    // Just uploaded or downloaded: it glows, fading.
-    let glow = f.flash_of(&e.name);
+    // Just uploaded or downloaded: a wash of the accent, fading.
+    let flash = f.flash_of(&e.name);
     let mut line = row![
         crate::icons::tinted(icon, 14.0, tint),
         container(text(e.name.clone()).size(12).color(name_colour).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
@@ -356,10 +356,9 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
             Color::TRANSPARENT
         };
         button::Style {
-            background: Some(Background::Color(if glow > 0.0 { mix(base, alpha(theme::TEAL, 0.32), glow) } else { base })),
+            background: Some(Background::Color(if flash > 0.0 { mix(base, alpha(theme::ACCENT, 0.28), flash) } else { base })),
             text_color: theme::TEXT,
-            border: Border { radius: 8.0.into(), color: alpha(theme::TEAL, 0.8 * glow), width: if glow > 0.0 { 1.0 } else { 0.0 } },
-            shadow: iced::Shadow { color: alpha(theme::TEAL, 0.45 * glow), offset: iced::Vector::ZERO, blur_radius: 14.0 * glow },
+            border: Border { radius: 8.0.into(), ..Default::default() },
             ..Default::default()
         }
     });
@@ -379,7 +378,7 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
 }
 
 fn entry_menu<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
-    let item = |label: &'a str, color: Color, m: FilesMsg| button(text(label).size(12.5)).width(Length::Fill).padding([5, 10]).on_press(msg(id, m)).style(menu_item_style(color));
+    let item = |label: &'a str, color: Color, m: FilesMsg| button(text(label).size(13.0)).width(Length::Fill).padding([5, 10]).on_press(msg(id, m)).style(menu_item_style(color));
     let name = e.name.clone();
     let mut col = column![].spacing(2);
     if e.kind == FileKind::Dir {
@@ -443,7 +442,7 @@ fn activity(id: TabId, f: &Files) -> El<'_> {
     if !f.edits.is_empty() {
         col = col.push(text(tr("편집 중")).size(11).font(SEMIBOLD).color(theme::TEXT_3));
         for (i, e) in f.edits.iter().enumerate() {
-            let mut line = row![container(text(e.name().to_string()).size(11.5).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true)]
+            let mut line = row![container(text(e.name().to_string()).size(12.0).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true)]
                 .spacing(6)
                 .align_y(Alignment::Center);
             if e.changed {
@@ -469,8 +468,8 @@ fn transfer_row(id: TabId, t: &Transfer) -> El<'_> {
     };
     let mut line = row![
         crate::icons::tinted(if t.upload { &UPLOAD } else { &DOWNLOAD }, 12.0, color),
-        container(text(t.name.clone()).size(11.5).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
-        text(status).size(10.5).font(crate::fonts::MONO).color(color),
+        container(text(t.name.clone()).size(12.0).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
+        text(status).size(11.0).font(crate::fonts::MONO).color(color),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -491,7 +490,7 @@ fn transfer_row(id: TabId, t: &Transfer) -> El<'_> {
             }));
             col = col.push(muted(format!("{} / {}", human_size(t.progress.done()), human_size(t.progress.total()))));
         }
-        TransferState::Failed(e) => col = col.push(text(e.clone()).size(10.5).color(theme::ERR_TX)),
+        TransferState::Failed(e) => col = col.push(text(e.clone()).size(11.0).color(theme::ERR_TX)),
         _ => {}
     }
     container(col)

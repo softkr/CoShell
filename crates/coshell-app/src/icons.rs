@@ -71,9 +71,6 @@ svg_handle!(OS_MAC, "icons/os-mac.svg");
 svg_handle!(OS_WINDOWS, "icons/os-windows.svg");
 svg_handle!(OS_LINUX, "icons/os-linux.svg");
 
-/// Soft glows of colour on the terminal's background: small, and stretched to fit (it has no detail to lose).
-pub static AURA: LazyLock<iced::widget::image::Handle> = LazyLock::new(|| iced::widget::image::Handle::from_bytes(asset!("png/aura.png").as_slice()));
-
 /// 256px PNG for the window / taskbar icon (Windows, Linux; macOS uses the bundle's .icns).
 const WINDOW_ICON_PNG: &[u8] = asset!("png/coshell-256.png");
 

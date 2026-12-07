@@ -231,7 +231,7 @@ fn plain_entry<'a>(content: impl Into<El<'a>>) -> El<'a> {
 }
 
 /// A command on the sheet: when it ran in the margin, its length of the margin's line (grey;
-/// purple for the assistant's, blue while it runs, red if it failed), the command and what
+/// blue for the assistant's and while it runs, red if it failed), the command and what
 /// came back.
 #[allow(clippy::too_many_arguments)]
 fn block_row<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, hovered: bool, running: bool, query: &str, paint: Paint<'_>) -> El<'a> {
@@ -242,13 +242,13 @@ fn block_row<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, ho
     } else if failed {
         theme::ERR
     } else if by_ai {
-        alpha(theme::PURPLE, 0.8)
+        alpha(theme::ACCENT, 0.8)
     } else {
         theme::LINE_2
     };
     let mut head = row![].spacing(8).align_y(Alignment::Center);
     if by_ai {
-        head = head.push(text("AI").size(11).font(crate::ui::SEMIBOLD).color(theme::PURPLE));
+        head = head.push(text("AI").size(11).font(crate::ui::SEMIBOLD).color(theme::ACCENT));
     }
     if b.prompt.sym.is_empty() {
         // A prompt of the user's own making: shown as it is.
@@ -303,7 +303,7 @@ fn block_row<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, ho
     let has_output = !b.output.iter().all(|l| l.text.trim().is_empty());
     if by_ai {
         // Each label sits on the first line of what it names; the command lines up with the output.
-        let label = |s: &'static str, line: f32| container(mono(s, 10.5, theme::TEXT_3)).width(IO_LABEL_W).center_y(line);
+        let label = |s: &'static str, line: f32| container(mono(s, 11.0, theme::TEXT_3)).width(IO_LABEL_W).center_y(line);
         col = col.push(row![label("IN", 18.0), container(cmd_text()).width(Length::Fill).padding(Padding::ZERO.left(4.0))]);
         if has_output {
             col = col.push(row![label("OUT", OUTPUT_LINE_H), container(output_text(&b.output, query, paint)).width(Length::Fill)]);
@@ -329,7 +329,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     let mut r = row![].spacing(8).align_y(Alignment::Center);
     if running {
         r = r.push(
-            container(row![crate::ui::dot(theme::INFO, 6.0), text(tr("실행 중")).size(10.5).font(crate::ui::SEMIBOLD).color(theme::INFO)].spacing(5).align_y(Alignment::Center))
+            container(row![crate::ui::dot(theme::INFO, 6.0), text(tr("실행 중")).size(11.0).font(crate::ui::SEMIBOLD).color(theme::INFO)].spacing(5).align_y(Alignment::Center))
                 .padding([2, 8])
                 .style(|_| container::Style {
                     background: Some(Background::Color(alpha(theme::INFO, 0.12))),
@@ -357,7 +357,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
             .padding(0)
             .width(Length::Fill)
             .style(move |t, st| text_input::Style {
-                value: if ai_mode { theme::PURPLE } else { theme::SLATE_100 },
+                value: theme::SLATE_100,
                 placeholder: theme::TEXT_3,
                 ..crate::ui::bare_input_style(t, st)
             }),
@@ -367,21 +367,17 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     }
     // One button, as in the question dock: with nothing typed it sends Ctrl+C to the program
     // (wherever the keyboard is); with a line typed it sends the line. Same square either way.
-    let square = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, ink: Color, fill: Color, glow: Color| {
-        button(container(crate::icons::tinted(icon, size, ink)).center(SEND_D)).padding(0).style(move |_, st| {
-            let lit = matches!(st, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(Background::Color(if matches!(st, button::Status::Pressed) { alpha(fill, 0.8) } else { fill })),
-                border: Border { radius: RUN_ACTION_R.into(), ..Default::default() },
-                shadow: iced::Shadow { color: alpha(glow, if lit { 0.9 } else { 0.55 }), offset: iced::Vector::ZERO, blur_radius: if lit { 18.0 } else { 12.0 } },
-                ..Default::default()
-            }
+    let square = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, ink: Color, fill: Color| {
+        button(container(crate::icons::tinted(icon, size, ink)).center(SEND_D)).padding(0).style(move |_, st| button::Style {
+            background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { alpha(fill, 0.8) } else { fill })),
+            border: Border { radius: RUN_ACTION_R.into(), ..Default::default() },
+            ..Default::default()
         })
     };
     let (act, says): (iced::widget::Button<'a, Message>, &str) = if value.is_empty() {
-        (square(&STOP, 22.0, Color::WHITE, theme::ERR, theme::ERR).on_press(Message::Input(tab.id, b"\x03".to_vec())), tr("중단 · Ctrl+C"))
+        (square(&STOP, 22.0, Color::WHITE, theme::ERR).on_press(Message::Input(tab.id, b"\x03".to_vec())), tr("중단 · Ctrl+C"))
     } else {
-        (square(&ARROW_UP, 14.0, theme::BG_0, Color::WHITE, theme::ACCENT).on_press(Message::RunSubmit), tr("보내기"))
+        (square(&ARROW_UP, 14.0, theme::BG_0, Color::WHITE).on_press(Message::RunSubmit), tr("보내기"))
     };
     r = r.push(crate::ui::tip(container(act).id(iced::widget::Id::new(RUN_ACTION)), says, iced::widget::tooltip::Position::Top));
     let focused = app.run_input.as_ref().is_some_and(|(id, _)| *id == tab.id);
@@ -403,9 +399,9 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     let mut r = row![].spacing(6).align_y(Alignment::Center);
     if ai_mode {
         r = r.push(
-            container(row![crate::ui::face(8.0, app.face.idle()), text(tr("AI 질문")).size(10.5).font(crate::ui::SEMIBOLD).color(theme::PURPLE)].spacing(5).align_y(Alignment::Center)).padding([2, 8]).style(|_| container::Style {
-                background: Some(Background::Color(alpha(theme::PURPLE, 0.15))),
-                border: Border { color: alpha(theme::PURPLE, 0.3), width: 1.0, radius: crate::ui::R_PILL.into() },
+            container(row![crate::ui::face(8.0, app.face.idle()), text(tr("AI 질문")).size(11.0).font(crate::ui::SEMIBOLD).color(theme::ACCENT)].spacing(5).align_y(Alignment::Center)).padding([2, 8]).style(|_| container::Style {
+                background: Some(Background::Color(alpha(theme::ACCENT, 0.15))),
+                border: Border { color: alpha(theme::ACCENT, 0.3), width: 1.0, radius: crate::ui::R_PILL.into() },
                 ..Default::default()
             }),
         );
@@ -447,7 +443,7 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     });
     r = r.push(crate::ui::tip(chat, tr("AI 대화 (⌘L)"), iced::widget::tooltip::Position::Top));
     // Return: Enter to the shell.
-    let send = send_button(theme::ACCENT).on_press(Message::Input(tab.id, b"\r".to_vec()));
+    let send = send_button().on_press(Message::Input(tab.id, b"\r".to_vec()));
     r = r.push(send);
     let focused = app.terminal_active(tab);
     container(r)
@@ -487,17 +483,13 @@ fn search_strip<'a>(query: &'a str, shown: usize, total: usize) -> El<'a> {
 /// The side of a dock's round buttons.
 const SEND_D: f32 = 28.0;
 
-/// Send, in either dock: the Return key's mark, dark on a disc of white, with `light` (the
-/// dock's own colour) glowing round it. It is the brightest thing in the dock.
-fn send_button<'a>(light: Color) -> iced::widget::Button<'a, Message> {
-    button(container(crate::icons::tinted(&RETURN, 14.0, theme::BG_0)).center(SEND_D)).padding(0).style(move |_, st| {
-        let lit = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: Some(Background::Color(if matches!(st, button::Status::Pressed) { theme::SLATE_300 } else { Color::WHITE })),
-            border: Border { radius: (SEND_D / 2.0).into(), ..Default::default() },
-            shadow: iced::Shadow { color: alpha(light, if lit { 0.9 } else { 0.55 }), offset: iced::Vector::ZERO, blur_radius: if lit { 18.0 } else { 12.0 } },
-            ..Default::default()
-        }
+/// Send, in either dock: the Return key's mark, dark on a flat disc of white. It is the
+/// brightest thing in the dock.
+fn send_button<'a>() -> iced::widget::Button<'a, Message> {
+    button(container(crate::icons::tinted(&RETURN, 14.0, theme::BG_0)).center(SEND_D)).padding(0).style(move |_, st| button::Style {
+        background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::SLATE_300 } else { Color::WHITE })),
+        border: Border { radius: (SEND_D / 2.0).into(), ..Default::default() },
+        ..Default::default()
     })
 }
 
@@ -525,7 +517,7 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
     } else if typed.trim().is_empty() {
         (face(&X, 12.0, theme::TEXT_2).on_press(Message::AskCancel).style(quiet), tr("대화 닫기"))
     } else {
-        (send_button(theme::ACCENT).on_press(Message::AskSubmit), tr("보내기"))
+        (send_button().on_press(Message::AskSubmit), tr("보내기"))
     };
     let action = crate::ui::tip(container(act).id(iced::widget::Id::new(ASK_ACTION)), says, iced::widget::tooltip::Position::Top);
     let r = row![
@@ -719,14 +711,8 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
     if let Some(d) = dock {
         layers = layers.push(d);
     }
-    // The glow lies on a solid ground (the terminal itself is underneath and must not show), the sheet on the glow.
-    let glow = iced::widget::image(std::sync::LazyLock::force(&crate::icons::AURA).clone())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .content_fit(iced::ContentFit::Fill);
-    let ground = container(glow).width(Length::Fill).height(Length::Fill).style(crate::ui::fill(theme::BG_0));
-    let cards = container(layers).width(Length::Fill).height(Length::Fill).style(|_| container::Style { text_color: Some(theme::TEXT), ..Default::default() });
-    iced::widget::stack![ground, cards].into()
+    // A solid ground: the terminal itself is underneath and must not show.
+    container(layers).width(Length::Fill).height(Length::Fill).style(|_| container::Style { text_color: Some(theme::TEXT), background: Some(Background::Color(theme::BG_0)), ..Default::default() }).into()
 }
 
 #[cfg(test)]

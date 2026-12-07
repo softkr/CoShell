@@ -560,7 +560,7 @@ fn header(app: &CoShell) -> El<'_> {
     let session = button(
         row![
             crate::icons::tinted(&SEARCH, 12.0, theme::TEXT_2),
-            text(tr("서버 검색 · 명령")).size(11.5).color(theme::TEXT_2).wrapping(text::Wrapping::None),
+            text(tr("서버 검색 · 명령")).size(12.0).color(theme::TEXT_2).wrapping(text::Wrapping::None),
             container(mono("⌘K", 10.0, theme::TEXT_3)).padding([1, 5]).style(|_| container::Style {
                 background: Some(Background::Color(alpha(Color::WHITE, 0.06))),
                 border: Border { radius: 5.0.into(), ..Default::default() },
@@ -1046,7 +1046,7 @@ fn close_dialog(tab: &Tab) -> El<'_> {
     let mut col = column![row![icon_disc(&crate::icons::UNPLUG, colour, 36.0), head].spacing(12).align_y(Alignment::Center)].spacing(10);
     if tab.env == Env::Prod {
         col = col.push(
-            container(row![crate::icons::tinted(&LOCK, 12.0, theme::ENV_PROD), text(tr("운영 서버입니다. 실행 중인 작업을 한 번 더 확인하세요.")).size(11.5).color(theme::TEXT)].spacing(8).align_y(Alignment::Center))
+            container(row![crate::icons::tinted(&LOCK, 12.0, theme::ENV_PROD), text(tr("운영 서버입니다. 실행 중인 작업을 한 번 더 확인하세요.")).size(12.0).color(theme::TEXT)].spacing(8).align_y(Alignment::Center))
                 .padding([7, 10])
                 .width(Length::Fill)
                 .style(|_| container::Style {
@@ -1123,7 +1123,7 @@ fn connect_card(tab: &Tab) -> El<'_> {
     ]
     .align_y(Alignment::Center);
     if let Some(c) = env_color(tab.env) {
-        title = title.push(container(text(tab.env.label()).size(10.5).font(MEDIUM).color(c)).padding([2, 8]).style(move |_| container::Style {
+        title = title.push(container(text(tab.env.label()).size(11.0).font(MEDIUM).color(c)).padding([2, 8]).style(move |_| container::Style {
             background: Some(Background::Color(alpha(c, 0.14))),
             border: Border { color: alpha(c, 0.4), width: 1.0, radius: R_PILL.into() },
             ..Default::default()
@@ -1136,10 +1136,10 @@ fn connect_card(tab: &Tab) -> El<'_> {
     let share = ((done + if working { 0.5 } else { 0.0 }) / states.len().max(1) as f32).min(1.0);
     let mut col = column![
         title,
-        mono(target, 11.5, theme::TEXT_3),
+        mono(target, 12.0, theme::TEXT_3),
         Space::new().height(4),
         iced::widget::canvas(route).width(Length::Fill).height(ROUTE_H),
-        iced::widget::canvas(Progress { share, colour, t }).width(Length::Fill).height(6),
+        iced::widget::canvas(Progress { share, colour }).width(Length::Fill).height(6),
         Space::new().height(2),
     ]
     .spacing(6);
@@ -1253,7 +1253,7 @@ impl<M> iced::widget::canvas::Program<M> for Route {
                 content: name,
                 position: Point::new(lx, y + r + 16.0),
                 color: if matches!(st, Step::Wait) { theme::TEXT_3 } else { theme::TEXT_2 },
-                size: 10.5.into(),
+                size: 11.0.into(),
                 font: crate::fonts::MONO,
                 align_x: align.into(),
                 align_y: iced::alignment::Vertical::Center,
@@ -1264,31 +1264,23 @@ impl<M> iced::widget::canvas::Program<M> for Route {
     }
 }
 
-/// How far along connecting is, with a shine running over the filled part.
+/// How far along connecting is: a flat bar.
 struct Progress {
     share: f32,
     colour: Color,
-    t: f32,
 }
 
 impl<M> iced::widget::canvas::Program<M> for Progress {
     type State = ();
 
     fn draw(&self, _: &(), renderer: &iced::Renderer, _: &Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path, gradient};
+        use iced::widget::canvas::{Frame, Path};
         use iced::{Point, Size};
         let mut frame = Frame::new(renderer, bounds.size());
         let (w, h) = (bounds.width, bounds.height);
         frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), (h / 2.0).into()), alpha(Color::WHITE, 0.07));
         let filled = (w * self.share).max(h);
-        let shine = (self.t * 0.8).fract() * (filled + 60.0) - 30.0;
-        let g = gradient::Linear::new(Point::ORIGIN, Point::new(filled, 0.0))
-            .add_stop(0.0, alpha(self.colour, 0.6))
-            .add_stop(((shine - 30.0) / filled).clamp(0.0, 1.0), alpha(self.colour, 0.75))
-            .add_stop((shine / filled).clamp(0.0, 1.0), Color::WHITE)
-            .add_stop(((shine + 30.0) / filled).clamp(0.0, 1.0), alpha(self.colour, 0.9))
-            .add_stop(1.0, self.colour);
-        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(filled, h), (h / 2.0).into()), g);
+        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(filled, h), (h / 2.0).into()), self.colour);
         vec![frame.into_geometry()]
     }
 }
@@ -1332,7 +1324,7 @@ impl<M> iced::widget::canvas::Program<M> for StepMark {
 
 fn failed_card<'a>(tab: &'a Tab, err: &'a str) -> El<'a> {
     let reason = container(
-        column![text(tr("오류 내용")).size(10.5).font(MEDIUM).color(theme::TEXT_3), text(err.to_string()).size(12).font(crate::fonts::MONO).color(theme::ERR_TX)].spacing(4),
+        column![text(tr("오류 내용")).size(11.0).font(MEDIUM).color(theme::TEXT_3), text(err.to_string()).size(12).font(crate::fonts::MONO).color(theme::ERR_TX)].spacing(4),
     )
     .padding([10, 12])
     .width(Length::Fill)
@@ -1392,7 +1384,7 @@ fn about_dialog(app: &CoShell) -> El<'_> {
         column![
             crate::icons::icon(&crate::icons::APP, 80.0),
             text("CoShell").size(20),
-            text(tf("버전 {0}", &[&crate::VERSION])).size(12.5).color(theme::TEXT_2),
+            text(tf("버전 {0}", &[&crate::VERSION])).size(13.0).color(theme::TEXT_2),
             muted(tr("SSH 접속, 터널, AI 도우미를 한곳에서 쓰는 터미널")),
             status,
             Space::new().height(6),
@@ -1685,7 +1677,7 @@ fn interactive_dialog<'a>(tab: &'a Tab, q: &'a InteractiveQuery, answers: &'a [Z
                 .label(tr("이 서버 비밀번호 저장 (접속에 성공하면 키체인에 저장)"))
                 .on_toggle(move |on| Message::PromptSave(id, on))
                 .size(14)
-                .text_size(11.5),
+                .text_size(12.0),
         );
     }
     col = col.push(Space::new().height(6)).push(

@@ -29,7 +29,7 @@ fn key_line<'a>(app: &'a CoShell, k: &'a SshKey) -> El<'a> {
     }
     let mut line = row![crate::icons::tinted(&KEY, 14.0, theme::TEXT_2), text(k.name.clone()).size(13).font(crate::ui::MEDIUM).color(theme::TEXT).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
     if let Some(n) = &k.note {
-        line = line.push(text(n.clone()).size(11.5).color(theme::TEXT_3).wrapping(text::Wrapping::None));
+        line = line.push(text(n.clone()).size(12.0).color(theme::TEXT_3).wrapping(text::Wrapping::None));
     }
     line = line.push(Space::new().width(Length::Fill)).push(text(k.info.algorithm.clone()).size(11).font(crate::fonts::MONO).color(theme::TEXT_2));
     if k.info.encrypted {
@@ -80,7 +80,7 @@ pub fn page(app: &CoShell) -> El<'_> {
 }
 
 fn label<'a>(s: &'a str) -> El<'a> {
-    text(s).size(11.5).color(theme::TEXT_2).into()
+    text(s).size(12.0).color(theme::TEXT_2).into()
 }
 
 /// "Import key": name, private key (paste or file), derived public key, passphrase, note.
@@ -89,7 +89,7 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         .placeholder(if composing { "" } else { tr("-----BEGIN OPENSSH PRIVATE KEY----- 로 시작하는 내용을 붙여 넣거나 파일을 선택하세요") })
         .on_action(Message::KeyImportPrivate)
         .font(crate::fonts::MONO)
-        .size(11.5)
+        .size(12.0)
         .height(PRIVATE_H)
         .padding(10)
         .style(|_, st| text_editor::Style {
@@ -110,7 +110,7 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
                 s.push_str(tr(" · 암호로 보호됨"));
             }
             (
-                row![crate::icons::tinted(&CHECK, 12.0, theme::OK), text(s).size(11.5).color(theme::OK)].spacing(5).align_y(Alignment::Center).into(),
+                row![crate::icons::tinted(&CHECK, 12.0, theme::OK), text(s).size(12.0).color(theme::OK)].spacing(5).align_y(Alignment::Center).into(),
                 match &i.public {
                     Some(p) => container(text(p.clone()).size(11).font(crate::fonts::MONO).color(theme::TEXT_2))
                         .padding([8, 10])
@@ -125,7 +125,7 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
                 },
             )
         }
-        Some(Err(e)) => (text(e.clone()).size(11.5).color(theme::ERR_TX).into(), muted(tr("개인 키를 넣으면 자동으로 채워집니다"))),
+        Some(Err(e)) => (text(e.clone()).size(12.0).color(theme::ERR_TX).into(), muted(tr("개인 키를 넣으면 자동으로 채워집니다"))),
         None => (Space::new().into(), muted(tr("개인 키를 넣으면 자동으로 채워집니다"))),
     };
     let ready = matches!(k.info, Some(Ok(_))) && !k.name.trim().is_empty();
@@ -133,7 +133,7 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         row![crate::icons::tinted(&KEY, 16.0, theme::TEXT_2), text(tr("키 가져오기")).size(14)].spacing(8).align_y(Alignment::Center),
         Space::new().height(2),
         label(tr("이름")),
-        text_input(tr("예: 회사 서버 키"), &k.name).on_input(Message::KeyImportName).size(12.5).padding([7, 10]).style(input_style),
+        text_input(tr("예: 회사 서버 키"), &k.name).on_input(Message::KeyImportName).size(13.0).padding([7, 10]).style(input_style),
         Space::new().height(2),
         row![label(tr("개인 키")), Space::new().width(Length::Fill), btn(tr("파일 선택…"), Btn::Plain, Some(Message::KeyImportBrowse))]
             .align_y(Alignment::Center),
@@ -147,17 +147,17 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         text_input(tr("키에 암호가 있을 때만 입력"), k.passphrase.as_str())
             .on_input(Message::KeyImportPassphrase)
             .secure(true)
-            .size(12.5)
+            .size(13.0)
             .padding([7, 10])
             .style(input_style),
         muted(tr("키체인에만 저장되고, 접속할 때 자동으로 쓰입니다. 비워 두면 접속할 때 물어봅니다.")),
         Space::new().height(2),
         label(tr("메모")),
-        text_input(tr("예: 운영 서버 배포용"), &k.note).on_input(Message::KeyImportNote).size(12.5).padding([7, 10]).style(input_style),
+        text_input(tr("예: 운영 서버 배포용"), &k.note).on_input(Message::KeyImportNote).size(13.0).padding([7, 10]).style(input_style),
     ]
     .spacing(6);
     if let Some(e) = &k.error {
-        col = col.push(text(e.clone()).size(11.5).color(theme::ERR_TX));
+        col = col.push(text(e.clone()).size(12.0).color(theme::ERR_TX));
     }
     col = col.push(Space::new().height(6)).push(
         row![

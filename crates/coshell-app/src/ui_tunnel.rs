@@ -142,14 +142,14 @@ fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
         border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
         ..Default::default()
     });
-    let line = row![bar, column![head, mono(desc, 11.5, theme::TEXT), text(status).size(10.5).color(status_color)].spacing(3).width(Length::Fill), actions].spacing(10).align_y(Alignment::Center);
+    let line = row![bar, column![head, mono(desc, 12.0, theme::TEXT), text(status).size(11.0).color(status_color)].spacing(3).width(Length::Fill), actions].spacing(10).align_y(Alignment::Center);
     column![container(line).padding([8, 0]), crate::ui::rule(true)].into()
 }
 
 /// One of the three purposes, as a tab: the one chosen has a line of the accent under it.
 fn purpose(kind: char, current: char, title: &'static str) -> El<'static> {
     let on = kind == current;
-    let label = button(text(title).size(12.5).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM })).padding([4, 2]).on_press(Message::TunnelKind(kind)).style(move |_, status| iced::widget::button::Style {
+    let label = button(text(title).size(13.0).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM })).padding([4, 2]).on_press(Message::TunnelKind(kind)).style(move |_, status| iced::widget::button::Style {
         text_color: if on || matches!(status, iced::widget::button::Status::Hovered) { theme::TEXT } else { theme::TEXT_2 },
         ..Default::default()
     });
@@ -244,7 +244,7 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
 fn add_form(app: &CoShell) -> El<'_> {
     let f = &app.tunnel_form;
     let persist: El<'_> = if app.can_persist_tunnels() {
-        checkbox(f.persist).label(tr("다음 접속 때도 자동으로 열기")).on_toggle(Message::TunnelPersist).size(14).text_size(11.5).into()
+        checkbox(f.persist).label(tr("다음 접속 때도 자동으로 열기")).on_toggle(Message::TunnelPersist).size(14).text_size(12.0).into()
     } else {
         muted(tr("서버 목록에 저장된 서버라면 다음 접속 때 자동으로 열도록 저장할 수 있습니다"))
     };
@@ -274,7 +274,7 @@ pub fn popover(app: &CoShell) -> El<'_> {
     .spacing(6);
     if tab.route.len() > 1 {
         let hops = tab.route[..tab.route.len() - 1].join(" › ");
-        col = col.push(text(tf("경유: {0}", &[&hops])).size(10.5).color(theme::TEXT_3));
+        col = col.push(text(tf("경유: {0}", &[&hops])).size(11.0).color(theme::TEXT_3));
     }
     let mut list = column![crate::ui::rule(true)].spacing(0);
     for e in &tab.tunnels {

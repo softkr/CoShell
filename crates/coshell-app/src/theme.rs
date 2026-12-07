@@ -1,5 +1,5 @@
-//! Design tokens (dark appearance): macOS system colours on near-black surfaces with a
-//! little aubergine in them, hairline separators drawn as translucent white.
+//! Design tokens (dark appearance): macOS system colours on neutral graphite surfaces,
+//! hairline separators drawn as translucent white. Flat: no gradients, no coloured glows.
 
 use iced::Color;
 
@@ -10,13 +10,10 @@ const fn hex(rgb: u32) -> Color {
 const WHITE: Color = Color::WHITE;
 
 // surfaces: terminal canvas / bars and panels / elevated controls / hover
-pub const BG_0: Color = hex(0x100E14);
-pub const BG_1: Color = hex(0x17141C);
-pub const BG_2: Color = hex(0x211D29);
-pub const BG_3: Color = hex(0x2B2734);
-/// The dock's lit item: an ember against the aubergine (not the amber that marks production).
-pub const EMBER: Color = hex(0xE95420);
-pub const EMBER_HI: Color = hex(0xFF7043);
+pub const BG_0: Color = hex(0x0C0C0D);
+pub const BG_1: Color = hex(0x131314);
+pub const BG_2: Color = hex(0x1C1C1E);
+pub const BG_3: Color = hex(0x262628);
 /// Cards on the canvas (command blocks, chat bubbles): a faint lift.
 pub const CARD: Color = alpha(WHITE, 0.035);
 /// Chips and quiet buttons inside cards.
@@ -62,8 +59,8 @@ pub const ENV_DEV: Color = GREEN;
 /// The sidebar: on macOS a tint over the blurred desktop behind the window (the window is
 /// transparent there, see `main.rs`); a plain panel elsewhere.
 /// Dense enough that a bright window or wallpaper behind it still leaves a dark panel:
-/// over white it comes out near #2B2B2D, so tertiary labels stay legible.
-pub const SIDEBAR: Color = if cfg!(target_os = "macos") { alpha(hex(0x17141C), 0.92) } else { hex(0x141118) };
+/// over white it comes out near #262627, so tertiary labels stay legible.
+pub const SIDEBAR: Color = if cfg!(target_os = "macos") { alpha(hex(0x131314), 0.92) } else { hex(0x111112) };
 pub const SCRIM: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.45 };
 
 /// `c` at `alpha` opacity.
