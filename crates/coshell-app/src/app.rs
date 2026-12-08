@@ -72,15 +72,6 @@ const SCROLLBAR_LINGER: Duration = Duration::from_millis(900);
 const SCROLLBAR_TICK: Duration = Duration::from_millis(100);
 const SCROLLBAR_FADE: Duration = Duration::from_millis(350);
 const SCROLLBAR_FADE_TICK: Duration = Duration::from_millis(16);
-/// The conversation's wave: how often it moves, how far each time (resting / while a reply
-/// is coming), and where its phase wraps (a common multiple of the ribbons' cycles).
-const WAVE_TICK: Duration = Duration::from_millis(33);
-/// How long the question dock's light takes to settle once it opens.
-#[cfg_attr(test, allow(dead_code))]
-const CHAT_INTRO: Duration = Duration::from_millis(650);
-const WAVE_STEP: f32 = 0.035;
-const WAVE_STEP_BUSY: f32 = 0.12;
-const WAVE_PERIOD: f32 = std::f32::consts::TAU * 100.0;
 /// A longer pause between frames means the fold stopped: start it over from flat.
 const FOLD_RESTART: Duration = Duration::from_millis(250);
 
@@ -92,11 +83,6 @@ const CARD_GLOW_TICK: Duration = Duration::from_millis(33);
 /// How often to look again while waiting for it (so the raw terminal comes on time).
 const PROMPT_WAIT_TICK: Duration = Duration::from_millis(250);
 
-/// How much of something lasting `length` has played since `at`: 0 → 1.
-#[cfg_attr(test, allow(dead_code))]
-fn played(at: std::time::Instant, length: Duration) -> f32 {
-    (at.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.0)
-}
 pub fn prompt_input_id(i: usize) -> String {
     format!("prompt-{i}")
 }
@@ -510,14 +496,6 @@ pub struct CoShell {
     fold_clock: Option<(std::time::Instant, std::time::Instant)>,
     /// When a scroll area last moved, while its scrollbar is showing.
     scrolled_at: Option<std::time::Instant>,
-    /// How far along the conversation's wave is (radians): it drifts while the sheet is
-    /// open and runs while a reply is coming.
-    pub wave: f32,
-    /// The tab whose conversation is open, and since when (its entrance plays from then).
-    chat_opened: Option<(TabId, std::time::Instant)>,
-    /// A moment of the conversation's entrance to show (tests).
-    #[cfg(test)]
-    pub intro_at: Option<f32>,
 }
 
 /// A draggable divider between panes.
@@ -626,8 +604,6 @@ pub enum Message {
     SidebarToggle,
     /// A panel's button on the dock.
     DockTab(SidebarTab),
-    /// Next step of the conversation's wave.
-    WaveTick,
     /// Show / hide the status bar.
     StatusBarToggle,
     SidebarTab(SidebarTab),
@@ -795,7 +771,7 @@ pub enum Message {
     AiDetach(TabId),
     AiNewChat(TabId),
     AiRetry(TabId),
-    AiSuggest(TabId, String, bool),
+    AiSuggest(TabId, String),
     AiCopy(String),
     /// Type the command and press Enter (risky ones need a second click).
     /// ▶ on a command card: (tab, turn index, command).
@@ -989,10 +965,6 @@ impl CoShell {
             typed_at: std::time::Instant::now(),
             fold_clock: None,
             scrolled_at: None,
-            wave: 0.0,
-            chat_opened: None,
-            #[cfg(test)]
-            intro_at: None,
             block_hover: None,
             panel_shown: None,
             panel_seen: None,
@@ -1511,15 +1483,6 @@ impl CoShell {
         }
     }
 
-    /// How far the conversation's entrance has played: 0 as it opens, 1 once it has settled.
-    pub fn chat_intro(&self) -> f32 {
-        // Tests look at the conversation the moment it opens: they see it settled, unless they set a moment of the entrance.
-        #[cfg(test)]
-        return self.intro_at.unwrap_or(1.0);
-        #[cfg(not(test))]
-        self.chat_opened.map_or(1.0, |(_, at)| played(at, CHAT_INTRO))
-    }
-
     /// Show the conversation for `id`: the chat sheet over its terminal, with the dock in
     /// question mode. What is already typed there stays.
     fn open_chat(&mut self, id: TabId) -> Task<Message> {
@@ -1533,7 +1496,7 @@ impl CoShell {
     /// Ask the AI from the terminal; the answer shows on the chat sheet.
     fn ask_from_terminal(&mut self, id: TabId, q: String) -> Task<Message> {
         let focus = self.open_chat(id);
-        Task::batch([self.update(Message::AiSuggest(id, q, false)), focus])
+        Task::batch([self.update(Message::AiSuggest(id, q)), focus])
     }
 
     /// Attach the active tab's recent output (masked) to its chat.
@@ -1623,6 +1586,7 @@ impl CoShell {
     /// Keys for the shell. In block view, Enter on `# question` asks the AI instead, Enter
     /// on a command records when it started, and Tab / → take the inline suggestion.
     fn terminal_input(&mut self, id: TabId, bytes: Vec<u8>) -> Task<Message> {
+        self.typed_at = std::time::Instant::now();
         let special = matches!(bytes.as_slice(), b"\r" | b"\t" | b"\x1b[C" | b"\x1bOC" | b"#");
         let screen = if special { self.tabs.iter().find(|t| t.id == id).and_then(|t| self.screen_of(t)) } else { None };
         // `#` while a program runs (no prompt to type it on) opens the app's input for an AI question.
@@ -1694,6 +1658,7 @@ impl CoShell {
 
     /// Type `cmd` at the active terminal's prompt; `run` also presses Enter.
     fn type_into_terminal(&mut self, cmd: &str, run: bool) -> Task<Message> {
+        self.typed_at = std::time::Instant::now();
         let Some(Tab { phase: Phase::Live(s), exited: false, .. }) = self.active_tab() else {
             self.notice = Some(tr("열린 터미널이 없습니다").into());
             return Task::none();
@@ -1949,11 +1914,6 @@ impl CoShell {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
-        // The question dock just opened for a tab (however that came about): its light's entrance starts now.
-        let chatting = self.ask.as_ref().map(|(id, _)| *id);
-        if chatting != self.chat_opened.map(|(id, _)| id) {
-            self.chat_opened = chatting.map(|id| (id, std::time::Instant::now()));
-        }
         // Files belong to the server in front (its dock button): with no server there, or once
         // its session has ended, the side panel goes back to the server list.
         if self.sidebar_tab == SidebarTab::Files && !self.active_tab().is_some_and(|t| !t.is_local() && !t.exited) {
@@ -2075,6 +2035,7 @@ impl CoShell {
             },
             Message::TermPaste => iced::clipboard::read().map(Message::TermPasted),
             Message::TermPasted(text) => {
+                self.typed_at = std::time::Instant::now();
                 // Only when the terminal owns the keyboard: a dialog's field must not leak into the shell.
                 if let (Some(text), Some(tab)) = (text, self.active_tab())
                     && self.terminal_active(tab)
@@ -2197,11 +2158,6 @@ impl CoShell {
             }
             Message::SidebarTab(t) => {
                 self.sidebar_tab = t;
-                Task::none()
-            }
-            Message::WaveTick => {
-                let busy = self.active_tab().is_some_and(|t| t.chat.is_streaming());
-                self.wave = (self.wave + if busy { WAVE_STEP_BUSY } else { WAVE_STEP }) % WAVE_PERIOD;
                 Task::none()
             }
             // The dock: a panel's button opens it, and closes it when it is the one showing.
@@ -3452,7 +3408,8 @@ impl CoShell {
                 if let Some(e) = self.ai.set_active(&pid) {
                     self.notice = Some(e);
                 }
-                Task::none()
+                // Picked in the status bar: the keyboard goes back where it was.
+                self.focus_terminal()
             }
             Message::AiStop(id) => {
                 if let Some(tab) = self.tab_mut(id) {
@@ -3520,10 +3477,7 @@ impl CoShell {
                 let target = crate::ui_ai::target_label(tab);
                 self.ai.retry(id, &mut tab.chat, &target, mode, tab.next_seq)
             }
-            Message::AiSuggest(id, text, attach) => {
-                if attach {
-                    self.attach_output(id);
-                }
+            Message::AiSuggest(id, text) => {
                 if let Some(c) = self.chat_mut(id) {
                     c.draft = text_editor::Content::with_text(&text);
                 }
@@ -3582,7 +3536,8 @@ impl CoShell {
                     }
                 }
                 self.state_dirty = true;
-                Task::none()
+                // Picked in the status bar: the keyboard goes back where it was.
+                self.focus_terminal()
             }
             Message::FullAllowConfirm => {
                 if let Some(t) = self.full_confirm.take().and_then(|id| self.tab_mut(id)) {
@@ -3743,9 +3698,8 @@ impl CoShell {
         } else {
             Subscription::none()
         };
-        // The chat sheet shows the active tab's conversation only.
-        let chat_shown = self.ask.as_ref().is_some_and(|(id, _)| Some(*id) == self.active);
-        let fold = if chat_shown && self.active_tab().is_some_and(|t| t.chat.is_streaming()) {
+        // The dots after "working" count up in the stream, whether or not the question dock is open.
+        let fold = if self.active_tab().is_some_and(|t| t.chat.is_streaming()) {
             iced::time::every(FOLD_TICK).map(|_| Message::FoldTick)
         } else {
             Subscription::none()
@@ -3762,13 +3716,6 @@ impl CoShell {
                 iced::time::every(FOLLOW_EVERY).with(t.id).map(|(id, _)| Message::Files(id, FilesMsg::FollowTick))
             }
             _ => Subscription::none(),
-        };
-        // The light is always alive: every frame while the conversation is on screen (or on
-        // its way in or out), and at an easier pace for the small orbs the rest of the time.
-        let wave = if chat_shown || self.chat_intro() < 1.0 {
-            iced::window::frames().map(|_| Message::WaveTick)
-        } else {
-            iced::time::every(WAVE_TICK).map(|_| Message::WaveTick)
         };
         // Every frame while cards pop in or a command flies; while a card is lit its edge turns.
         let files_moving = self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Files && self.active_tab().is_some_and(|t| t.files.animating());
@@ -3798,7 +3745,7 @@ impl CoShell {
             Some(_) => iced::time::every(SCROLLBAR_TICK).map(|_| Message::ScrollbarTick),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, wave, starting, motion])
+        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, starting, motion])
     }
 }
 

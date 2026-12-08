@@ -259,9 +259,12 @@ fn env_groups() -> [(Env, &'static str, Color); 4] {
 }
 
 /// Whether `tab`'s load is on screen as rings on its row in the server list, so the status bar
-/// need not repeat it: the list is open, unfiltered, and the row's group is not folded.
+/// need not repeat it: the list is open, unfiltered, the row's group is not folded, and the
+/// row is this tab's (the first open for its server) with a live reading.
 pub(crate) fn shows_load(app: &CoShell, tab: &crate::app::Tab) -> bool {
-    let listed = app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Servers && app.host_filter.trim().is_empty();
+    let live = !tab.exited && matches!(tab.phase, Phase::Live(_)) && tab.stats.is_some();
+    let rows_tab = app.tabs.iter().find(|t| t.alias.is_some() && t.alias == tab.alias).is_some_and(|t| t.id == tab.id);
+    let listed = live && rows_tab && app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Servers && app.host_filter.trim().is_empty();
     let Some(alias) = tab.alias.as_deref().filter(|a| listed && app.hosts.iter().any(|e| e.alias == *a)) else { return false };
     let env = app.env_of(alias);
     env_groups().into_iter().any(|(e, label, _)| e == env && !app.collapsed_groups.iter().any(|k| k == label))

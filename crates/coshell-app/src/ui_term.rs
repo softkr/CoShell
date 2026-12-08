@@ -307,6 +307,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     // One button, as in the question dock: with nothing typed it sends Ctrl+C to the program
     // (wherever the keyboard is); with a line typed it sends the line. Same square either way.
     // A command the assistant typed is stopped along with the assistant: the one stop there is.
+    // One the user ran with ▶ only gets Ctrl+C, so what it printed is still read.
     let square = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, ink: Color, fill: Color| {
         button(container(crate::icons::tinted(icon, size, ink)).center(SEND_D)).padding(0).style(move |_, st| button::Style {
             background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { alpha(fill, 0.8) } else { fill })),
@@ -315,7 +316,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
         })
     };
     let (act, says): (iced::widget::Button<'a, Message>, &str) = if value.is_empty() {
-        let stop = if tab.chat.running_exec() { Message::AiStop(tab.id) } else { Message::Input(tab.id, b"\x03".to_vec()) };
+        let stop = if tab.chat.assistant_exec() { Message::AiStop(tab.id) } else { Message::Input(tab.id, b"\x03".to_vec()) };
         (square(&STOP, 22.0, Color::WHITE, theme::ERR).on_press(stop), tr("중단 · Ctrl+C"))
     } else {
         (square(&ARROW_UP, 14.0, theme::BG_0, Color::WHITE).on_press(Message::RunSubmit), tr("보내기"))
@@ -538,7 +539,7 @@ pub fn ai_strip<'a>(app: &CoShell, tab: &Tab, docked: bool) -> Option<El<'a>> {
     let asking = app.ask.as_ref().is_some_and(|(id, _)| *id == tab.id);
     // The question dock has its own stop button, unless a running command has taken the dock.
     let ask_dock = asking && !app.program_has_dock(tab);
-    let dock_stops = docked && app.program_has_dock(tab) && !app.run_input.as_ref().is_some_and(|(id, t)| *id == tab.id && !t.is_empty());
+    let dock_stops = docked && app.program_has_dock(tab) && tab.chat.assistant_exec() && !app.run_input.as_ref().is_some_and(|(id, t)| *id == tab.id && !t.is_empty());
     let working = crate::ui_ai::working_now(tab, app.fold).filter(|_| !ask_dock && !dock_stops);
     // What applies, not the flag; only while it matters (the assistant is at work); and not
     // twice: the mode picker (in the status bar, or under the question dock without one) says it.
@@ -553,7 +554,8 @@ pub fn ai_strip<'a>(app: &CoShell, tab: &Tab, docked: bool) -> Option<El<'a>> {
     }
     if let Some(doing) = working {
         let stop = button(text(tr("중지")).size(11).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiStop(tab.id)).style(crate::ui::tint_style(theme::ERR_TX, true));
-        if !docked {
+        // With a search on, the stream shows only what matches: the words are needed here.
+        if !docked || app.search.as_ref().is_some_and(|s| !s.query.trim().is_empty()) {
             r = r.push(doing);
         }
         r = r.push(container(stop).id(iced::widget::Id::new(AI_STOP)));

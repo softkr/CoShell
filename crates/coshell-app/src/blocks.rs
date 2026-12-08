@@ -140,9 +140,11 @@ pub fn asks_secret(line: &str) -> bool {
     l.ends_with(':') && ["password", "passphrase", "비밀번호", "암호"].iter().any(|w| l.contains(w))
 }
 
-/// A full-screen program (vim, top, less) owns the screen: show the raw terminal.
+/// A program owns the screen: show the raw terminal. Full-screen ones (vim, top, less) take
+/// the alternate screen; ones drawn in place under the prompt (fzf with a height, a history
+/// picker) ask for the mouse, which only the terminal itself can give them.
 pub fn alt_screen(term: &SharedTerm) -> bool {
-    term.lock().mode().contains(TermMode::ALT_SCREEN)
+    term.lock().mode().intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
 }
 
 /// Who ran a block's command.

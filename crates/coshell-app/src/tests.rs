@@ -2744,23 +2744,6 @@ fn dock_opens_panels_and_closes_the_one_showing() {
     assert_eq!(app.ask, Some((id, "#".to_string())));
     // (The app knows its window's size from the window; here it is told the simulator's.)
     let _ = app.update(Message::WindowResized(iced::Size::new(1024.0, 768.0)));
-    // Its entrance: it pours out of the AI's face in the dock, laid out once at its final place.
-    let width_at = |app: &mut CoShell, at: f32, name: &str| {
-        app.intro_at = Some(at);
-        let mut ui = simulator(ui::view(app));
-        if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
-            let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join(name));
-        }
-        ui.find(iced::widget::Id::new(crate::ui_term::ASK_ACTION)).map(|t| t.bounds().x).ok()
-    };
-    let (pouring, nearly, settled) = (width_at(&mut app, 0.3, "chat-intro-pour"), width_at(&mut app, 0.75, "chat-intro-nearly"), width_at(&mut app, 1.0, "chat-intro-done"));
-    assert_eq!(pouring, settled, "what is said is laid out once: nothing re-wraps while the sheet opens");
-    assert_eq!(nearly, settled);
-    app.intro_at = None;
-    // While it is open its wave moves; closed, nothing ticks.
-    let before = app.wave;
-    let _ = app.update(Message::WaveTick);
-    assert!(app.wave > before);
 }
 
 #[test]
@@ -2915,6 +2898,19 @@ fn block_tab(app: &mut CoShell, screen: &[u8]) -> crate::app::TabId {
     feed(app, id, screen);
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().sig = Some(crate::blocks::Sig::UserHost("me@host".into()));
     id
+}
+
+#[test]
+fn a_program_that_asks_for_the_mouse_gets_the_raw_terminal() {
+    let mut app = app();
+    let id = block_tab(&mut app, b"me@host:~ $ zi\r\n");
+    let blocks = |app: &CoShell| app.screen_of(app.tabs.iter().find(|t| t.id == id).unwrap()).is_some();
+    assert!(blocks(&app), "a plain command: block view");
+    // A picker drawn in place (no alternate screen) turns mouse reporting on.
+    feed(&app, id, b"\x1b[?1000h\x1b[?1006h> \r\n  ~/work\r\n  ~/src");
+    assert!(!blocks(&app), "its clicks and its cursor need the terminal itself");
+    feed(&app, id, b"\x1b[?1000l\x1b[?1006l");
+    assert!(blocks(&app), "back to blocks once it lets go");
 }
 
 fn tab_mut(app: &mut CoShell, id: crate::app::TabId) -> &mut crate::app::Tab {

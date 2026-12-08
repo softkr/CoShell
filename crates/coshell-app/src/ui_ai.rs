@@ -144,10 +144,11 @@ pub(crate) fn mode_pick<'a>(app: &CoShell, tab: &Tab) -> El<'a> {
 }
 
 /// The question dock's tools, under it, when there are any: an attached piece of output, and
-/// the mode and the profile while the status bar (their place) is hidden.
+/// the mode and the profile while the status bar does not show them (it is hidden, or the
+/// session has ended).
 pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
     let id = tab.id;
-    let pickers = !app.settings.statusbar_open;
+    let pickers = !app.settings.statusbar_open || tab.exited || !matches!(tab.phase, Phase::Live(_));
     if !pickers && tab.chat.attachment.is_none() {
         return None;
     }
@@ -508,7 +509,7 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     .align_y(Alignment::Center);
     if done {
         head = head.push(tip(
-            card_btn(text(tr("해석")).size(10), (!tab.chat.is_streaming()).then(|| Message::AiSuggest(tab.id, interpret, false))),
+            card_btn(text(tr("해석")).size(10), (!tab.chat.is_streaming()).then(|| Message::AiSuggest(tab.id, interpret))),
             tr("AI에게 결과 해석 요청"),
             iced::widget::tooltip::Position::Top,
         ));

@@ -103,6 +103,11 @@ impl Chat {
         self.turns.iter().any(|t| t.execs.iter().any(|e| e.state == ExecState::Running))
     }
 
+    /// A command the assistant itself typed (not one the user ran with ▶) is still running.
+    pub fn assistant_exec(&self) -> bool {
+        self.turns.iter().any(|t| t.execs.iter().any(|e| e.state == ExecState::Running && !e.manual))
+    }
+
     /// Commands the assistant ran since the user last spoke.
     #[cfg(test)]
     pub fn agent_steps(&self) -> usize {
