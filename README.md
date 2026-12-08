@@ -176,7 +176,6 @@ API 키는 설정 파일이 아니라 OS 키체인에 저장됩니다.
 | 운영체제 | 파일 | 설치 |
 |---|---|---|
 | macOS (Apple Silicon) | `CoShell-<버전>-macos-arm64.dmg` | 열어서 CoShell을 응용 프로그램 폴더로 옮김 |
-| macOS (Intel) | `CoShell-<버전>-macos-x86_64.dmg` | 위와 같음 |
 | Windows (x64) | `CoShell-<버전>-windows-x86_64.zip` | 압축을 풀고 `CoShell.exe` 실행 (Windows 10 1809 이상) |
 | Linux (x86_64) | `CoShell-<버전>-linux-x86_64.tar.gz` | 압축을 풀고 `coshell` 실행. `coshell.desktop`·`coshell.png`로 메뉴에 등록 가능 |
 
@@ -197,15 +196,10 @@ cargo run -p coshell-app --release -- ssh my-host   # 등록한 서버나 ~/.ssh
 
 ```bash
 scripts/bundle-macos.sh    # target/release/bundle/CoShell.app (기본은 로컬용 ad-hoc 서명)
-scripts/package-dmg.sh     # CoShell-<버전>-macos-<arm64|x86_64>.dmg
+scripts/package-dmg.sh     # CoShell-<버전>-macos-arm64.dmg
 ```
 
-기본은 지금 Mac의 CPU용으로 만듭니다. 다른 CPU용은 `COSHELL_ARCH`로 지정합니다(Rust 타깃이 필요합니다).
-
-```bash
-rustup target add x86_64-apple-darwin
-COSHELL_ARCH=x86_64 scripts/bundle-macos.sh && scripts/package-dmg.sh   # Intel용 DMG
-```
+릴리스는 Apple Silicon용만 만듭니다. Intel Mac용 DMG는 1.1.0이 마지막입니다.
 
 배포용은 `COSHELL_SIGN_IDENTITY`를 지정해 번들을 만든 뒤 `scripts/notarize-macos.sh`로 공증합니다.
 자세한 내용은 각 스크립트 상단 주석을 참고하세요.

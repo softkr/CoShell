@@ -1,4 +1,5 @@
-# Release builds: macOS (Apple Silicon and Intel, one DMG each), Windows (x64, zip), Linux (x86_64, tar.gz).
+# Release builds: macOS (Apple Silicon, DMG), Windows (x64, zip), Linux (x86_64, tar.gz). Intel Macs are
+# no longer built: 1.1.0 is the last release with an Intel DMG.
 # Every archive gets a `.sha256` file next to it; the app's updater checks the DMG against it.
 #
 # - Pull requests: build only, so a change that breaks a platform shows up before merging.
@@ -36,10 +37,6 @@ jobs:
           - name: macos-arm64
             os: macos-latest # Apple Silicon
             arch: arm64
-          - name: macos-x86_64
-            os: macos-latest # cross-compiled for Intel on the Apple Silicon runner
-            arch: x86_64
-            target: x86_64-apple-darwin
           - name: windows-x86_64
             os: windows-latest
           - name: linux-x86_64
@@ -173,8 +170,7 @@ jobs:
           if ! gh release view "$TAG" -R "$REPO" > /dev/null 2>&1; then
             gh release create "$TAG" -R "$REPO" --title "CoShell ${TAG#v}" --generate-notes --draft
           fi
-          # Apps up to 0.5.27 install the first `.dmg` a release lists and are all Apple Silicon:
-          # attach that DMG on its own, before the Intel one.
+          # Apps up to 0.5.27 install the first `.dmg` a release lists: attach the DMG first.
           arm=(dist/*-macos-arm64.dmg)
           gh release upload "$TAG" "${arm[@]}" -R "$REPO" --clobber
           find dist -type f ! -name '*-macos-arm64.dmg' -exec gh release upload "$TAG" -R "$REPO" --clobber {} +
