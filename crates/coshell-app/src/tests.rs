@@ -2901,6 +2901,21 @@ fn block_tab(app: &mut CoShell, screen: &[u8]) -> crate::app::TabId {
 }
 
 #[test]
+fn blocks_keep_the_ground_and_underline_a_program_drew() {
+    use coshell_term::alacritty_terminal::vte::ansi::{Color as Ansi, NamedColor};
+    let mut app = app();
+    // A diff tool's changed line on a green ground, a picker's selected row in reverse video,
+    // and an underlined link.
+    let id = block_tab(&mut app, b"me@host:~ $ show\r\n\x1b[42madded\x1b[0m\r\n\x1b[7mpicked\x1b[0m\r\n\x1b[4mlink\x1b[0m plain\r\n");
+    let screen = app.screen_of(app.tabs.iter().find(|t| t.id == id).unwrap()).expect("block view");
+    let out = &screen.blocks.last().expect("the command's block").output;
+    let run = |i: usize| out[i].runs.first().copied().unwrap_or_else(|| panic!("line {i} is styled: {:?}", out[i]));
+    assert_eq!(run(0).bg, Some(Ansi::Named(NamedColor::Green)));
+    assert_eq!((run(1).fg, run(1).bg), (Ansi::Named(NamedColor::Background), Some(Ansi::Named(NamedColor::Foreground))), "reverse video swaps the two");
+    assert!(run(2).underline && run(2).end == 4 && out[2].runs.len() == 1, "only the link: {:?}", out[2].runs);
+}
+
+#[test]
 fn a_program_that_asks_for_the_mouse_gets_the_raw_terminal() {
     let mut app = app();
     let id = block_tab(&mut app, b"me@host:~ $ zi\r\n");

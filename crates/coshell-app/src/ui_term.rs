@@ -135,7 +135,7 @@ fn line_spans<'a>(line: &StyledLine, query: &str, paint: Paint<'_>) -> Vec<Span<
 fn paint_span<'a>(sp: Span<'a, (), Font>, mark: Mark, run: Option<&Run>, paint: Paint<'_>) -> Span<'a, (), Font> {
     match (mark, run) {
         (Mark::Found, _) => sp.color(theme::AMBER_200).background(alpha(theme::WARN, 0.3)),
-        (_, Some(r)) => sp.color(paint(r.fg)).font(if r.bold { MONO_BOLD } else { MONO }),
+        (_, Some(r)) => sp.color(paint(r.fg)).font(if r.bold { MONO_BOLD } else { MONO }).background_maybe(r.bg.map(paint)).underline(r.underline),
         (Mark::Plain, None) => sp.color(alpha(theme::TEXT, 0.9)),
         (Mark::High | Mark::Warn, None) => sp.color(theme::WARN).font(MONO_SEMIBOLD),
         (Mark::Err, None) => sp.color(theme::ERR_TX).font(MONO_SEMIBOLD),
@@ -688,7 +688,7 @@ mod tests {
         let blue = AnsiColor::Named(NamedColor::Blue);
         // `ls`-style: a bold blue folder (whose name looks like a path), then uncoloured text with "error".
         let text = "/var/logs error ok";
-        let line = StyledLine { text: text.into(), runs: vec![Run { start: 0, end: 9, fg: blue, bold: true }] };
+        let line = StyledLine { text: text.into(), runs: vec![Run { start: 0, end: 9, fg: blue, bg: None, bold: true, underline: false }] };
         let p = pieces(&line, "");
         assert_eq!(p.iter().map(|(t, ..)| t.as_str()).collect::<String>(), text, "no text lost or repeated");
         assert_eq!(p[0], ("/var/logs".into(), Some(Color::from_rgb8(0, 0, 255)), Some(MONO_BOLD)), "the program's colour, not the path mark");

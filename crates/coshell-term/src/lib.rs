@@ -86,13 +86,17 @@ impl EventListener for Listener {
 
 pub type SharedTerm = Arc<FairMutex<Term<Listener>>>;
 
-/// A stretch of a line that a program coloured: byte range of the line's text, its colour, bold.
+/// A stretch of a line that a program styled: byte range of the line's text, its colour, a
+/// ground under it if the program drew one (a diff's changed line, a menu's selected row,
+/// reverse video), bold and underline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Run {
     pub start: usize,
     pub end: usize,
     pub fg: alacritty_terminal::vte::ansi::Color,
+    pub bg: Option<alacritty_terminal::vte::ansi::Color>,
     pub bold: bool,
+    pub underline: bool,
 }
 
 /// A line of terminal text and the stretches of it drawn in a colour the program chose.
@@ -121,7 +125,7 @@ impl StyledLine {
 
     fn push_run(&mut self, r: Run) {
         match self.runs.last_mut() {
-            Some(last) if last.end == r.start && (last.fg, last.bold) == (r.fg, r.bold) => last.end = r.end,
+            Some(last) if last.end == r.start && (last.fg, last.bg, last.bold, last.underline) == (r.fg, r.bg, r.bold, r.underline) => last.end = r.end,
             _ => self.runs.push(r),
         }
     }
@@ -167,8 +171,12 @@ pub fn styled_lines(term: &SharedTerm, max_rows: usize) -> Vec<StyledLine> {
             }
             let start = line.text.len();
             line.text.push(cell.c);
-            if cell.fg != Color::Named(NamedColor::Foreground) {
-                line.push_run(Run { start, end: line.text.len(), fg: cell.fg, bold: cell.flags.contains(Flags::BOLD) });
+            // Reverse video swaps the two; a ground of the terminal's own colour is none at all.
+            let (fg, bg) = if cell.flags.contains(Flags::INVERSE) { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
+            let bg = (bg != Color::Named(NamedColor::Background)).then_some(bg);
+            let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
+            if fg != Color::Named(NamedColor::Foreground) || bg.is_some() || underline {
+                line.push_run(Run { start, end: line.text.len(), fg, bg, bold: cell.flags.contains(Flags::BOLD), underline });
             }
         }
         if rows.is_empty() && line.text.trim().is_empty() {

@@ -187,9 +187,9 @@ fn styled_lines_keep_the_colours_programs_chose() {
             let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
             assert_eq!(texts, ["linux a.txt", "run-me-please.sh", "$"]);
             let blue = Color::Named(NamedColor::Blue);
-            assert_eq!(lines[0].runs, [coshell_term::Run { start: 0, end: 5, fg: blue, bold: true }], "only the folder is coloured");
+            assert_eq!(lines[0].runs, [coshell_term::Run { start: 0, end: 5, fg: blue, bg: None, bold: true, underline: false }], "only the folder is coloured");
             let green = Color::Named(NamedColor::Green);
-            assert_eq!(lines[1].runs, [coshell_term::Run { start: 0, end: 16, fg: green, bold: false }], "one run across the wrap");
+            assert_eq!(lines[1].runs, [coshell_term::Run { start: 0, end: 16, fg: green, bg: None, bold: false, underline: false }], "one run across the wrap");
             assert!(lines[2].runs.is_empty());
             break;
         }
