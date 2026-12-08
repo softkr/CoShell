@@ -1,5 +1,5 @@
 # Release builds: macOS (Apple Silicon, DMG), Windows (x64, zip), Linux (x86_64, tar.gz). Intel Macs are
-# no longer built: 1.1.0 is the last release with an Intel DMG.
+# no longer built: 1.0.0 is the last release with an Intel DMG.
 # Every archive gets a `.sha256` file next to it; the app's updater checks the DMG against it.
 #
 # - Pull requests: build only, so a change that breaks a platform shows up before merging.

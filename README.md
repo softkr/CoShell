@@ -199,7 +199,7 @@ scripts/bundle-macos.sh    # target/release/bundle/CoShell.app (기본은 로컬
 scripts/package-dmg.sh     # CoShell-<버전>-macos-arm64.dmg
 ```
 
-릴리스는 Apple Silicon용만 만듭니다. Intel Mac용 DMG는 1.1.0이 마지막입니다.
+릴리스는 Apple Silicon용만 만듭니다. Intel Mac용 DMG는 1.0.0이 마지막입니다.
 
 배포용은 `COSHELL_SIGN_IDENTITY`를 지정해 번들을 만든 뒤 `scripts/notarize-macos.sh`로 공증합니다.
 자세한 내용은 각 스크립트 상단 주석을 참고하세요.
