@@ -765,7 +765,7 @@ fn status_bar(app: &CoShell) -> El<'_> {
                 }
                 if !t.tunnels.is_empty() {
                     let (label, failed) = crate::ui_tunnel::summary(t);
-                    let mut content = row![crate::icons::icon(&crate::icons::PORT_FORWARDING, 13.0), text(label).size(11).color(theme::TEXT_2)]
+                    let mut content = row![crate::icons::tinted(&crate::icons::TUNNEL, 13.0, theme::TEXT_2), text(label).size(11).color(theme::TEXT_2)]
                         .spacing(5)
                         .align_y(Alignment::Center);
                     if failed > 0 {
@@ -1473,7 +1473,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
     match &q.kind {
         HostKeyKind::Unknown => container(
             column![
-                row![crate::icons::icon(&crate::icons::SAFE_GUARD, 18.0), text(tr("처음 접속하는 서버입니다")).size(14)].spacing(8).align_y(Alignment::Center),
+                row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::TEXT_2), text(tr("처음 접속하는 서버입니다")).size(14)].spacing(8).align_y(Alignment::Center),
                 mono(hop, 12.0, theme::TEXT_2),
                 muted(tr("서버가 보낸 호스트 키 지문입니다. 서버 관리자에게 받은 지문과 같은지 확인하세요.")),
                 fingerprint_box(format!("{}  {}", q.algorithm, q.fingerprint), theme::LINE_2, theme::TEXT),
@@ -1497,7 +1497,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
             let matches = confirm == q.host;
             container(
                 column![
-                    row![crate::icons::icon(&crate::icons::SAFE_GUARD, 18.0), text(tr("서버 호스트 키가 변경되었습니다")).size(14).color(theme::ERR_TX)]
+                    row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::ERR_TX), text(tr("서버 호스트 키가 변경되었습니다")).size(14).color(theme::ERR_TX)]
                         .spacing(8)
                         .align_y(Alignment::Center),
                     container(

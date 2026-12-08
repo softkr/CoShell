@@ -256,7 +256,7 @@ pub fn popover(app: &CoShell) -> El<'_> {
     let Some(tab) = app.active_tab().filter(|t| !t.is_local()) else { return Space::new().into() };
     let mut col = column![
         row![
-            crate::icons::tinted(&crate::icons::PORT_FORWARDING, 15.0, theme::TEXT_2),
+            crate::icons::tinted(&crate::icons::TUNNEL, 15.0, theme::TEXT_2),
             text(tr("터널")).size(14).font(crate::ui::SEMIBOLD),
             Space::new().width(Length::Fill),
             button(crate::icons::tinted(&X, 11.0, theme::TEXT_3)).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::TunnelPanel),

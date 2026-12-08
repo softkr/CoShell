@@ -1,4 +1,4 @@
-//! Brand and feature icons from `assets/` (embedded at build time).
+//! The app mark and the line icons from `assets/` (embedded at build time).
 
 use std::sync::LazyLock;
 
@@ -18,8 +18,8 @@ macro_rules! svg_handle {
 }
 
 svg_handle!(APP, "svg/coshell-app.svg");
-svg_handle!(PORT_FORWARDING, "features/port-forwarding.svg");
-svg_handle!(SAFE_GUARD, "features/safe-guard.svg");
+svg_handle!(TUNNEL, "icons/tunnel.svg");
+svg_handle!(SHIELD_CHECK, "icons/shield-check.svg");
 // Symbolic UI icons (drawn black, tinted where used).
 svg_handle!(RETURN, "icons/return.svg");
 svg_handle!(STOP, "icons/stop.svg");

@@ -329,7 +329,7 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
     let host = p.base_url.split("://").nth(1).unwrap_or(&p.base_url).split('/').next().unwrap_or_default().to_string();
     container(
         column![
-            row![crate::icons::icon(&crate::icons::SAFE_GUARD, 18.0), text(tr("AI로 보낼 내용 확인")).size(14), Space::new().width(Length::Fill), env_tag(Env::Prod)]
+            row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::TEXT_2), text(tr("AI로 보낼 내용 확인")).size(14), Space::new().width(Length::Fill), env_tag(Env::Prod)]
                 .spacing(8)
                 .align_y(Alignment::Center),
             container(

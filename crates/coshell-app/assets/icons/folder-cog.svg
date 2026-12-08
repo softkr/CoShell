@@ -1,1 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 20H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4.5l3 3H19a2 2 0 0 1 2 2v2.5"/><path d="M21.77 16.99 L23.33 17.16 L23.33 18.84 L21.77 19.01 L21.38 19.95 L22.37 21.17 L21.17 22.37 L19.95 21.38 L19.01 21.77 L18.84 23.33 L17.16 23.33 L16.99 21.77 L16.05 21.38 L14.83 22.37 L13.63 21.17 L14.62 19.95 L14.23 19.01 L12.67 18.84 L12.67 17.16 L14.23 16.99 L14.62 16.05 L13.63 14.83 L14.83 13.63 L16.05 14.62 L16.99 14.23 L17.16 12.67 L18.84 12.67 L19.01 14.23 L19.95 14.62 L21.17 13.63 L22.37 14.83 L21.38 16.05ZM19.70 18.0a1.7 1.7 0 1 0-3.40 0a1.7 1.7 0 1 0 3.40 0Z" fill="#000" fill-rule="evenodd" stroke="none"/></svg>
+<!-- @license lucide-static v1.88.0 - ISC -->
+<svg
+  class="lucide lucide-folder-cog"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M10.3 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.98a2 2 0 0 1 1.69.9l.66 1.2A2 2 0 0 0 12 6h8a2 2 0 0 1 2 2v3.3" />
+  <path d="m14.305 19.53.923-.382" />
+  <path d="m15.228 16.852-.923-.383" />
+  <path d="m16.852 15.228-.383-.923" />
+  <path d="m16.852 20.772-.383.924" />
+  <path d="m19.148 15.228.383-.923" />
+  <path d="m19.53 21.696-.382-.924" />
+  <path d="m20.772 16.852.924-.383" />
+  <path d="m20.772 19.148.924.383" />
+  <circle cx="18" cy="18" r="3" />
+</svg>
