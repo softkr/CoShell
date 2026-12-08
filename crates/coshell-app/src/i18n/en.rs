@@ -65,7 +65,6 @@ pub fn en(s: &str) -> Option<&'static str> {
         "연결 종료됨" => "Disconnected",
         "운영 서버 위험 명령어 실행 보호 모드" => "Protects production servers from risky commands",
         "주의" => "Caution",
-        "지연시간" => "Latency",
         "수동" => "Manual",
         "자동" => "Auto",
         "완전 허용" => "Full allow",

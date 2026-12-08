@@ -790,7 +790,7 @@ fn status_bar(app: &CoShell) -> El<'_> {
                     let total: std::time::Duration = t.steps.iter().filter_map(|s| if let Step::Done(d) = s { Some(*d) } else { None }).sum();
                     format!("{}ms", total.as_millis())
                 });
-                right.push(row![small(tr("지연시간").into(), theme::TEXT_3), text(ms).size(11).font(crate::fonts::MONO).color(theme::SLATE_300)].spacing(5).align_y(Alignment::Center).into());
+                right.push(text(ms).size(11).font(crate::fonts::MONO).color(theme::SLATE_300).into());
             }
             // The session's load, wherever the sidebar is: the latest CPU, memory and disk.
             if let Some(st) = t.stats.as_ref().filter(|_| matches!(t.phase, Phase::Live(_)) && !t.exited && !in_sidebar) {
