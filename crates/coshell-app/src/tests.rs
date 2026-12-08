@@ -761,7 +761,7 @@ fn new_server_dialog_copy() {
             let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("new-server"));
         }
         // Connection fields are always in view; extras sit behind tabs.
-        for t in ["새 서버", "주소:", "비밀번호:", "SSH 키:", "경유 서버", "터널", "저장"] {
+        for t in ["새 서버", "주소", "비밀번호", "SSH 키", "경유 서버", "터널", "저장"] {
             ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
         }
         for gone in ["고급 설정", "자동 터널", "jumphost 서버", "ProxyJump", "IdentityFile", "새 호스트", "ssh 명령으로 채우기", "저장하고 연결"] {
@@ -770,7 +770,7 @@ fn new_server_dialog_copy() {
     }
     let _ = app.update(Message::HostTab(crate::app::HostTab::Tunnels));
     let mut ui = simulator(ui::view(&app));
-    ui.find("주소:").expect("connection fields stay while switching tabs");
+    ui.find("주소").expect("connection fields stay while switching tabs");
     for t in ["자동 터널", "서버 포트 열기", "내 PC 포트 공유", "SOCKS 프록시", "MySQL", "터널 추가"] {
         ui.find(t).unwrap_or_else(|_| panic!("tunnel builder: {t} missing"));
     }
@@ -1052,13 +1052,13 @@ fn settings_dialog_validates_applies_and_saves() {
     assert!(!app.terminal_active(app.active_tab().unwrap()));
     {
         let mut ui = simulator(ui::view(&app));
-        ui.find("화면 언어:").expect("dialog opens on the general page");
+        ui.find("화면 언어").expect("dialog opens on the general page");
         if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
             let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("settings"));
         }
     }
     let _ = app.update(Message::SettingsTab(SettingsTab::Shortcuts));
-    simulator(ui::view(&app)).find("터미널 출력 검색:").expect("shortcut reference");
+    simulator(ui::view(&app)).find("터미널 출력 검색").expect("shortcut reference");
     let _ = app.update(Message::SettingsTab(SettingsTab::Terminal));
     {
         let mut ui = simulator(ui::view(&app));
@@ -1449,26 +1449,6 @@ fn sidebar_lists_servers_and_commands_type_into_the_terminal() {
     let _ = app.update(Message::TermInsert("uptime".into()));
     assert!(app.notice.is_none(), "typed into the live terminal: {:?}", app.notice);
     assert!(app.tabs.iter().any(|t| t.id == id));
-}
-
-#[test]
-fn ai_face_blinks_and_glances() {
-    let mut app = app();
-    let _ = app.open_local();
-    assert_eq!(app.face, ui::Face::STILL, "eyes open at start");
-    let _ = app.update(Message::FaceBlink);
-    assert!(app.face.blink, "eyes shut");
-    let _ = simulator(ui::view(&app));
-    let _ = app.update(Message::FaceBlinkEnd);
-    assert!(!app.face.blink, "eyes open again");
-    let looks: Vec<i8> = (0..4)
-        .map(|_| {
-            let _ = app.update(Message::FaceGlance);
-            app.face.look
-        })
-        .collect();
-    assert_eq!(looks, [1, 0, -1, 0], "glances right, back, left, back");
-    assert_eq!(app.face.idle().look, 0, "an idle face looks ahead");
 }
 
 #[test]

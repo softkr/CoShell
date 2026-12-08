@@ -534,7 +534,7 @@ pub fn confirm_dialog<'a>(tab: &'a Tab, c: &'a FileConfirm) -> El<'a> {
         .spacing(8),
     ]
     .spacing(8);
-    crate::ui::marked(container(col).padding(18).width(CONFIRM_W).style(card_style()), crate::ui_hosts::env_color(tab.env))
+    container(col).padding(18).width(CONFIRM_W).style(card_style()).into()
 }
 
 

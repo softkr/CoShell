@@ -172,11 +172,6 @@ pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
     Some(container(tools).padding(Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 14.0 }).into())
 }
 
-
-
-/// Widest the welcome's suggestions get.
-pub(crate) const WELCOME_W: f32 = 420.0;
-
 /// The conversation as pieces of the terminal's stream, each with its anchor (`stream::order`
 /// puts them between the blocks): every question in a box, what the assistant said, each
 /// command it suggests, and what it is doing now. A command it ran is the terminal's own
@@ -251,7 +246,7 @@ fn reply_pieces<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32
 
 /// Something the assistant says in the stream: its mark in the margin, then the words.
 fn said_piece<'a>(content: El<'a>) -> El<'a> {
-    crate::ui::gutter_row(container(crate::ui::face(8.0, crate::ui::Face::STILL)).padding(Padding::ZERO.top(5.0)), Color::TRANSPARENT, content)
+    crate::ui::gutter_row(Space::new(), Color::TRANSPARENT, content)
 }
 
 /// A piece with nothing of its own in the margin (a suggested command, an error).
@@ -275,7 +270,7 @@ fn working_label<'a>(t: &Turn, fold: f32) -> El<'a> {
         tr("답변 작성 중")
     };
     let dots = ".".repeat(1 + (fold / WORKING_DOT_SECS) as usize % 3);
-    text(format!("{doing}{dots}")).size(12).font(SEMIBOLD).color(theme::ACCENT_TX).into()
+    text(format!("{doing}{dots}")).size(12).color(theme::TEXT_3).into()
 }
 
 /// The AI page's mark: a speech bubble on a plain tile.
@@ -294,38 +289,12 @@ fn ai_tile<'a>() -> El<'a> {
 const WORKING_DOT_SECS: f32 = 0.45;
 
 pub(crate) fn welcome(tab: &Tab) -> El<'_> {
-    let id = tab.id;
-    let suggestions: &[(&str, bool)] = if tab.is_local() {
-        &[(tr("마지막 출력에서 문제를 찾아줘"), true), (tr("이 폴더에서 용량 큰 파일 찾는 명령"), false)]
-    } else {
-        &[(tr("마지막 출력에서 문제를 찾아줘"), true), (tr("디스크를 많이 쓰는 디렉터리 찾는 명령"), false), (tr("최근 1시간 에러 로그 보는 명령"), false)]
-    };
-    let mut col = column![
-        text(tf("{0}에 대해서 물어보세요", &[&tab.custom_name.as_deref().unwrap_or(&tab.name)])).size(13).font(SEMIBOLD).color(theme::SLATE_100),
+    column![
+        text(tf("{0}에 대해서 물어보세요", &[&tab.custom_name.as_deref().unwrap_or(&tab.name)])).size(13).color(theme::TEXT_2),
         muted(tr("터미널 출력은 직접 첨부할 때만 전송됩니다")),
-        Space::new().height(12),
     ]
-    .spacing(4)
-    .align_x(Alignment::Center);
-    for (s, attach) in suggestions {
-        col = col.push(
-            button(text(*s).size(13.0))
-                .width(Length::Fill)
-                .padding([10, 14])
-                .on_press(Message::AiSuggest(id, (*s).to_string(), *attach))
-                .style(|_, st| {
-                    let hover = matches!(st, iced::widget::button::Status::Hovered);
-                    iced::widget::button::Style {
-                        background: Some(Background::Color(if hover { theme::BG_3 } else { alpha(theme::BG_2, 0.6) })),
-                        text_color: if hover { theme::ACCENT_HI } else { theme::TEXT },
-                        border: Border { color: if hover { theme::LINE_2 } else { theme::LINE }, width: 1.0, radius: crate::ui::R_CARD.into() },
-                        ..Default::default()
-                    }
-                }),
-        );
-        col = col.push(Space::new().height(2));
-    }
-    container(col).padding(16).into()
+    .spacing(2)
+    .into()
 }
 
 /// An attachment's label, marked with a paperclip.
@@ -383,7 +352,7 @@ fn inline<'a>(s: &str, size: f32, bold_all: bool) -> El<'a> {
     let mut spans: Vec<Span<'a, (), Font>> = Vec::new();
     for (i, part) in s.split('`').enumerate() {
         if i % 2 == 1 {
-            spans.push(span(format!(" {part} ")).font(crate::fonts::MONO).size(size - 1.0).color(theme::ACCENT_TX).background(theme::BG_0));
+            spans.push(span(format!(" {part} ")).font(crate::fonts::MONO).size(size - 1.0).color(theme::SLATE_100).background(theme::CHIP));
             continue;
         }
         for (j, piece) in part.split("**").enumerate() {
@@ -499,7 +468,7 @@ fn cmd_line<'a>(cmd: &str) -> El<'a> {
     let first = cmd.lines().next().unwrap_or("");
     let shown = if cmd.lines().count() > 1 { format!("{first} …") } else { first.to_string() };
     let line = row![
-        text(">_").size(12).font(crate::fonts::MONO).color(theme::ACCENT_TX),
+        text("$").size(12).font(crate::fonts::MONO).color(theme::TEXT_3),
         container(text(shown).size(12).font(crate::fonts::MONO).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
     ]
     .spacing(6)
@@ -630,18 +599,13 @@ fn command_card<'a>(tab: &'a Tab, index: usize, lang: String, code: String, clos
     let placeholder = shell && assist::has_placeholder(&cmd);
     let insert = shell && closed && live && !multiline_blocked;
     let mut col = column![].spacing(8);
-    let badge = if shell { risk_badge(r) } else { Space::new().into() };
-    if desc.is_some() || (shell && r != Risk::Low) {
-        col = col.push(
-            row![
-                container(text(desc.unwrap_or_default()).size(11).color(theme::TEXT_2).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
-                badge
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+    if let Some(desc) = desc {
+        col = col.push(container(text(desc).size(11).color(theme::TEXT_2).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true));
     }
     let mut actions = row![].spacing(4).align_y(Alignment::Center);
+    if shell && r != Risk::Low {
+        actions = actions.push(container(risk_badge(r)).padding(Padding::ZERO.right(4.0)));
+    }
     if confirming {
         actions = actions.push(
             button(text(tr("취소")).size(11)).padding([4, 8]).on_press(Message::AiRunCancel(tab.id)).style(|_, st| button::Style {

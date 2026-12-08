@@ -24,7 +24,7 @@ pub(crate) fn group<'a>(title: &'a str, rows: Vec<El<'a>>) -> El<'a> {
 
 /// A label, right-aligned in a column `label_w` wide, against its control.
 pub(crate) fn field<'a>(label_w: f32, label: &str, control: impl Into<El<'a>>) -> El<'a> {
-    row![container(text(format!("{label}:")).size(13.0).color(theme::TEXT_2)).width(label_w).align_x(Alignment::End), control.into()]
+    row![container(text(label.to_string()).size(13.0).color(theme::TEXT_2)).width(label_w).align_x(Alignment::End), control.into()]
         .spacing(GAP)
         .align_y(Alignment::Center)
         .into()

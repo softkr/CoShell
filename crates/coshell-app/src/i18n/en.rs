@@ -256,7 +256,6 @@ pub fn en(s: &str) -> Option<&'static str> {
         "운영 서버입니다. 실행 중인 작업을 한 번 더 확인하세요." => "This is a production server. Check what is running before you close it.",
         "오류 내용" => "What went wrong",
         "경유 서버 {0}곳을 거쳐 연결합니다" => "Connecting through {0} jump host(s)",
-        "{0}  (경유)" => "{0}  (jump)",
         "{0}에 연결하지 못했습니다" => "Could not connect to {0}",
         "다시 시도" => "Retry",
         "버전 {0}" => "Version {0}",

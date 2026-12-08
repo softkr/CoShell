@@ -47,7 +47,7 @@ pub(crate) type El<'a> = Element<'a, Message>;
 /// Corner radii: controls, small cards, large cards and dialogs.
 pub(crate) const R_CONTROL: f32 = 8.0;
 pub(crate) const R_CARD: f32 = 12.0;
-pub(crate) const R_DIALOG: f32 = 16.0;
+pub(crate) const R_DIALOG: f32 = 12.0;
 /// Tabs, sidebar rows, search fields.
 pub(crate) const R_ROW: f32 = 9.0;
 /// Vertical scrollbars: thin, neutral and trackless (iced's default is 10px with an indigo thumb).
@@ -222,33 +222,34 @@ pub(crate) fn gutter_row<'a>(mark: impl Into<El<'a>>, spine: Color, content: imp
     stack![entry, container(line).padding(Padding::ZERO.left(GUTTER_W))].width(Length::Fill).height(Length::Shrink).into()
 }
 
-/// A dialog's frame: one quiet outline whatever it is about. What it concerns (production, a
-/// warning, an error) is said by `marked`.
+/// A dialog's frame: one quiet outline whatever it is about; its words say what it concerns.
 pub(crate) fn card_style() -> impl Fn(&Theme) -> container::Style {
     |_| container::Style {
         background: Some(Background::Color(theme::BG_2)),
         border: Border { color: theme::LINE_2, width: 1.0, radius: R_DIALOG.into() },
         text_color: Some(theme::TEXT),
         shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
-            offset: iced::Vector::new(0.0, 20.0),
-            blur_radius: 60.0,
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.4),
+            offset: iced::Vector::new(0.0, 8.0),
+            blur_radius: 24.0,
         },
         ..Default::default()
     }
 }
 
-/// `dialog` with a length of line in `colour` down its left edge, as a command has in the
-/// stream's margin: the one mark of what it concerns. None: as it is.
-pub(crate) fn marked<'a>(dialog: impl Into<El<'a>>, colour: Option<Color>) -> El<'a> {
-    let Some(colour) = colour else { return dialog.into() };
-    let line = container(Space::new()).width(SPINE_W + 1.0).height(Length::Fill).style(move |_| container::Style {
-        background: Some(Background::Color(colour)),
-        border: Border { radius: R_PILL.into(), ..Default::default() },
-        ..Default::default()
-    });
-    // Clear of the rounded corners.
-    stack![dialog.into(), container(line).padding(Padding { top: R_DIALOG, right: 0.0, bottom: R_DIALOG, left: 0.0 })].into()
+/// A checkbox in the app's one accent (the stock one is indigo).
+pub(crate) fn check_style(_: &Theme, status: iced::widget::checkbox::Status) -> iced::widget::checkbox::Style {
+    use iced::widget::checkbox::Status;
+    let (checked, hover) = match status {
+        Status::Active { is_checked } | Status::Disabled { is_checked } => (is_checked, false),
+        Status::Hovered { is_checked } => (is_checked, true),
+    };
+    iced::widget::checkbox::Style {
+        background: Background::Color(if checked { theme::ACCENT } else if hover { theme::BG_3 } else { theme::BG_2 }),
+        icon_color: theme::ON_ACCENT,
+        border: Border { color: if checked { theme::ACCENT } else { theme::LINE_2 }, width: 1.0, radius: 4.0.into() },
+        text_color: Some(theme::TEXT),
+    }
 }
 
 /// Drop-down in the app's colours (the stock one is grey with a heavy arrow).
@@ -327,48 +328,6 @@ pub(crate) fn kbd<'a>(s: impl Into<String>) -> El<'a> {
         ..Default::default()
     })
     .into()
-}
-
-/// The AI's state as its mark shows it: the moment of the wave across it, and whether it is
-/// speaking (a reply is coming). Blink and glance pace the conversation's other marks.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Face {
-    pub blink: bool,
-    /// -1 looks left, 1 right, 0 straight ahead.
-    pub look: i8,
-    /// The wave's moment, in hundredths (the conversation's wave phase × 100).
-    pub turn: u16,
-    /// A reply is coming: the wave speaks instead of rolling.
-    pub voice: bool,
-    /// The light's clock, in seconds (where it is drawn on the GPU).
-    pub at: f32,
-    /// How much it is speaking, 0 → 1: `voice`, eased so the light never jumps.
-    pub level: f32,
-}
-
-impl Face {
-    /// Still: for marks that stay put (old messages, block badges).
-    pub const STILL: Face = Face { blink: false, look: 0, turn: 0, voice: false, at: 0.0, level: 0.0 };
-
-    /// Not working on anything: the wave rolls, it does not speak.
-    pub fn idle(self) -> Face {
-        Face { look: 0, voice: false, level: 0.0, ..self }
-    }
-}
-
-/// The room kept round the mark, over the `height` a face is asked for.
-pub(crate) const FACE_ASPECT: f32 = 1.8;
-
-/// The AI's mark: a dot in the accent colour, `height` across. It dims and brightens about
-/// once a second while a reply is coming.
-pub(crate) fn face<'a>(height: f32, f: Face) -> El<'a> {
-    let dim = 0.5 * f.level * (0.5 + 0.5 * (f.at * std::f32::consts::TAU).sin());
-    let dot = container(Space::new()).width(height).height(height).style(move |_| container::Style {
-        background: Some(Background::Color(alpha(theme::ACCENT, 1.0 - dim))),
-        border: Border { radius: (height / 2.0).into(), ..Default::default() },
-        ..Default::default()
-    });
-    container(dot).center(height * FACE_ASPECT).into()
 }
 
 pub(crate) fn mono<'a>(s: impl Into<String>, size: f32, color: Color) -> El<'a> {
@@ -977,7 +936,7 @@ fn exited_banner(tab: &Tab) -> El<'_> {
     .padding([10, 14])
     .style(|_| container::Style {
         background: Some(Background::Color(alpha(theme::BG_1, 0.97))),
-        border: Border { color: alpha(theme::ERR, 0.45), width: 1.0, radius: R_CARD.into() },
+        border: Border { color: theme::LINE_2, width: 1.0, radius: R_CARD.into() },
         shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 8.0), blur_radius: 28.0 },
         ..Default::default()
     });
@@ -1038,7 +997,7 @@ fn full_allow_dialog(tab: &Tab) -> El<'_> {
         .push(line(tr("이 탭에만 적용되고, 탭을 닫거나 앱을 다시 켜면 꺼집니다.")))
         .push(Space::new().height(4))
         .push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8));
-    marked(container(col).padding(20).width(MODAL_W - 60.0).style(card_style()), Some(theme::WARN))
+    container(col).padding(20).width(MODAL_W - 60.0).style(card_style()).into()
 }
 
 fn close_dialog(tab: &Tab) -> El<'_> {
@@ -1074,7 +1033,7 @@ fn close_dialog(tab: &Tab) -> El<'_> {
         ]
         .spacing(8),
     );
-    marked(container(col).padding(20).width(MODAL_W - 60.0).style(card_style()), Some(colour))
+    container(col).padding(20).width(MODAL_W - 60.0).style(card_style()).into()
 }
 
 /// "Delete this server?", asked from the sidebar's right-click menu.
@@ -1091,7 +1050,7 @@ fn delete_dialog<'a>(app: &CoShell, alias: &'a str) -> El<'a> {
         .spacing(8),
     ]
     .spacing(6);
-    marked(container(col).padding(18).width(MODAL_W - 80.0).style(card_style()), env_color(app.env_of(alias)))
+    container(col).padding(18).width(MODAL_W - 80.0).style(card_style()).into()
 }
 
 pub(crate) fn dark<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -1118,7 +1077,6 @@ const CONNECT_W: f32 = 460.0;
 /// light running toward the server, then each step and how long it took.
 fn connect_card(tab: &Tab) -> El<'_> {
     let t = crate::motion::seconds();
-    let colour = env_color(tab.env).unwrap_or(theme::ACCENT);
     let hops = tab.route.len().saturating_sub(1);
     let target = tab.route.last().cloned().unwrap_or_default();
     // Animated ellipsis: one, two, three dots.
@@ -1136,41 +1094,37 @@ fn connect_card(tab: &Tab) -> El<'_> {
         }));
     }
     let states: Vec<Step> = (0..tab.route.len()).map(|i| tab.steps.get(i).copied().unwrap_or(Step::Wait)).collect();
-    let route = Route { names: std::iter::once(tr("내 컴퓨터").to_string()).chain(tab.route.iter().cloned()).collect(), states: states.clone(), colour, t };
-    let done = states.iter().filter(|s| matches!(s, Step::Done(_))).count() as f32;
-    let working = states.iter().any(|s| matches!(s, Step::Connecting | Step::Authenticating));
-    let share = ((done + if working { 0.5 } else { 0.0 }) / states.len().max(1) as f32).min(1.0);
+    let route = Route { names: std::iter::once(tr("내 컴퓨터").to_string()).chain(tab.route.iter().cloned()).collect(), states: states.clone(), t };
     let mut col = column![
         title,
         mono(target, 12.0, theme::TEXT_3),
         Space::new().height(4),
         iced::widget::canvas(route).width(Length::Fill).height(ROUTE_H),
-        iced::widget::canvas(Progress { share, colour }).width(Length::Fill).height(6),
-        Space::new().height(2),
     ]
     .spacing(6);
     if hops > 0 {
         col = col.push(muted(tf("경유 서버 {0}곳을 거쳐 연결합니다", &[&hops])));
     }
     for (i, label) in tab.route.iter().enumerate() {
-        let name = if i + 1 == tab.route.len() || hops == 0 { label.clone() } else { tf("{0}  (경유)", &[&label]) };
-        col = col.push(step_row(states[i], name, t));
+        let jump = i + 1 < tab.route.len() && hops > 0;
+        col = col.push(step_row(states[i], label.clone(), jump, t));
     }
     col = col.push(Space::new().height(6)).push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::Close(tab.id)))]);
     container(col).padding(22).width(CONNECT_W).style(move |_| container::Style {
         background: Some(Background::Color(theme::BG_1)),
-        border: Border { color: alpha(colour, 0.35), width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 12.0), blur_radius: 40.0 },
+        border: Border { color: theme::LINE_2, width: 1.0, radius: R_CARD.into() },
         ..Default::default()
     })
     .into()
 }
 
-fn step_row<'a>(st: Step, name: String, t: f32) -> El<'a> {
+fn step_row<'a>(st: Step, name: String, jump: bool, t: f32) -> El<'a> {
     let (_, colour, status) = step_status(st);
     row![
         iced::widget::canvas(StepMark { st, t }).width(16).height(16),
         mono(name, 12.0, if matches!(st, Step::Wait) { theme::TEXT_3 } else { theme::TEXT }),
+        // A jump host on the way, said in words beside its address.
+        text(if jump { tr("경유") } else { "" }).size(11).color(theme::TEXT_3),
         Space::new().width(Length::Fill),
         text(status).size(11).color(colour),
     ]
@@ -1180,15 +1134,14 @@ fn step_row<'a>(st: Step, name: String, t: f32) -> El<'a> {
 }
 
 /// Height of the route picture.
-const ROUTE_H: f32 = 78.0;
+const ROUTE_H: f32 = 56.0;
 
 /// The way to the server: a node for this computer, each jump host and the server, joined
-/// by lines. Reached nodes and the lines to them glow; light runs along the line being made.
+/// by hairlines. Reached nodes are solid, the one being reached turns, the rest are hollow.
 struct Route {
     names: Vec<String>,
     /// The state of the step to each node after the first.
     states: Vec<Step>,
-    colour: Color,
     t: f32,
 }
 
@@ -1200,55 +1153,30 @@ impl<M> iced::widget::canvas::Program<M> for Route {
         use iced::widget::canvas::{Frame, Path, Stroke, Text, path::Arc};
         let mut frame = Frame::new(renderer, bounds.size());
         let n = self.names.len().max(2);
-        let (margin, y, r) = (34.0, 26.0, 11.0);
+        let (margin, y, r) = (34.0, 22.0, 5.0);
         let x = |i: usize| margin + (bounds.width - 2.0 * margin) * i as f32 / (n - 1) as f32;
         let last = n - 1;
-        // The lines first, under the nodes.
+        let step = |i: usize| if i == 0 { Step::Done(std::time::Duration::ZERO) } else { self.states.get(i - 1).copied().unwrap_or(Step::Wait) };
+        // The lines first, under the nodes: solid where reached, faint ahead.
         for i in 1..n {
-            let (a, b) = (Point::new(x(i - 1) + r, y), Point::new(x(i) - r, y));
-            let line = Path::line(a, b);
-            match self.states.get(i - 1).copied().unwrap_or(Step::Wait) {
-                Step::Done(_) => frame.stroke(&line, Stroke::default().with_width(2.0).with_color(alpha(self.colour, 0.85))),
-                Step::Wait => frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(theme::TEXT_3, 0.35))),
-                _ => {
-                    frame.stroke(&line, Stroke::default().with_width(1.5).with_color(alpha(self.colour, 0.3)));
-                    // Light running toward the server, a few sparks one after another.
-                    for k in 0..3 {
-                        let f = (self.t * 0.9 + k as f32 / 3.0).fract();
-                        let p = Point::new(a.x + (b.x - a.x) * f, y);
-                        let fade = (std::f32::consts::PI * f).sin();
-                        frame.fill(&Path::circle(p, 6.0), alpha(self.colour, 0.18 * fade));
-                        frame.fill(&Path::circle(p, 2.6), alpha(Color::WHITE, 0.95 * fade));
-                    }
-                }
-            }
+            let (a, b) = (Point::new(x(i - 1) + r + 4.0, y), Point::new(x(i) - r - 4.0, y));
+            let reached = matches!(step(i), Step::Done(_));
+            frame.stroke(&Path::line(a, b), Stroke::default().with_width(1.0).with_color(if reached { theme::TEXT_3 } else { theme::LINE_2 }));
         }
         for i in 0..n {
             let c = Point::new(x(i), y);
-            // The first node is always there; the others as their step goes.
-            let st = if i == 0 { Step::Done(std::time::Duration::ZERO) } else { self.states.get(i - 1).copied().unwrap_or(Step::Wait) };
-            let tint = if i == last { self.colour } else { theme::ACCENT_TX };
+            let st = step(i);
             match st {
-                Step::Done(_) => {
-                    frame.fill(&Path::circle(c, r + 5.0), alpha(tint, 0.14));
-                    frame.fill(&Path::circle(c, r), alpha(tint, 0.9));
-                    frame.fill(&Path::circle(c, 3.2), theme::BG_0);
-                }
-                Step::Wait => {
-                    frame.fill(&Path::circle(c, r), theme::BG_2);
-                    frame.stroke(&Path::circle(c, r), Stroke::default().with_width(1.5).with_color(alpha(theme::TEXT_3, 0.6)));
-                }
+                Step::Done(_) => frame.fill(&Path::circle(c, r), theme::TEXT),
+                Step::Wait => frame.stroke(&Path::circle(c, r), Stroke::default().with_width(1.2).with_color(theme::TEXT_3)),
                 _ => {
-                    let breath = 0.5 + 0.5 * (self.t * 4.0).sin();
-                    frame.fill(&Path::circle(c, r + 4.0 + 3.0 * breath), alpha(tint, 0.12));
-                    frame.fill(&Path::circle(c, r), theme::BG_2);
+                    frame.stroke(&Path::circle(c, r + 2.0), Stroke::default().with_width(1.2).with_color(theme::LINE_2));
                     let start = self.t * 5.0;
-                    let arc = Path::new(|p| p.arc(Arc { center: c, radius: r, start_angle: iced::Radians(start), end_angle: iced::Radians(start + 3.6) }));
-                    frame.stroke(&arc, Stroke::default().with_width(2.2).with_color(tint));
-                    frame.fill(&Path::circle(c, 3.0), tint);
+                    let arc = Path::new(|p| p.arc(Arc { center: c, radius: r + 2.0, start_angle: iced::Radians(start), end_angle: iced::Radians(start + 2.2) }));
+                    frame.stroke(&arc, Stroke::default().with_width(1.6).with_color(theme::ACCENT));
                 }
             }
-            let name: String = self.names.get(i).map_or(String::new(), |s| if s.chars().count() > 16 { format!("{}…", s.chars().take(15).collect::<String>()) } else { s.clone() });
+            let name: String = self.names.get(i).map_or(String::new(), |s| if s.chars().count() > 18 { format!("{}…", s.chars().take(17).collect::<String>()) } else { s.clone() });
             // The end labels lean inward so they never run off the card.
             let (lx, align) = match i {
                 0 => (c.x - r, iced::alignment::Horizontal::Left),
@@ -1260,33 +1188,12 @@ impl<M> iced::widget::canvas::Program<M> for Route {
                 position: Point::new(lx, y + r + 16.0),
                 color: if matches!(st, Step::Wait) { theme::TEXT_3 } else { theme::TEXT_2 },
                 size: 11.0.into(),
-                font: crate::fonts::MONO,
+                font: crate::fonts::SANS,
                 align_x: align.into(),
                 align_y: iced::alignment::Vertical::Center,
                 ..Text::default()
             });
         }
-        vec![frame.into_geometry()]
-    }
-}
-
-/// How far along connecting is: a flat bar.
-struct Progress {
-    share: f32,
-    colour: Color,
-}
-
-impl<M> iced::widget::canvas::Program<M> for Progress {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path};
-        use iced::{Point, Size};
-        let mut frame = Frame::new(renderer, bounds.size());
-        let (w, h) = (bounds.width, bounds.height);
-        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(w, h), (h / 2.0).into()), alpha(Color::WHITE, 0.07));
-        let filled = (w * self.share).max(h);
-        frame.fill(&Path::rounded_rectangle(Point::ORIGIN, Size::new(filled, h), (h / 2.0).into()), self.colour);
         vec![frame.into_geometry()]
     }
 }
@@ -1366,8 +1273,7 @@ fn failed_card<'a>(tab: &'a Tab, err: &'a str) -> El<'a> {
     .width(MODAL_W)
     .style(|_| container::Style {
         background: Some(Background::Color(theme::BG_1)),
-        border: Border { color: alpha(theme::ERR, 0.45), width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 12.0), blur_radius: 40.0 },
+        border: Border { color: theme::LINE_2, width: 1.0, radius: R_CARD.into() },
         ..Default::default()
     })
     .into()
@@ -1596,7 +1502,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
         .into(),
         HostKeyKind::Changed { line } => {
             let matches = confirm == q.host;
-            marked(container(
+            container(
                 column![
                     row![crate::icons::icon(&crate::icons::SAFE_GUARD, 18.0), text(tr("서버 호스트 키가 변경되었습니다")).size(14).color(theme::ERR_TX)]
                         .spacing(8)
@@ -1637,7 +1543,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
             )
             .padding(18)
             .width(MODAL_W + 40.0)
-            .style(card_style()), Some(theme::ERR))
+            .style(card_style()).into()
         }
     }
 }
@@ -1683,7 +1589,8 @@ fn interactive_dialog<'a>(tab: &'a Tab, q: &'a InteractiveQuery, answers: &'a [Z
                 .label(tr("이 서버 비밀번호 저장 (접속에 성공하면 키체인에 저장)"))
                 .on_toggle(move |on| Message::PromptSave(id, on))
                 .size(14)
-                .text_size(12.0),
+                .text_size(12.0)
+                .style(check_style),
         );
     }
     col = col.push(Space::new().height(6)).push(
@@ -1694,5 +1601,5 @@ fn interactive_dialog<'a>(tab: &'a Tab, q: &'a InteractiveQuery, answers: &'a [Z
         ]
         .spacing(8),
     );
-    marked(container(col).padding(18).width(MODAL_W - 80.0).style(card_style()), Some(theme::WARN))
+    container(col).padding(18).width(MODAL_W - 80.0).style(card_style()).into()
 }

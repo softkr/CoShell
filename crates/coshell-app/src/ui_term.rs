@@ -12,7 +12,7 @@ use crate::app::{ASK_INPUT, CoShell, Message, RUN_INPUT, SEARCH_INPUT, Tab};
 use crate::blocks::{self, Block, Mark, Prompt, Screen, Source};
 use crate::fonts::MONO;
 use crate::selectable::Selectable;
-use crate::icons::{ARROW_UP, COPY, FOLDER, GIT_BRANCH, OS_LINUX, OS_MAC, OS_WINDOWS, RETURN, SEARCH, STOP, X};
+use crate::icons::{ARROW_UP, COPY, GIT_BRANCH, OS_LINUX, OS_MAC, OS_WINDOWS, RETURN, SEARCH, STOP, X};
 use crate::theme::{self, alpha};
 use coshell_term::alacritty_terminal::vte::ansi::Color as AnsiColor;
 use coshell_term::{Run, StyledLine};
@@ -41,53 +41,6 @@ fn prompt_parts<'a>(p: &Prompt) -> Vec<El<'a>> {
         parts.push(mono(p.sym.clone(), TEXT, theme::TEXT_2));
     }
     parts
-}
-
-/// Height of the prompt's segments, and how far their slanted edges lean.
-const SEG_H: f32 = 24.0;
-const SEG_SLANT: f32 = 10.0;
-/// Segment fills: the system, the folder, the git branch.
-const SEG_SYSTEM: Color = theme::SLATE_600;
-const SEG_FOLDER: Color = theme::BLUE;
-const SEG_BRANCH: Color = theme::GREEN;
-/// The slanted edge between two segments: `left`'s colour above the diagonal, `right`'s below.
-struct Slant {
-    left: Color,
-    right: Color,
-}
-
-impl iced::widget::canvas::Program<Message> for Slant {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::Point;
-        use iced::widget::canvas::{Frame, Path};
-        let mut frame = Frame::new(renderer, bounds.size());
-        let (w, h) = (bounds.width, bounds.height);
-        let triangle = |a: Point, b: Point, c: Point| {
-            Path::new(|p| {
-                p.move_to(a);
-                p.line_to(b);
-                p.line_to(c);
-                p.close();
-            })
-        };
-        frame.fill(&triangle(Point::ORIGIN, Point::new(w, 0.0), Point::new(0.0, h)), self.left);
-        frame.fill(&triangle(Point::new(w, 0.0), Point::new(w, h), Point::new(0.0, h)), self.right);
-        vec![frame.into_geometry()]
-    }
-}
-
-/// A slanted edge, to sit between two segments' fills.
-fn slant<'a>(left: Color, right: Color) -> El<'a> {
-    // The drawn edges are soft where they meet the segments beside them; a hair of each
-    // side's colour underneath keeps the background from showing through there.
-    let hair = |c: Color| container(Space::new()).width(1).height(SEG_H).style(crate::ui::fill(c));
-    iced::widget::stack![
-        row![hair(left), Space::new().width(Length::Fill), hair(right)].width(SEG_SLANT).height(SEG_H),
-        iced::widget::canvas::Canvas::new(Slant { left, right }).width(SEG_SLANT).height(SEG_H),
-    ]
-    .into()
 }
 
 /// The kinds of system the prompt's first segment tells apart.
@@ -131,12 +84,9 @@ fn system_of(tab: &Tab) -> Option<(System, String)> {
     }
 }
 
-/// The prompt as segments with slanted edges: the system, the folder, and the folder's git branch.
+/// The prompt as words: the system's mark, the folder, and the folder's git branch.
 fn prompt_segments<'a>(tab: &Tab, p: &Prompt) -> El<'a> {
-    let label = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, s: String, color: Color| -> El<'a> {
-        row![crate::icons::tinted(icon, 12.0, color), text(s).size(TEXT).font(MONO_SEMIBOLD).color(color).wrapping(text::Wrapping::None)].spacing(6).align_y(Alignment::Center).into()
-    };
-    let mut segments: Vec<(El<'a>, Color)> = Vec::new();
+    let mut r = row![].spacing(8).align_y(Alignment::Center);
     if let Some((system, name)) = system_of(tab) {
         let icon = match system {
             System::Mac => &OS_MAC,
@@ -144,23 +94,12 @@ fn prompt_segments<'a>(tab: &Tab, p: &Prompt) -> El<'a> {
             System::Linux => &OS_LINUX,
         };
         // The picture says which kind; the name (which Linux, which version) is a hover away.
-        segments.push((crate::ui::tip(crate::icons::tinted(icon, 14.0, theme::TEXT), name, iced::widget::tooltip::Position::Top), SEG_SYSTEM));
+        r = r.push(crate::ui::tip(crate::icons::tinted(icon, 13.0, theme::TEXT_3), name, iced::widget::tooltip::Position::Top));
     }
-    segments.push((label(&FOLDER, if p.cwd.is_empty() { "~".to_string() } else { p.cwd.clone() }, theme::ON_ACCENT), SEG_FOLDER));
+    let cwd = if p.cwd.is_empty() { "~".to_string() } else { p.cwd.clone() };
+    r = r.push(text(cwd).size(TEXT).font(MONO_SEMIBOLD).color(theme::ACCENT_HI).wrapping(text::Wrapping::None));
     if let Some(branch) = &tab.git.branch {
-        segments.push((label(&GIT_BRANCH, branch.clone(), theme::BG_0), SEG_BRANCH));
-    }
-    let fills: Vec<Color> = segments.iter().map(|(_, fill)| *fill).collect();
-    let mut r = row![].align_y(Alignment::Center);
-    for (i, (content, fill)) in segments.into_iter().enumerate() {
-        // The first one's left end is rounded like the dock it sits in.
-        let (left, round) = if i == 0 { (10.0, 8.0) } else { (4.0, 0.0) };
-        r = r.push(container(content).height(SEG_H).center_y(SEG_H).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left }).style(move |_| container::Style {
-            background: Some(Background::Color(fill)),
-            border: Border { radius: iced::border::Radius { top_left: round, bottom_left: round, ..Default::default() }, ..Default::default() },
-            ..Default::default()
-        }));
-        r = r.push(slant(fill, fills.get(i + 1).copied().unwrap_or(Color::TRANSPARENT)));
+        r = r.push(row![crate::icons::tinted(&GIT_BRANCH, 12.0, theme::TEXT_3), text(branch.clone()).size(TEXT).font(MONO).color(theme::TEXT_2).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center));
     }
     r.into()
 }
@@ -363,7 +302,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
             }),
     );
     if !value.is_empty() {
-        r = r.push(mono(tr("Enter 전송 · Esc 취소"), 11.0, theme::TEXT_3));
+        r = r.push(text(tr("Enter 전송 · Esc 취소")).size(11).color(theme::TEXT_3));
     }
     // One button, as in the question dock: with nothing typed it sends Ctrl+C to the program
     // (wherever the keyboard is); with a line typed it sends the line. Same square either way.
@@ -388,8 +327,8 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
         .width(Length::Fill)
         .style(move |_| container::Style {
             background: Some(Background::Color(theme::BG_2)),
-            border: Border { color: if focused { alpha(theme::ACCENT, 0.45) } else { theme::LINE }, width: if focused { 1.5 } else { 1.0 }, radius: R_DOCK.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: iced::Vector::new(0.0, 6.0), blur_radius: 18.0 },
+            border: Border { color: if focused { theme::LINE_2 } else { theme::LINE }, width: 1.0, radius: R_DOCK.into() },
+            shadow: DOCK_SHADOW,
             ..Default::default()
         })
         .into()
@@ -410,7 +349,7 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     let mut r = row![].spacing(6).align_y(Alignment::Center);
     if ai_mode {
         r = r.push(
-            container(row![crate::ui::face(8.0, app.face.idle()), text(tr("AI 질문")).size(11.0).font(crate::ui::SEMIBOLD).color(theme::ACCENT)].spacing(5).align_y(Alignment::Center)).padding([2, 8]).style(|_| container::Style {
+            container(text(tr("AI 질문")).size(11.0).font(crate::ui::SEMIBOLD).color(theme::ACCENT_TX)).padding([2, 8]).style(|_| container::Style {
                 background: Some(Background::Color(alpha(theme::ACCENT, 0.15))),
                 border: Border { color: alpha(theme::ACCENT, 0.3), width: 1.0, radius: crate::ui::R_PILL.into() },
                 ..Default::default()
@@ -436,7 +375,7 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     let ghost = blocks::ghost(typed, &tab.metas);
     let mut line = row![].align_y(Alignment::Center);
     if typed.is_empty() {
-        line = line.push(caret()).push(mono(tr("명령어, 또는 #으로 AI에게 질문"), TEXT, theme::TEXT_3));
+        line = line.push(caret()).push(text(tr("명령어, 또는 #으로 AI에게 질문")).size(TEXT).color(theme::TEXT_3));
     } else {
         // No wrapping, so a trailing space keeps its width and moves the caret.
         let typed_text = |s: String| -> El<'a> { text(s).size(TEXT).font(MONO).color(theme::SLATE_100).wrapping(text::Wrapping::None).into() };
@@ -458,8 +397,8 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
         .width(Length::Fill)
         .style(move |_| container::Style {
             background: Some(Background::Color(theme::BG_2)),
-            border: Border { color: if focused { alpha(theme::ACCENT, 0.45) } else { theme::LINE }, width: if focused { 1.5 } else { 1.0 }, radius: R_DOCK.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: iced::Vector::new(0.0, 6.0), blur_radius: 18.0 },
+            border: Border { color: if focused { theme::LINE_2 } else { theme::LINE }, width: 1.0, radius: R_DOCK.into() },
+            shadow: DOCK_SHADOW,
             ..Default::default()
         })
         .into()
@@ -503,7 +442,7 @@ fn send_button<'a>() -> iced::widget::Button<'a, Message> {
 /// Question mode (`#`): the dock is the chat's input. Enter sends and it stays open for the
 /// next question. One button at its end does what the moment calls for: it stops a reply that
 /// is coming, sends what is typed, and closes the conversation when there is nothing to send.
-fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
+fn ask_row<'a>(tab: &'a Tab, q: &'a str) -> El<'a> {
     let working = tab.chat.is_streaming();
     // The question is kept with its `#` (what opened the conversation); the field shows it without.
     let typed = q.strip_prefix('#').unwrap_or(q);
@@ -511,7 +450,6 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
         .id(ASK_INPUT)
         .on_input(|typed| Message::AskInput(format!("#{typed}")))
         .on_submit(Message::AskSubmit)
-        .font(MONO)
         .size(TEXT)
         .padding(0)
         .width(Length::Fill)
@@ -528,9 +466,9 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
     };
     let action = crate::ui::tip(container(act).id(iced::widget::Id::new(ASK_ACTION)), says, iced::widget::tooltip::Position::Top);
     let r = row![
-        crate::ui::face(DOCK_FACE, app.face),
+        text("#").size(TEXT).font(MONO_SEMIBOLD).color(theme::ACCENT_TX),
         field,
-        mono(tr("Enter 질문 · Esc 닫기"), 11.0, theme::TEXT_3),
+        text(tr("Enter 질문 · Esc 닫기")).size(11).color(theme::TEXT_3),
         action,
     ]
     .spacing(8)
@@ -541,12 +479,15 @@ fn ask_row<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
         .width(Length::Fill)
         .style(|_| container::Style {
             background: Some(Background::Color(theme::BG_2)),
-            border: Border { color: theme::ACCENT, width: 1.5, radius: R_DOCK.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.3), offset: iced::Vector::new(0.0, 6.0), blur_radius: 18.0 },
+            border: Border { color: theme::LINE_2, width: 1.0, radius: R_DOCK.into() },
+            shadow: DOCK_SHADOW,
             ..Default::default()
         })
         .into()
 }
+
+/// Under each dock: enough to lift it off the stream, not a glow.
+const DOCK_SHADOW: iced::Shadow = iced::Shadow { color: Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 }, offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 };
 
 /// The corner of the program dock's button.
 const RUN_ACTION_R: f32 = 10.0;
@@ -561,8 +502,6 @@ pub const DOCK: &str = "term-dock";
 
 /// Padding around the dock at the bottom of the terminal.
 const DOCK_PAD: Padding = Padding { top: 8.0, right: 28.0, bottom: 16.0, left: 28.0 };
-/// Height of the AI face at the dock's left.
-const DOCK_FACE: f32 = 14.0;
 /// The conversation alone, over a terminal that has no block view (a full-screen program, block
 /// view switched off, a prompt never recognised), while its question dock is open: there is no
 /// stream of blocks to put it in. Away while a command the assistant typed runs, so that can be
@@ -628,14 +567,14 @@ fn margin_line<'a>() -> El<'a> {
     container(crate::ui::rule(false)).padding(Padding::ZERO.left(STREAM_PAD_L + crate::ui::GUTTER_W)).width(Length::Fill).height(Length::Fill).into()
 }
 
-/// The welcome before the first question, in the middle of the stream.
+/// The welcome before the first question: where the conversation will be, in its own column.
 fn welcome_card<'a>(tab: &'a Tab) -> El<'a> {
-    container(container(crate::ui_ai::welcome(tab)).max_width(crate::ui_ai::WELCOME_W)).center_x(Length::Fill).into()
+    crate::ui::gutter_row(Space::new(), Color::TRANSPARENT, crate::ui_ai::welcome(tab))
 }
 
 /// The question dock with its tools under it: what the assistant may do, an attachment, the profile.
 fn ask_dock<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
-    column![ask_row(app, tab, q)].extend(crate::ui_ai::dock_tools(app, tab)).into()
+    column![ask_row(tab, q)].extend(crate::ui_ai::dock_tools(app, tab)).into()
 }
 
 pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {

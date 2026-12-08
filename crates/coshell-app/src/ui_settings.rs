@@ -214,7 +214,7 @@ fn general(d: &SettingsDraft) -> El<'_> {
         group(
             tr("업데이트"),
             vec![
-                checkbox(s.update_check).label(tr("업데이트 자동 확인 (10분마다)")).on_toggle(Message::SettingsUpdateCheck).size(14).text_size(13.0).into(),
+                checkbox(s.update_check).label(tr("업데이트 자동 확인 (10분마다)")).on_toggle(Message::SettingsUpdateCheck).size(14).style(crate::ui::check_style).text_size(13.0).into(),
                 muted(tr("GitHub에서 새 버전이 있는지만 확인합니다. 설치는 상태바에서 직접 고릅니다.")),
             ]
         ),
@@ -268,7 +268,7 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
         TermTab::Compatibility => group(
             tr("키보드"),
             vec![
-                checkbox(s.option_as_meta).label(tr("Option 키를 Meta로 사용 (셸에서 단어 단위 이동)")).on_toggle(Message::SettingsOptionMeta).size(14).text_size(13.0).into(),
+                checkbox(s.option_as_meta).label(tr("Option 키를 Meta로 사용 (셸에서 단어 단위 이동)")).on_toggle(Message::SettingsOptionMeta).size(14).style(crate::ui::check_style).text_size(13.0).into(),
                 muted(tr("끄면 Option 조합으로 특수 문자를 입력합니다.")),
             ],
         ),

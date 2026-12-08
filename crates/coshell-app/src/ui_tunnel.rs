@@ -87,8 +87,6 @@ pub fn describe_spec(spec: &ForwardSpec, b: Option<u16>) -> (&'static str, Strin
     }
 }
 
-/// The bar of its state's colour at the start of a tunnel's line.
-const STATE_BAR: (f32, f32) = (3.0, 26.0);
 
 fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
     let (kind, desc) = describe(e);
@@ -137,12 +135,9 @@ fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
     if e.spec.is_exposed() {
         head = head.push(text(tr("외부 노출")).size(11).font(crate::ui::MEDIUM).color(theme::WARN));
     }
-    let bar = container(Space::new()).width(STATE_BAR.0).height(STATE_BAR.1).style(move |_| container::Style {
-        background: Some(Background::Color(state)),
-        border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-        ..Default::default()
-    });
-    let line = row![bar, column![head, mono(desc, 12.0, theme::TEXT), text(status).size(11.0).color(status_color)].spacing(3).width(Length::Fill), actions].spacing(10).align_y(Alignment::Center);
+    // Its state as a dot by its kind, as a session's is on its tab.
+    let head = row![crate::ui::dot(state, 6.0)].push(head).spacing(7).align_y(Alignment::Center);
+    let line = row![column![head, mono(desc, 12.0, theme::TEXT), text(status).size(11.0).color(status_color)].spacing(3).width(Length::Fill), actions].spacing(10).align_y(Alignment::Center);
     column![container(line).padding([8, 0]), crate::ui::rule(true)].into()
 }
 
@@ -167,8 +162,7 @@ fn port_input<'a>(label: &'a str, placeholder: &'a str, value: &'a str, f: Tunne
         text_input(placeholder, value)
             .on_input(move |v| Message::TunnelField(f, v))
             .on_submit(Message::TunnelAdd)
-            .font(crate::fonts::MONO)
-            .size(12)
+            .size(13)
             .padding([5, 8])
             .style(input_style),
     ]
@@ -244,7 +238,7 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
 fn add_form(app: &CoShell) -> El<'_> {
     let f = &app.tunnel_form;
     let persist: El<'_> = if app.can_persist_tunnels() {
-        checkbox(f.persist).label(tr("다음 접속 때도 자동으로 열기")).on_toggle(Message::TunnelPersist).size(14).text_size(12.0).into()
+        checkbox(f.persist).label(tr("다음 접속 때도 자동으로 열기")).on_toggle(Message::TunnelPersist).size(14).style(crate::ui::check_style).text_size(12.0).into()
     } else {
         muted(tr("서버 목록에 저장된 서버라면 다음 접속 때 자동으로 열도록 저장할 수 있습니다"))
     };

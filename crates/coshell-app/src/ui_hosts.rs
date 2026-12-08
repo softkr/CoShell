@@ -62,8 +62,9 @@ fn input<'a>(placeholder: &'a str, value: &'a str, f: HostField) -> iced::widget
     text_input(placeholder, value)
         .on_input(move |v| Message::HostField(f, v))
         .on_submit(Message::HostSave(false))
-        .font(crate::fonts::MONO)
-        .size(12)
+        // Addresses, user names and ports are typed as code; words in the text face.
+        .font(if matches!(f, HostField::HostName | HostField::User | HostField::Port | HostField::Identity) { crate::fonts::MONO } else { crate::fonts::SANS })
+        .size(13)
         .padding([6, 10])
         .style(input_style)
 }
@@ -283,7 +284,6 @@ fn tunnels_tab(ed: &HostEditor) -> El<'_> {
 }
 
 pub fn editor<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
-    let d = &ed.def;
     let title = match &ed.original {
         Some(a) => tf("서버 편집 · {0}", &[&app.display_of(a)]),
         None => tr("새 서버").into(),
@@ -322,13 +322,13 @@ pub fn editor<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
         ]
         .spacing(8),
     );
-    crate::ui::marked(container(column![crate::form::title_bar(title), container(col).padding(18)]).padding(1).width(EDITOR_W).style(card_style()), env_color(d.env))
+    container(column![crate::form::title_bar(title), container(col).padding(18)]).padding(1).width(EDITOR_W).style(card_style()).into()
 }
 
 pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment) -> El<'a> {
     let p = app.ai.active();
     let host = p.base_url.split("://").nth(1).unwrap_or(&p.base_url).split('/').next().unwrap_or_default().to_string();
-    crate::ui::marked(container(
+    container(
         column![
             row![crate::icons::icon(&crate::icons::SAFE_GUARD, 18.0), text(tr("AI로 보낼 내용 확인")).size(14), Space::new().width(Length::Fill), env_tag(Env::Prod)]
                 .spacing(8)
@@ -364,5 +364,5 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
     )
     .padding(18)
     .width(EDITOR_W)
-    .style(card_style()), Some(theme::ENV_PROD))
+    .style(card_style()).into()
 }

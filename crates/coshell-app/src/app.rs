@@ -63,12 +63,6 @@ const TRANSFER_TICK: Duration = Duration::from_millis(150);
 const EDIT_SCAN_EVERY: Duration = Duration::from_secs(2);
 /// How often the file panel looks at the terminal's folder while following it.
 const FOLLOW_EVERY: Duration = Duration::from_secs(1);
-/// The AI's face blinks this often, with its eyes shut for `BLINK_FOR`.
-const BLINK_EVERY: Duration = Duration::from_millis(4200);
-const BLINK_FOR: Duration = Duration::from_millis(140);
-/// While the AI works, its eyes move to the next of `GLANCE` this often.
-const GLANCE_EVERY: Duration = Duration::from_millis(450);
-const GLANCE: [i8; 4] = [0, 1, 0, -1];
 /// Frame interval of the chat's animated status mark (a timer: it must run on its own,
 /// whether or not anything else makes the window redraw).
 const FOLD_TICK: Duration = Duration::from_millis(16);
@@ -87,10 +81,6 @@ const CHAT_INTRO: Duration = Duration::from_millis(650);
 const WAVE_STEP: f32 = 0.035;
 const WAVE_STEP_BUSY: f32 = 0.12;
 const WAVE_PERIOD: f32 = std::f32::consts::TAU * 100.0;
-/// The light's clock starts over after this long (seconds): long enough that nobody sees it.
-const LIGHT_PERIOD: f32 = 3600.0;
-/// How long the light takes to find its voice, or lose it (seconds).
-const VOICE_EASE: f32 = 0.45;
 /// A longer pause between frames means the fold stopped: start it over from flat.
 const FOLD_RESTART: Duration = Duration::from_millis(250);
 
@@ -513,10 +503,6 @@ pub struct CoShell {
     /// Production safety lock: changing commands on a production server need a second click.
     /// Destructive commands always do. Session only; starts on.
     pub prod_guard: bool,
-    /// The AI face's current expression (see [`crate::ui::face`]).
-    pub face: crate::ui::Face,
-    /// Position in [`GLANCE`].
-    glance_step: usize,
     /// Seconds into the chat's fold cycle ([`crate::ui_status`]), and when it began / last moved.
     pub fold: f32,
     /// When the shell was last typed to: the prompt dock's caret stays lit for a moment after.
@@ -527,8 +513,6 @@ pub struct CoShell {
     /// How far along the conversation's wave is (radians): it drifts while the sheet is
     /// open and runs while a reply is coming.
     pub wave: f32,
-    /// When the light's clock last moved.
-    light_at: Option<std::time::Instant>,
     /// The tab whose conversation is open, and since when (its entrance plays from then).
     chat_opened: Option<(TabId, std::time::Instant)>,
     /// A moment of the conversation's entrance to show (tests).
@@ -668,13 +652,8 @@ pub enum Message {
     Stats(TabId, Result<crate::metrics::Stats, String>),
     /// Check whether running block commands are back at a prompt.
     BlockTick,
-    /// The AI face shuts its eyes, then opens them again.
-    FaceBlink,
-    FaceBlinkEnd,
     /// The prompt dock's caret turns on or off (only a redraw).
     CaretBlink,
-    /// The working AI face looks the next way.
-    FaceGlance,
     /// Next frame of the chat's folding status mark.
     FoldTick,
     /// This scroll area ([`crate::ui::scroll`]) moved: show its scrollbar for a moment.
@@ -1006,14 +985,11 @@ impl CoShell {
             sidebar_tab: SidebarTab::Servers,
             collapsed_groups: Vec::new(),
             prod_guard: true,
-            face: crate::ui::Face::STILL,
-            glance_step: 0,
             fold: 0.0,
             typed_at: std::time::Instant::now(),
             fold_clock: None,
             scrolled_at: None,
             wave: 0.0,
-            light_at: None,
             chat_opened: None,
             #[cfg(test)]
             intro_at: None,
@@ -1983,10 +1959,6 @@ impl CoShell {
         if self.sidebar_tab == SidebarTab::Files && !self.active_tab().is_some_and(|t| !t.is_local() && !t.exited) {
             self.sidebar_tab = SidebarTab::Servers;
         }
-        // The orb holds the conversation's wave: it rolls while the conversation is open, and
-        // speaks while a reply comes.
-        self.face.turn = (self.wave * 100.0) as u16;
-        self.face.voice = self.active_tab().is_some_and(|t| t.chat.is_streaming());
         // The side panel's list makes its entrance when a panel comes on screen or the search changes.
         let panel = self.settings.sidebar_open.then(|| (self.sidebar_tab, self.host_filter.clone()));
         if panel != self.panel_seen {
@@ -2230,13 +2202,6 @@ impl CoShell {
             Message::WaveTick => {
                 let busy = self.active_tab().is_some_and(|t| t.chat.is_streaming());
                 self.wave = (self.wave + if busy { WAVE_STEP_BUSY } else { WAVE_STEP }) % WAVE_PERIOD;
-                // The light's own clock runs on real time, and its voice eases in and out.
-                let now = std::time::Instant::now();
-                let dt = self.light_at.map_or(0.0, |was| (now - was).as_secs_f32().min(0.1));
-                self.light_at = Some(now);
-                self.face.at = (self.face.at + dt) % LIGHT_PERIOD;
-                let to = if busy { 1.0 } else { 0.0 };
-                self.face.level += (to - self.face.level) * (1.0 - (-dt / VOICE_EASE).exp());
                 Task::none()
             }
             // The dock: a panel's button opens it, and closes it when it is the one showing.
@@ -2333,15 +2298,6 @@ impl CoShell {
                 self.block_tick();
                 Task::none()
             }
-            Message::FaceBlink => {
-                self.face.blink = true;
-                // Async block: the timer is made when the task runs, on iced's runtime.
-                Task::perform(async { tokio::time::sleep(BLINK_FOR).await }, |_| Message::FaceBlinkEnd)
-            }
-            Message::FaceBlinkEnd => {
-                self.face.blink = false;
-                Task::none()
-            }
             Message::BranchTick => self.branch_tick(),
             Message::BranchFound(id, key, branch) => {
                 // Unless the prompt has moved on since.
@@ -2376,11 +2332,6 @@ impl CoShell {
                 };
                 self.fold_clock = Some((start, now));
                 self.fold = now.duration_since(start).as_secs_f32() % crate::ui_status::CYCLE_SECS;
-                Task::none()
-            }
-            Message::FaceGlance => {
-                self.glance_step = (self.glance_step + 1) % GLANCE.len();
-                self.face.look = GLANCE[self.glance_step];
                 Task::none()
             }
             Message::BlockHover(h) => {
@@ -3786,20 +3737,9 @@ impl CoShell {
         } else {
             Subscription::none()
         };
-        // The face shows on the tab bar's AI button and in the chat (any open tab).
-        let blink = if self.active.is_some() {
-            iced::time::every(BLINK_EVERY).map(|_| Message::FaceBlink)
-        } else {
-            Subscription::none()
-        };
         // The caret blinks while the keyboard is the shell's.
         let caret = if !self.host_view && self.active_tab().is_some_and(|t| self.terminal_active(t) && self.ask.is_none() && self.run_input.is_none()) {
             iced::time::every(crate::ui_term::CARET_BLINK).map(|_| Message::CaretBlink)
-        } else {
-            Subscription::none()
-        };
-        let glance = if self.tabs.iter().any(|t| t.chat.is_streaming()) {
-            iced::time::every(GLANCE_EVERY).map(|_| Message::FaceGlance)
         } else {
             Subscription::none()
         };
@@ -3858,7 +3798,7 @@ impl CoShell {
             Some(_) => iced::time::every(SCROLLBAR_TICK).map(|_| Message::ScrollbarTick),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, blink, caret, glance, fold, transfers, edits, follow, scrollbar, branch, wave, starting, motion])
+        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, wave, starting, motion])
     }
 }
 

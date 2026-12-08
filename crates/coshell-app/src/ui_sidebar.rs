@@ -202,28 +202,6 @@ pub fn group_id(label: &str) -> String {
     format!("server-group-{label}")
 }
 
-/// Size of a group's mark.
-const GROUP_MARK: f32 = 16.0;
-
-/// A group's mark: a ring in its environment's colour round a dot, like a dial's centre.
-struct GroupMark {
-    colour: Color,
-}
-
-impl<M> iced::widget::canvas::Program<M> for GroupMark {
-    type State = ();
-
-    fn draw(&self, _: &(), renderer: &iced::Renderer, _: &iced::Theme, bounds: iced::Rectangle, _: iced::mouse::Cursor) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path, Stroke};
-        let mut frame = Frame::new(renderer, bounds.size());
-        let c = frame.center();
-        let r = bounds.width.min(bounds.height) / 2.0 - 1.0;
-        frame.stroke(&Path::circle(c, r), Stroke::default().with_width(1.5).with_color(self.colour));
-        frame.fill(&Path::circle(c, r * 0.38), self.colour);
-        vec![frame.into_geometry()]
-    }
-}
-
 /// Size of a load ring, and how much of a full turn it spans (open at the bottom, like a gauge).
 const RING_D: f32 = 34.0;
 const RING_SWEEP: f32 = 0.75;
@@ -313,7 +291,7 @@ fn servers(app: &CoShell) -> El<'_> {
         // A group's heading: its mark and name, how many, and a fold. Its servers are listed under it.
         let header = button(
             row![
-                iced::widget::canvas(GroupMark { colour: color }).width(GROUP_MARK).height(GROUP_MARK),
+                crate::ui::dot(color, 6.0),
                 text(label).size(12).font(SEMIBOLD).color(theme::TEXT_2),
                 Space::new().width(Length::Fill),
                 text(items.len().to_string()).size(12.0).font(crate::fonts::MONO).color(theme::TEXT_3),
@@ -403,10 +381,10 @@ fn servers(app: &CoShell) -> El<'_> {
                 let row_btn = button(line).width(Length::Fill).padding([pad_y, 10.0]).on_press_maybe(msg).style(move |_, st| {
                         let hover = hovered || menu_open || matches!(st, button::Status::Hovered | button::Status::Pressed);
                         button::Style {
-                            // Lines of a list, not cards: the open server has a wash of the accent,
-                            // one under the pointer a lighter one.
+                            // Lines of a list, not cards: the open server has a grey wash, one under
+                            // the pointer a lighter one. The accent stays for what is acted on.
                             background: Some(Background::Color(if active {
-                                alpha(theme::ACCENT, 0.16)
+                                alpha(Color::WHITE, 0.09)
                             } else if hover {
                                 alpha(Color::WHITE, 0.06)
                             } else {
@@ -529,12 +507,11 @@ pub(crate) fn meter<'a, M: 'a, R: iced::advanced::Renderer + 'a>(val: u8, color:
         .into()
 }
 
-/// A load's colour: calm green, then blue, amber, and red when it is nearly full.
+/// A load's colour: quiet grey while there is room, amber when it is nearly full, red at the end.
 pub(crate) fn load_colour(v: u8) -> Color {
     match v {
         95.. => theme::ERR,
         85.. => theme::WARN,
-        70.. => theme::INFO,
-        _ => theme::OK,
+        _ => theme::SLATE_300,
     }
 }
