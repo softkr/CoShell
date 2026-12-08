@@ -1493,6 +1493,7 @@ fn menu_paste_reaches_the_terminal_only_when_it_has_the_keyboard() {
     use crate::terminal::paste_bytes;
     assert_eq!(paste_bytes("a\r\nb\n", false), b"a\rb\r");
     assert_eq!(paste_bytes("x\x1b[201~y", true), b"\x1b[200~xy\x1b[201~");
+    assert_eq!(paste_bytes("x\x1b[20\x1b[201~1~y", true), b"\x1b[200~xy\x1b[201~", "a marker wrapped round another");
 
     let mut app = app();
     let id = app.open_local();
@@ -3608,4 +3609,16 @@ fn server_groups_are_widgets_and_connected_servers_show_their_load_as_rings() {
         assert!(at.x < side, "{t} is in the server list, not only the status bar");
     }
     ui.find(iced::widget::Id::from(crate::ui_sidebar::group_id("운영"))).expect("a group is one widget");
+}
+
+#[test]
+fn the_model_is_told_what_it_said_before() {
+    let mut chat = crate::ai::Chat::default();
+    chat.turns.push(turn(Role::User, "디스크 봐줘"));
+    // As a streamed reply is stored: its text grows, nothing is ever put in `sent`.
+    chat.turns.push(Turn { sent: String::new(), ..turn(Role::Assistant, "`/var`가 91%예요.") });
+    chat.turns.push(turn(Role::User, "어디가 커?"));
+    let req = crate::ai::Ai::request(&chat, "local", crate::assist::Agent::Manual);
+    let said: Vec<&str> = req.messages.iter().map(|m| m.content.as_str()).collect();
+    assert_eq!(said, ["디스크 봐줘", "`/var`가 91%예요.", "어디가 커?"]);
 }

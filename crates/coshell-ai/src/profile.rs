@@ -206,7 +206,12 @@ impl ProfileStore {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        // Custom headers may carry a credential: the file is the user's alone.
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+        open.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 
@@ -253,13 +258,21 @@ pub enum KeySource {
     None,
 }
 
-/// Key for `profile`: keychain first, then the provider's env var.
+/// Whether `base_url` is the provider's own endpoint, the only place its env key belongs.
+fn is_providers_own(profile: &Profile) -> bool {
+    let (base, own) = (profile.base_url.trim().to_ascii_lowercase(), profile.format.default_base());
+    base.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Key for `profile`: keychain first, then the provider's env var. The env var is the
+/// provider's key, so it only goes to the provider: a proxy or a local server that merely
+/// speaks the same format gets a key of its own or none.
 pub fn resolve_key(profile: &Profile, store: &dyn SecretStore) -> (Option<Zeroizing<String>>, KeySource) {
     if let Some(k) = store.get(&profile.id) {
         return (Some(k), KeySource::Keychain);
     }
     match std::env::var(profile.format.env_key()) {
-        Ok(k) if !k.is_empty() => (Some(Zeroizing::new(k)), KeySource::Env),
+        Ok(k) if !k.is_empty() && is_providers_own(profile) => (Some(Zeroizing::new(k)), KeySource::Env),
         _ => (None, KeySource::None),
     }
 }
@@ -281,6 +294,27 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("format = \"openai\"") && text.contains("format = \"anthropic\""));
         assert!(!text.to_lowercase().contains("key"), "no secrets in the file");
+    }
+
+    #[test]
+    fn the_env_key_goes_only_to_the_providers_own_endpoint() {
+        let s = ProfileStore::default();
+        assert!(is_providers_own(&s.profiles[0]));
+        assert!(!is_providers_own(&s.profiles[2]), "a local server is not the provider");
+        let with = |base: &str| Profile { base_url: base.into(), ..s.profiles[0].clone() };
+        assert!(is_providers_own(&with("https://api.anthropic.com/")));
+        assert!(!is_providers_own(&with("https://api.anthropic.com.proxy.example/v1")));
+        assert!(!is_providers_own(&with("https://proxy.example/anthropic")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai.toml");
+        ProfileStore::default().save(&path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]

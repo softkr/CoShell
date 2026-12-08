@@ -307,7 +307,8 @@ impl Ai {
                 .turns
                 .iter()
                 .filter(|t| !(t.role == Role::Assistant && t.text.is_empty()))
-                .map(|t| ChatMessage { role: t.role, content: t.sent.clone() })
+                // A reply has no separate sent form: what the model wrote is what it is told it said.
+                .map(|t| ChatMessage { role: t.role, content: if t.role == Role::Assistant { t.text.clone() } else { t.sent.clone() } })
                 .collect(),
             max_tokens: DEFAULT_MAX_TOKENS,
         }

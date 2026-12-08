@@ -2298,7 +2298,8 @@ impl CoShell {
                 let prod = self.tabs.iter().find(|t| t.id == id).is_some_and(|t| t.env == Env::Prod);
                 let (masked, secrets) = coshell_ai::redact::mask(&format!("$ {cmd}\n{output}"));
                 let a = Attachment { label: tf("블록: {0}", &[&cmd.chars().take(40).collect::<String>()]), masked, secrets };
-                let question = tf("방금 실행한 `{0}` 결과를 분석하고 필요한 조치를 알려줘.", &[&cmd]);
+                // The command line is masked like the output: a token typed on it must not leave in the question.
+                let question = tf("방금 실행한 `{0}` 결과를 분석하고 필요한 조치를 알려줘.", &[&coshell_ai::redact::mask(&cmd).0]);
                 if let Some(c) = self.chat_mut(id) {
                     c.draft = text_editor::Content::with_text(&question);
                 }
@@ -3051,7 +3052,7 @@ impl CoShell {
             return Task::none();
         };
         let first = assist::segments(&turn.text).into_iter().find_map(|seg| match seg {
-            assist::Segment::Code { lang, code, closed: true } if assist::is_shell(&lang) => Some(assist::command_text(&code)),
+            assist::Segment::Code { lang, code, closed: true } if assist::runs_itself(&lang) => Some(assist::command_text(&code)),
             _ => None,
         });
         match first.filter(|c| assist::auto_runnable(c, mode, guarded)) {
