@@ -719,16 +719,6 @@ fn tab_bar(app: &CoShell) -> El<'_> {
     container(bar).width(Length::Fill).height(BAR_H).style(fill(theme::BG_0)).into()
 }
 
-/// `user@name (address)` of a session's target.
-fn target_line(t: &Tab) -> String {
-    let last = t.route.last().cloned().unwrap_or_default();
-    match last.split_once('@') {
-        Some((user, host)) => format!("{user}@{} ({})", t.name, host),
-        None if last.is_empty() => t.name.clone(),
-        None => format!("{} ({last})", t.name),
-    }
-}
-
 /// Width of a load figure's bar in the status bar.
 const LOAD_BAR_W: f32 = 28.0;
 
@@ -767,9 +757,8 @@ fn status_bar(app: &CoShell) -> El<'_> {
             // The dot carries the state's colour; the words stay quiet unless something is wrong.
             let words = if color == theme::OK { theme::TEXT_2 } else { color };
             left.push(row![dot(color, 7.0), text(state).size(11).font(MEDIUM).color(words)].spacing(6).align_y(Alignment::Center).into());
-            // A local shell is said by "로컬 셸" already; a server says whom and where.
+            // Which server it is, the tab and the sidebar say already.
             if !t.is_local() {
-                left.push(small(target_line(t), theme::SLATE_300));
                 // Jump hosts and tunnels are details: shown only when there are some.
                 if t.route.len() > 1 {
                     left.push(small(tf("경유 {0}", &[&(t.route.len() - 1)]), theme::TEXT_3));

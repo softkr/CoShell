@@ -2399,10 +2399,11 @@ fn design_sample_screen() {
     load_fonts();
     let settings = iced::Settings { default_font: crate::fonts::SANS, ..Default::default() };
     let mut ui = iced_test::Simulator::with_size(settings, (1440.0, 900.0), ui::view(&app));
-    // The cards say where a command ran with a folder chip; who is in the status bar. The
-    // latency is on the server's row in the sidebar, so the status bar does not repeat it.
+    // The cards say where a command ran with a folder chip. Which server it is and its latency
+    // are on the tab and the server's row in the sidebar, so the status bar repeats neither.
     assert!(ui.find("지연시간").is_err());
-    for t in ["ops@app-01 (192.168.10.42)", "df -h /var", "06:34:12", "SSH 연결됨", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
+    assert!(ui.find("ops@app-01 (192.168.10.42)").is_err());
+    for t in ["df -h /var", "06:34:12", "SSH 연결됨", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {

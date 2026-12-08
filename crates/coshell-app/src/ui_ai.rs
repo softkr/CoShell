@@ -87,27 +87,22 @@ const PICK_TEXT: f32 = 11.0;
 const PICK_PAD: [u16; 2] = [1, 4];
 
 /// A picker that reads like the status bar's other figures: plain text, a faint ground only
-/// under the pointer. Its own text is not drawn (room is kept in it for a handle that is not
-/// there); the choice is drawn over it.
-fn pick_chip_style(st: pick_list::Status) -> pick_list::Style {
-    let lit = matches!(st, pick_list::Status::Hovered | pick_list::Status::Opened { .. });
+/// under the pointer. The list draws nothing itself; the choice is drawn over it, and the
+/// pair takes only the choice's room (`Tight`), so it sits as far from its neighbours as
+/// they sit from each other.
+fn pick_chip_style(_: pick_list::Status) -> pick_list::Style {
     pick_list::Style {
         text_color: Color::TRANSPARENT,
         placeholder_color: Color::TRANSPARENT,
         handle_color: Color::TRANSPARENT,
-        background: Background::Color(if lit { alpha(Color::WHITE, 0.07) } else { Color::TRANSPARENT }),
-        border: Border { radius: 4.0.into(), ..Default::default() },
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
     }
 }
 
-/// The choice, centred over its picker. Text takes no clicks, so they reach the picker under it.
-/// The picker with its choice drawn over it, in the status bar's figures' type.
 fn pick_chip<'a>(picker: impl Into<El<'a>>, value: String, ink: Color) -> El<'a> {
-    let face = container(text(value).size(PICK_TEXT).color(ink).wrapping(iced::widget::text::Wrapping::None))
-        .padding(Padding::ZERO.left(f32::from(PICK_PAD[1])))
-        .align_left(Length::Fill)
-        .center_y(Length::Fill);
-    iced::widget::stack![picker.into(), face].into()
+    let face = container(text(value).size(PICK_TEXT).color(ink).wrapping(iced::widget::text::Wrapping::None)).padding(PICK_PAD);
+    crate::tight::Tight::new(picker, face, theme::CHIP, 4.0, f32::from(PICK_PAD[1])).into()
 }
 
 /// The mode picker, found on screen by tests.
