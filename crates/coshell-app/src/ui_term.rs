@@ -208,7 +208,7 @@ fn block_row<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, ho
     if let Some(m) = meta {
         match m.took {
             Some(d) => right = right.push(mono(format!("{}ms", d.as_millis()), 10.0, theme::TEXT_3)),
-            None if running => right = right.push(mono(tr("실행 중…"), 10.0, theme::INFO)),
+            None if running => right = right.push(text(tr("실행 중…")).size(11).color(theme::INFO)),
             None => {}
         }
         // Success is the rule and says nothing; a failure says its code.
@@ -291,7 +291,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
             .on_input(Message::RunInput)
             .on_submit(Message::RunSubmit)
             .secure(secret && !ai_mode)
-            .font(MONO)
+            .font(crate::ui::typed_font(value))
             .size(TEXT)
             .padding(0)
             .width(Length::Fill)
@@ -317,9 +317,9 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     };
     let (act, says): (iced::widget::Button<'a, Message>, &str) = if value.is_empty() {
         let stop = if tab.chat.assistant_exec() { Message::AiStop(tab.id) } else { Message::Input(tab.id, b"\x03".to_vec()) };
-        (square(&STOP, 22.0, Color::WHITE, theme::ERR).on_press(stop), tr("중단 · Ctrl+C"))
+        (square(&STOP, 22.0, theme::ON_ACCENT, theme::ERR).on_press(stop), tr("중단 · Ctrl+C"))
     } else {
-        (square(&ARROW_UP, 14.0, theme::BG_0, Color::WHITE).on_press(Message::RunSubmit), tr("보내기"))
+        (square(&ARROW_UP, 14.0, theme::BG_0, theme::SLATE_100).on_press(Message::RunSubmit), tr("보내기"))
     };
     r = r.push(crate::ui::tip(container(act).id(iced::widget::Id::new(RUN_ACTION)), says, iced::widget::tooltip::Position::Top));
     let focused = app.run_input.as_ref().is_some_and(|(id, _)| *id == tab.id);
@@ -410,11 +410,11 @@ fn search_strip<'a>(query: &'a str, shown: usize, total: usize) -> El<'a> {
     let count = if query.trim().is_empty() { String::new() } else { tf("{0} / {1} 블록", &[&shown, &total]) };
     let strip = row![
         crate::icons::tinted(&SEARCH, 14.0, theme::TEXT_2),
-        text_input(tr("현재 터미널 명령어 및 출력 내용 필터링..."), query)
+        text_input(tr("터미널 출력 검색"), query)
             .id(SEARCH_INPUT)
             .on_input(Message::SearchQuery)
             .on_submit(Message::SearchNext(false))
-            .font(MONO)
+            .font(crate::ui::typed_font(query))
             .size(12)
             .padding([2, 0])
             .width(Length::Fill)
@@ -434,7 +434,7 @@ const SEND_D: f32 = 28.0;
 /// brightest thing in the dock.
 fn send_button<'a>() -> iced::widget::Button<'a, Message> {
     button(container(crate::icons::tinted(&RETURN, 14.0, theme::BG_0)).center(SEND_D)).padding(0).style(move |_, st| button::Style {
-        background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::SLATE_300 } else { Color::WHITE })),
+        background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::SLATE_300 } else { theme::SLATE_100 })),
         border: Border { radius: (SEND_D / 2.0).into(), ..Default::default() },
         ..Default::default()
     })
@@ -488,7 +488,7 @@ fn ask_row<'a>(tab: &'a Tab, q: &'a str) -> El<'a> {
 }
 
 /// Under each dock: enough to lift it off the stream, not a glow.
-const DOCK_SHADOW: iced::Shadow = iced::Shadow { color: Color { r: 0.0, g: 0.0, b: 0.0, a: 0.28 }, offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 };
+const DOCK_SHADOW: iced::Shadow = iced::Shadow { color: theme::alpha(Color::BLACK, 0.28), offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 };
 
 /// The corner of the program dock's button.
 const RUN_ACTION_R: f32 = 10.0;

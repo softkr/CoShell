@@ -302,7 +302,7 @@ fn input_row<'a>(id: TabId, input: &'a FileInput) -> El<'a> {
                 .id(FILE_INPUT)
                 .on_input(move |v| msg(id, FilesMsg::InputChanged(v)))
                 .on_submit(msg(id, FilesMsg::InputSubmit))
-                .font(crate::fonts::MONO)
+                .font(crate::ui::typed_font(value))
                 .size(12)
                 .padding([5, 8])
                 .style(input_style),
@@ -349,16 +349,16 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
     let row_btn = button(line).width(Length::Fill).padding([5, 8]).on_press(msg(id, on_press)).style(move |_, st| {
         let hover = menu_open || matches!(st, button::Status::Hovered | button::Status::Pressed);
         let base = if selected {
-            alpha(theme::ACCENT, 0.22)
+            theme::SELECTED
         } else if hover {
-            alpha(Color::WHITE, 0.075)
+            theme::HOVER
         } else {
             Color::TRANSPARENT
         };
         button::Style {
             background: Some(Background::Color(if flash > 0.0 { mix(base, alpha(theme::ACCENT, 0.28), flash) } else { base })),
             text_color: theme::TEXT,
-            border: Border { radius: 8.0.into(), ..Default::default() },
+            border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
             ..Default::default()
         }
     });
@@ -394,13 +394,13 @@ fn entry_menu<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
     menu_card(col)
 }
 
-/// A menu row: the accent behind it under the pointer.
+/// A menu row: a grey ground under the pointer, as in the app's other menus.
 fn menu_item_style(color: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
     move |_, st| {
         let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
         button::Style {
-            background: hover.then_some(Background::Color(theme::ACCENT)),
-            text_color: if hover { theme::ON_ACCENT } else { color },
+            background: hover.then_some(Background::Color(theme::BG_3)),
+            text_color: color,
             border: Border { radius: 6.0.into(), ..Default::default() },
             ..Default::default()
         }
@@ -415,7 +415,7 @@ fn menu_card<'a>(rows: iced::widget::Column<'a, Message>) -> El<'a> {
         .style(|_| container::Style {
             background: Some(Background::Color(theme::BG_2)),
             border: Border { color: theme::LINE_2, width: 1.0, radius: R_CONTROL.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: iced::Vector::new(0.0, 8.0), blur_radius: 24.0 },
+            shadow: crate::ui::FLOAT_SHADOW,
             ..Default::default()
         })
         .into()
@@ -469,7 +469,7 @@ fn transfer_row(id: TabId, t: &Transfer) -> El<'_> {
     let mut line = row![
         crate::icons::tinted(if t.upload { &UPLOAD } else { &DOWNLOAD }, 12.0, color),
         container(text(t.name.clone()).size(12.0).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
-        text(status).size(11.0).font(crate::fonts::MONO).color(color),
+        text(status).size(11.0).color(color),
     ]
     .spacing(6)
     .align_y(Alignment::Center);

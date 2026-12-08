@@ -2829,7 +2829,7 @@ fn server_panel_folds_both_ways_and_lights_hovered_rows() {
     simulator(ui::view(&app)).find("web-01").expect("open again");
     // Hovered, a row is lit (and still a row to use).
     let _ = app.update(Message::HostHover("web".into(), true));
-    assert!(app.host_hover_since.is_some());
+    assert_eq!(app.host_hover.as_deref(), Some("web"));
     let mut ui = simulator(ui::view(&app));
     ui.find("web-01").expect("lit row");
     ui.find(iced::widget::Id::new(crate::ui_sidebar::HOST_ACTION)).expect("its connect icon");

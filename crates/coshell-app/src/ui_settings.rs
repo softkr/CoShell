@@ -108,14 +108,14 @@ fn nav<'a>(current: SettingsTab) -> El<'a> {
             .on_press(Message::SettingsTab(tab))
             .style(move |_, status| button::Style {
                 background: Some(Background::Color(if on {
-                    alpha(Color::WHITE, 0.07)
+                    theme::SELECTED
                 } else if matches!(status, button::Status::Hovered) {
-                    alpha(Color::WHITE, 0.04)
+                    theme::HOVER
                 } else {
                     Color::TRANSPARENT
                 })),
                 text_color: theme::TEXT,
-                border: Border { radius: 7.0.into(), ..Default::default() },
+                border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
                 ..Default::default()
             })
             .into()

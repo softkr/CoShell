@@ -18,6 +18,12 @@ pub const BG_3: Color = hex(0x262628);
 pub const CARD: Color = alpha(WHITE, 0.035);
 /// Chips and quiet buttons inside cards.
 pub const CHIP: Color = alpha(WHITE, 0.07);
+/// The row that is current (a tab, a server, a file, a page of settings) and the row under
+/// the pointer: neutral washes, the same everywhere. The accent is for what is acted on.
+pub const SELECTED: Color = alpha(WHITE, 0.10);
+pub const HOVER: Color = alpha(WHITE, 0.06);
+/// Under anything that floats over the window: dialogs, menus, the toast.
+pub const SHADOW: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.4 };
 // hairline / stronger border
 pub const LINE: Color = alpha(WHITE, 0.085);
 pub const LINE_2: Color = alpha(WHITE, 0.15);

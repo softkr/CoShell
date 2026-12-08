@@ -537,7 +537,7 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     // Opening and closing is its own link, so dragging over the output only selects.
     if more {
         let toggle = if e.open { tr("접기").to_string() } else { format!("… {}", tf("{0}줄 더", &[&(lines - OUT_PREVIEW)])) };
-        out_body = out_body.push(button(text(toggle).size(11).font(crate::fonts::MONO)).padding(0).on_press(Message::AgentToggle(tab.id, index, run)).style(|_, st| button::Style {
+        out_body = out_body.push(button(text(toggle).size(11)).padding(0).on_press(Message::AgentToggle(tab.id, index, run)).style(|_, st| button::Style {
             text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::ACCENT_HI } else { theme::TEXT_3 },
             ..Default::default()
         }));
@@ -635,15 +635,12 @@ fn command_card<'a>(tab: &'a Tab, index: usize, lang: String, code: String, clos
         };
         col = col.push(container(text(msg).size(11).color(alpha(theme::WARN, 0.9))).padding([6, 10]).width(Length::Fill).style(|_| container::Style {
             background: Some(Background::Color(alpha(theme::WARN_500, 0.1))),
-            border: Border { color: alpha(theme::WARN_500, 0.2), width: 1.0, radius: crate::ui::R_CONTROL.into() },
+            border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
             ..Default::default()
         }));
     }
-    let border = if confirming {
-        alpha(theme::WARN_500, 0.5)
-    } else {
-        theme::LINE
-    };
+    // Asking is said by the notice inside; the card only firms its edge.
+    let border = if confirming { theme::LINE_2 } else { theme::LINE };
     container(col).padding(10).width(Length::Fill).style(cmd_card_style(border)).into()
 }
 
@@ -705,7 +702,7 @@ fn error_card<'a>(id: TabId, e: &'a str) -> El<'a> {
     .padding(12)
     .style(|_| container::Style {
         background: Some(Background::Color(alpha(theme::ERR, 0.06))),
-        border: Border { color: alpha(theme::ERR, 0.45), width: 1.0, radius: crate::ui::R_CARD.into() },
+        border: Border { color: theme::LINE, width: 1.0, radius: crate::ui::R_CARD.into() },
         ..Default::default()
     })
     .into()
@@ -928,7 +925,6 @@ pub fn settings_page(s: &Settings) -> El<'_> {
                 .on_input(Message::AiSettingsKey)
                 .on_submit(Message::AiSettingsSaveKey)
                 .secure(true)
-                .font(crate::fonts::MONO)
                 .size(12)
                 .padding([6, 10])
                 .style(input_style),

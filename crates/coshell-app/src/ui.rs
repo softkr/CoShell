@@ -49,7 +49,9 @@ pub(crate) const R_CONTROL: f32 = 8.0;
 pub(crate) const R_CARD: f32 = 12.0;
 pub(crate) const R_DIALOG: f32 = 12.0;
 /// Tabs, sidebar rows, search fields.
-pub(crate) const R_ROW: f32 = 9.0;
+pub(crate) const R_ROW: f32 = 8.0;
+/// The one shadow of what floats over the window (dialogs, menus, the toast, the end banner).
+pub(crate) const FLOAT_SHADOW: iced::Shadow = iced::Shadow { color: theme::SHADOW, offset: iced::Vector::new(0.0, 8.0), blur_radius: 24.0 };
 /// Vertical scrollbars: thin, neutral and trackless (iced's default is 10px with an indigo thumb).
 const SCROLLBAR_W: f32 = 6.0;
 const SCROLLBAR_MARGIN: f32 = 2.0;
@@ -76,7 +78,7 @@ pub(crate) fn btn_style(kind: Btn) -> impl Fn(&Theme, button::Status) -> button:
         let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (bg, fg, line) = match kind {
             Btn::Primary => (if hover { alpha(theme::ACCENT, 0.88) } else { theme::ACCENT }, theme::ON_ACCENT, Color::TRANSPARENT),
-            Btn::Danger => (theme::ERR, Color::WHITE, Color::TRANSPARENT),
+            Btn::Danger => (theme::ERR, theme::ON_ACCENT, Color::TRANSPARENT),
             Btn::Plain => (if hover { alpha(Color::WHITE, 0.14) } else { theme::CHIP }, theme::TEXT, Color::TRANSPARENT),
             Btn::Ghost => (if hover { theme::BG_3 } else { Color::TRANSPARENT }, if hover { theme::TEXT } else { theme::TEXT_2 }, Color::TRANSPARENT),
         };
@@ -120,7 +122,7 @@ const LABEL_ICON_SIZE: f32 = 12.0;
 fn icon_color(kind: Btn, enabled: bool) -> Color {
     let color = match kind {
         Btn::Primary => theme::ON_ACCENT,
-        Btn::Danger => Color::WHITE,
+        Btn::Danger => theme::ON_ACCENT,
         Btn::Plain => theme::TEXT,
         Btn::Ghost => theme::TEXT_2,
     };
@@ -228,11 +230,7 @@ pub(crate) fn card_style() -> impl Fn(&Theme) -> container::Style {
         background: Some(Background::Color(theme::BG_2)),
         border: Border { color: theme::LINE_2, width: 1.0, radius: R_DIALOG.into() },
         text_color: Some(theme::TEXT),
-        shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.4),
-            offset: iced::Vector::new(0.0, 8.0),
-            blur_radius: 24.0,
-        },
+        shadow: FLOAT_SHADOW,
         ..Default::default()
     }
 }
@@ -272,7 +270,7 @@ pub(crate) fn menu_style(_: &Theme) -> iced::overlay::menu::Style {
         text_color: theme::TEXT_2,
         selected_text_color: theme::TEXT,
         selected_background: Background::Color(theme::BG_3),
-        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 8.0), blur_radius: 24.0 },
+        shadow: FLOAT_SHADOW,
     }
 }
 
@@ -328,6 +326,12 @@ pub(crate) fn kbd<'a>(s: impl Into<String>) -> El<'a> {
         ..Default::default()
     })
     .into()
+}
+
+/// The face of a field whose content is a command, a path or an address: fixed width once
+/// something is typed, the text face while it only shows its placeholder (that is prose).
+pub(crate) fn typed_font(value: &str) -> Font {
+    if value.is_empty() { crate::fonts::SANS } else { crate::fonts::MONO }
 }
 
 pub(crate) fn mono<'a>(s: impl Into<String>, size: f32, color: Color) -> El<'a> {
@@ -427,7 +431,7 @@ fn toast(message: &str) -> El<'_> {
         .style(|_| container::Style {
             background: Some(Background::Color(theme::BG_2)),
             border: Border { color: theme::LINE_2, width: 1.0, radius: R_CARD.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: iced::Vector::new(0.0, 10.0), blur_radius: 30.0 },
+            shadow: FLOAT_SHADOW,
             ..Default::default()
         });
     let card = mouse_area(card).on_press(Message::NoticeDismiss);
@@ -522,7 +526,7 @@ fn header(app: &CoShell) -> El<'_> {
             text(tr("서버 검색 · 명령")).size(12.0).color(theme::TEXT_2).wrapping(text::Wrapping::None),
             container(mono("⌘K", 10.0, theme::TEXT_3)).padding([1, 5]).style(|_| container::Style {
                 background: Some(Background::Color(alpha(Color::WHITE, 0.06))),
-                border: Border { radius: 5.0.into(), ..Default::default() },
+                border: Border { radius: 4.0.into(), ..Default::default() },
                 ..Default::default()
             }),
         ]
@@ -607,7 +611,7 @@ pub(crate) fn tab_color(t: &Tab) -> Color {
     }
 }
 
-/// One session tab: coloured top edge when active, `env · name`, close.
+/// One session tab: a grey ground when active, `env · name`, close.
 fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
     let active = Some(t.id) == app.active && !app.host_view;
     let attention = t.prompt.is_some() && !active;
@@ -630,7 +634,7 @@ fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
             r.push(
                 text(t.display_name().to_string())
                     .size(12)
-                    .font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Medium))
+                    .font(MEDIUM)
                     .color(if active { theme::TEXT } else { theme::TEXT_2 })
                     .wrapping(text::Wrapping::None),
             )
@@ -654,9 +658,9 @@ fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
         let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: Some(Background::Color(if active {
-                alpha(Color::WHITE, 0.11)
+                theme::SELECTED
             } else if hover {
-                alpha(Color::WHITE, 0.075)
+                theme::HOVER
             } else {
                 Color::TRANSPARENT
             })),
@@ -754,7 +758,7 @@ fn status_bar(app: &CoShell) -> El<'_> {
     match app.active_tab() {
         Some(t) => {
             let (state, color) = match (&t.phase, t.exited) {
-                (Phase::Connecting, _) => (tr("연결 중"), theme::WARN),
+                (Phase::Connecting, _) => (tr("연결 중"), theme::INFO),
                 (Phase::Failed(_), _) => (tr("연결 실패"), theme::ERR_TX),
                 (Phase::Live(_), true) => (tr("연결 종료됨"), theme::ERR_TX),
                 (Phase::Live(_), false) if t.is_local() => (tr("로컬 셸"), theme::OK),
@@ -937,7 +941,7 @@ fn exited_banner(tab: &Tab) -> El<'_> {
     .style(|_| container::Style {
         background: Some(Background::Color(alpha(theme::BG_1, 0.97))),
         border: Border { color: theme::LINE_2, width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 8.0), blur_radius: 28.0 },
+        shadow: FLOAT_SHADOW,
         ..Default::default()
     });
     let rise = tab.exited_at.map_or(1.0, |at| (at.elapsed().as_secs_f32() / BANNER_IN.as_secs_f32()).min(1.0));
@@ -960,7 +964,7 @@ fn search_bar(s: &Search) -> El<'_> {
                 .id(SEARCH_INPUT)
                 .on_input(Message::SearchQuery)
                 .on_submit(Message::SearchNext(false))
-                .font(crate::fonts::MONO)
+                .font(typed_font(&s.query))
                 .size(12)
                 .padding([5, 0])
                 .width(Length::Fill)
@@ -978,7 +982,7 @@ fn search_bar(s: &Search) -> El<'_> {
     .style(|_| container::Style {
         background: Some(Background::Color(alpha(theme::BG_1, 0.97))),
         border: Border { color: theme::LINE_2, width: 1.0, radius: R_CARD.into() },
-        shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.4), offset: iced::Vector::new(0.0, 8.0), blur_radius: 24.0 },
+        shadow: FLOAT_SHADOW,
         ..Default::default()
     });
     container(opaque(card)).width(Length::Fill).align_right(Length::Fill).padding(Padding { top: SEARCH_BAR_TOP, right: 16.0, bottom: 0.0, left: 16.0 }).into()
@@ -1016,7 +1020,7 @@ fn close_dialog(tab: &Tab) -> El<'_> {
                 .width(Length::Fill)
                 .style(|_| container::Style {
                     background: Some(Background::Color(alpha(theme::ENV_PROD, 0.12))),
-                    border: Border { color: alpha(theme::ENV_PROD, 0.35), width: 1.0, radius: 8.0.into() },
+                    border: Border { radius: R_CONTROL.into(), ..Default::default() },
                     ..Default::default()
                 }),
         );
@@ -1243,7 +1247,7 @@ fn failed_card<'a>(tab: &'a Tab, err: &'a str) -> El<'a> {
     .width(Length::Fill)
     .style(|_| container::Style {
         background: Some(Background::Color(theme::BG_0)),
-        border: Border { color: alpha(theme::ERR, 0.35), width: 1.0, radius: 8.0.into() },
+        border: Border { color: theme::LINE, width: 1.0, radius: R_CONTROL.into() },
         ..Default::default()
     });
     container(
@@ -1322,7 +1326,7 @@ fn update_dialog(u: &crate::update::Release, busy: bool) -> El<'_> {
     let now = if busy { tr("내려받는 중…") } else if bundled { tr("지금 업데이트") } else { tr("릴리스 페이지 열기") };
     container(
         column![
-            row![crate::icons::icon(&crate::icons::APP, 28.0), text(tf("CoShell {0}", &[&u.version])).size(15)].spacing(10).align_y(Alignment::Center),
+            row![crate::icons::icon(&crate::icons::APP, 28.0), text(tf("CoShell {0}", &[&u.version])).size(14)].spacing(10).align_y(Alignment::Center),
             text(tf("지금 쓰는 버전은 {0}입니다.", &[&crate::VERSION])).size(12).color(theme::TEXT_2),
             muted(what),
             Space::new().height(6),
@@ -1382,7 +1386,7 @@ fn palette(app: &CoShell) -> El<'_> {
                 }
                 PaletteItem::Direct(q) => (tf("직접 접속: {0}", &[&q]), tr("~/.ssh/config 규칙 적용").into()),
                 PaletteItem::NewLocal => (tr("새 로컬 셸").into(), "⌘T".into()),
-                PaletteItem::NewHost => (tr("새 SSH 호스트 추가").into(), tr("연결 설정").into()),
+                PaletteItem::NewHost => (tr("새 서버").into(), tr("연결 설정").into()),
                 PaletteItem::Servers => (tr("서버 관리").into(), "⌘O".into()),
                 PaletteItem::Settings => (tr("설정").into(), "⌘,".into()),
                 PaletteItem::About => (tr("CoShell 정보").into(), tf("버전 {0}", &[&crate::VERSION])),
@@ -1395,7 +1399,7 @@ fn palette(app: &CoShell) -> El<'_> {
             let kind = match item {
                 PaletteItem::Host(_) | PaletteItem::Direct(_) => tr("서버 전환"),
                 PaletteItem::AiCheck | PaletteItem::AiAttach | PaletteItem::NewChat => tr("AI 코파일럿"),
-                PaletteItem::NewHost | PaletteItem::Servers | PaletteItem::Tunnels => tr("호스트"),
+                PaletteItem::NewHost | PaletteItem::Servers | PaletteItem::Tunnels => tr("서버"),
                 PaletteItem::NewLocal | PaletteItem::ClearTerm => tr("터미널"),
                 PaletteItem::Settings | PaletteItem::About => "CoShell",
             };
@@ -1409,7 +1413,7 @@ fn palette(app: &CoShell) -> El<'_> {
                 row![
                     column![
                         text(title).size(12).font(MEDIUM).color(if selected { theme::ACCENT_HI } else { theme::SLATE_100 }),
-                        mono(sub, 11.0, theme::TEXT_3)
+                        text(sub).size(11).color(theme::TEXT_3)
                     ]
                     .spacing(2)
                     .width(Length::Fill),
@@ -1423,17 +1427,17 @@ fn palette(app: &CoShell) -> El<'_> {
             .on_press(Message::PalettePick(item.clone()))
             .style(move |_, status| button::Style {
                 background: Some(Background::Color(
-                    if selected || matches!(status, button::Status::Hovered) { theme::BG_3 } else { Color::TRANSPARENT },
+                    if selected { theme::SELECTED } else if matches!(status, button::Status::Hovered) { theme::HOVER } else { Color::TRANSPARENT },
                 )),
                 text_color: theme::TEXT,
-                border: Border { radius: R_CARD.into(), ..Default::default() },
+                border: Border { radius: R_ROW.into(), ..Default::default() },
                 ..Default::default()
             })
             .into()
         })
         .collect();
     let list: El<'_> = if rows.is_empty() {
-        container(text(tr("검색 결과가 없습니다.")).size(12).color(theme::TEXT_3)).center_x(Length::Fill).padding([24, 0]).into()
+        container(text(tr("검색 결과가 없습니다")).size(12).color(theme::TEXT_3)).center_x(Length::Fill).padding([24, 0]).into()
     } else {
         scroll(column(rows).spacing(4).padding(8)).height(Length::Shrink).into()
     };
@@ -1442,7 +1446,7 @@ fn palette(app: &CoShell) -> El<'_> {
             container(
                 row![
                     crate::icons::tinted(&SEARCH, 16.0, theme::ACCENT_TX),
-                    text_input(tr("서버 전환, 빠른 명령어 실행, AI 진단..."), &p.query)
+                    text_input(tr("서버 전환, 빠른 명령어 실행, AI 진단…"), &p.query)
                         .id(PALETTE_INPUT)
                         .on_input(Message::PaletteQuery)
                         .on_submit(Message::PaletteSubmit)
@@ -1527,7 +1531,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
                     text_input(tr("서버 주소 입력"), confirm)
                         .id(CONFIRM_INPUT)
                         .on_input(move |s| Message::HostKeyConfirm(id, s))
-                        .font(crate::fonts::MONO)
+                        .font(typed_font(confirm))
                         .size(12)
                         .padding([7, 10])
                         .style(input_style),

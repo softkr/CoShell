@@ -27,7 +27,7 @@ pub fn sidebar(app: &CoShell) -> El<'_> {
         }
     };
     // The search field is always there, like Finder's.
-    let field = text_input(tr("호스트명, IP 검색..."), &app.host_filter)
+    let field = text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
         .id(SIDEBAR_SEARCH_INPUT)
         .on_input(Message::HostFilter)
         .size(12)
@@ -56,7 +56,7 @@ fn head(app: &CoShell) -> El<'_> {
         crate::ui::tip(b, label, iced::widget::tooltip::Position::Bottom)
     };
     let (name, add) = match app.sidebar_tab {
-        SidebarTab::Servers => (tr("서버"), Some(icon(&PLUS, 16.0, tr("새 호스트 추가"), Message::HostNewIn(None)))),
+        SidebarTab::Servers => (tr("서버"), Some(icon(&PLUS, 16.0, tr("새 서버"), Message::HostNewIn(None)))),
         // The files of the server in front: named after it.
         SidebarTab::Files => (app.active_tab().map_or(tr("파일"), |t| t.display_name()), None),
     };
@@ -93,8 +93,8 @@ fn dock_item<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, 
         let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             // Bare on the rail: only the open one, and the one under the pointer, have a ground.
-            background: (on || hover).then_some(Background::Color(alpha(Color::WHITE, if on { 0.11 } else { 0.06 }))),
-            border: Border { radius: 10.0.into(), ..Default::default() },
+            background: (on || hover).then_some(Background::Color(if on { theme::SELECTED } else { theme::HOVER })),
+            border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
             ..Default::default()
         }
     });
@@ -149,18 +149,18 @@ enum Link {
 }
 
 /// Corner radius of a server's line.
-const SERVER_R: f32 = 8.0;
+const SERVER_R: f32 = crate::ui::R_ROW;
 /// Space between the servers of a group, and above and below a server's line: less for one
 /// that is not connected, so a long list of them stays short.
 const ROW_GAP: f32 = 3.0;
 const ROW_PAD: f32 = 8.0;
 const ROW_PAD_IDLE: f32 = 5.0;
-/// Size of a server's dot and the room round it for its pulse.
+/// Size of a server's dot and the room round it for the arc that runs while it connects.
 const PULSE_BOX: f32 = 16.0;
 const PULSE_DOT: f32 = 8.0;
 
-/// A server's connection as a dot. Connected, it breathes and sends out a ripple;
-/// connecting, a short arc runs round it; otherwise it is still.
+/// A server's connection as a dot. Connecting, a short arc runs round it; connected, it is
+/// simply there.
 struct Pulse {
     colour: Color,
     link: Link,
@@ -178,19 +178,12 @@ impl<M> iced::widget::canvas::Program<M> for Pulse {
         let r = PULSE_DOT / 2.0;
         let room = bounds.width.min(bounds.height) / 2.0 - 0.5;
         match self.link {
-            Link::On => {
-                // A ripple every two seconds, spreading and fading.
-                let ripple = (self.t / 2.0).fract();
-                frame.stroke(&Path::circle(c, r + (room - r) * ripple), Stroke::default().with_width(1.2).with_color(alpha(self.colour, 0.6 * (1.0 - ripple))));
-                let breath = 0.5 + 0.5 * (self.t * 2.4).sin();
-                frame.fill(&Path::circle(c, r + 1.5), alpha(self.colour, 0.18 + 0.17 * breath));
-            }
             Link::Connecting => {
                 let start = self.t * 6.0;
                 let arc = Path::new(|p| p.arc(Arc { center: c, radius: room - 1.0, start_angle: iced::Radians(start), end_angle: iced::Radians(start + 2.2) }));
                 frame.stroke(&arc, Stroke::default().with_width(1.6).with_color(alpha(self.colour, 0.9)));
             }
-            Link::Off => {}
+            Link::On | Link::Off => {}
         }
         frame.fill(&Path::circle(c, r), if self.link == Link::Off { alpha(self.colour, 0.75) } else { self.colour });
         vec![frame.into_geometry()]
@@ -252,7 +245,7 @@ fn ring_owned<'a>(label: String, value: u8) -> El<'a> {
 fn env_groups() -> [(Env, &'static str, Color); 4] {
     [
         (Env::Prod, tr("운영"), theme::WARN),
-        (Env::Stage, tr("스테이징"), theme::INFO),
+        (Env::Stage, tr("스테이징"), theme::ENV_STAGE),
         (Env::Dev, tr("개발"), theme::OK),
         (Env::None, tr("기타"), theme::TEXT_2),
     ]
@@ -359,8 +352,8 @@ fn servers(app: &CoShell) -> El<'_> {
                         ..Default::default()
                     }));
                 }
-                // The dot is the connection alone: green and breathing while connected, an arc
-                // running round it while connecting, and none at all otherwise.
+                // The dot is the connection alone: green while connected, an arc running round
+                // it while connecting, and none at all otherwise.
                 if link != Link::Off {
                     let colour = if on { theme::OK } else { theme::INFO };
                     line = line.push(iced::widget::canvas(Pulse { colour, link, t: crate::motion::seconds() }).width(PULSE_BOX).height(PULSE_BOX));
@@ -387,9 +380,9 @@ fn servers(app: &CoShell) -> El<'_> {
                             // Lines of a list, not cards: the open server has a grey wash, one under
                             // the pointer a lighter one. The accent stays for what is acted on.
                             background: Some(Background::Color(if active {
-                                alpha(Color::WHITE, 0.09)
+                                theme::SELECTED
                             } else if hover {
-                                alpha(Color::WHITE, 0.06)
+                                theme::HOVER
                             } else {
                                 Color::TRANSPARENT
                             })),
@@ -424,7 +417,7 @@ fn servers(app: &CoShell) -> El<'_> {
         col = col.push(widget);
     }
     if !any {
-        return container(text(tr("일치하는 호스트가 없습니다.")).size(12).color(theme::TEXT_3)).center_x(Length::Fill).padding([32, 0]).into();
+        return container(text(tr("검색 결과가 없습니다")).size(12).color(theme::TEXT_3)).center_x(Length::Fill).padding([32, 0]).into();
     }
     col.into()
 }
@@ -465,10 +458,9 @@ fn host_menu<'a>(app: &CoShell, alias: &str) -> El<'a> {
             .style(move |_, st| {
                 let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
-                    background: hover.then_some(Background::Color(theme::ACCENT)),
+                    background: hover.then_some(Background::Color(theme::BG_3)),
                     text_color: match st {
                         button::Status::Disabled => theme::TEXT_3,
-                        _ if hover => theme::ON_ACCENT,
                         _ => color,
                     },
                     border: Border { radius: 6.0.into(), ..Default::default() },
@@ -488,7 +480,7 @@ fn host_menu<'a>(app: &CoShell, alias: &str) -> El<'a> {
         .style(|_| container::Style {
             background: Some(Background::Color(theme::BG_2)),
             border: Border { color: theme::LINE_2, width: 1.0, radius: R_CONTROL.into() },
-            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: iced::Vector::new(0.0, 8.0), blur_radius: 24.0 },
+            shadow: crate::ui::FLOAT_SHADOW,
             ..Default::default()
         })
         .into()

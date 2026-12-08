@@ -63,23 +63,23 @@ const TRANSFER_TICK: Duration = Duration::from_millis(150);
 const EDIT_SCAN_EVERY: Duration = Duration::from_secs(2);
 /// How often the file panel looks at the terminal's folder while following it.
 const FOLLOW_EVERY: Duration = Duration::from_secs(1);
-/// Frame interval of the chat's animated status mark (a timer: it must run on its own,
-/// whether or not anything else makes the window redraw).
-const FOLD_TICK: Duration = Duration::from_millis(16);
+/// How often the dots after "working" are counted (a timer: it must run on its own, whether
+/// or not anything else makes the window redraw). A dot is added every 450 ms.
+const FOLD_TICK: Duration = Duration::from_millis(150);
 /// How long a scrollbar stays after its area last moved, how often that is checked,
 /// and how long it then takes to fade away (one step per frame).
 const SCROLLBAR_LINGER: Duration = Duration::from_millis(900);
 const SCROLLBAR_TICK: Duration = Duration::from_millis(100);
 const SCROLLBAR_FADE: Duration = Duration::from_millis(350);
 const SCROLLBAR_FADE_TICK: Duration = Duration::from_millis(16);
-/// A longer pause between frames means the fold stopped: start it over from flat.
-const FOLD_RESTART: Duration = Duration::from_millis(250);
+/// A longer pause between ticks means the work stopped: count the dots from one again.
+const FOLD_RESTART: Duration = Duration::from_millis(600);
 
 /// How long a new shell has to show a prompt the block view recognises before the raw
 /// terminal is shown instead.
 const PROMPT_WAIT: Duration = Duration::from_secs(5);
-/// How often a lit server card's edge moves.
-const CARD_GLOW_TICK: Duration = Duration::from_millis(33);
+/// How often the arc round a connecting server's dot moves.
+const LINK_ARC_TICK: Duration = Duration::from_millis(33);
 /// How often to look again while waiting for it (so the raw terminal comes on time).
 const PROMPT_WAIT_TICK: Duration = Duration::from_millis(250);
 
@@ -475,7 +475,6 @@ pub struct CoShell {
     /// A server group folding open (true) or shut, and since when.
     pub group_fold: Option<(String, bool, std::time::Instant)>,
     /// Since when the pointer has been on the server row it is on (its lit edge turns from then).
-    pub host_hover_since: Option<std::time::Instant>,
     /// Files are being dragged over the window (the file panel shows where they would go).
     pub file_drag: bool,
     /// A `#` question being typed at a block-view prompt (tab, text with its `#`). Typed
@@ -969,7 +968,6 @@ impl CoShell {
             panel_shown: None,
             panel_seen: None,
             group_fold: None,
-            host_hover_since: None,
             file_drag: false,
             ask: None,
             ask_joined: false,
@@ -2718,9 +2716,6 @@ impl CoShell {
             }
             Message::HostHover(a, inside) => {
                 if inside {
-                    if self.host_hover.as_deref() != Some(a.as_str()) {
-                        self.host_hover_since = Some(std::time::Instant::now());
-                    }
                     self.host_hover = Some(a);
                 } else if self.host_hover.as_deref() == Some(a.as_str()) {
                     // Only this row's own exit clears it: the next row's enter may come first.
@@ -3718,19 +3713,20 @@ impl CoShell {
             }
             _ => Subscription::none(),
         };
-        // Every frame while cards pop in or a command flies; while a card is lit its edge turns.
+        // Every frame while rows slide in or a group folds.
         let files_moving = self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Files && self.active_tab().is_some_and(|t| t.files.animating());
         let servers = self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Servers;
         let servers_moving = servers && (self.servers_intro().is_some() || self.group_fold.as_ref().is_some_and(|(g, ..)| self.group_folding(g).is_some()));
-        // A connected or connecting server's dot keeps pulsing while the list is on screen.
-        let pulsing = servers && self.tabs.iter().any(|t| t.alias.is_some() && !t.exited && matches!(t.phase, Phase::Live(_) | Phase::Connecting));
+        // An arc runs round a connecting server's dot while the list is on screen; a connected
+        // one is still, so an idle window draws nothing.
+        let linking = servers && self.tabs.iter().any(|t| t.alias.is_some() && !t.exited && matches!(t.phase, Phase::Connecting));
         // Connecting: the route's light runs. Just ended: the banner slides in.
         let connecting = self.active_tab().is_some_and(|t| matches!(t.phase, Phase::Connecting));
         let ending = self.active_tab().and_then(|t| t.exited_at).is_some_and(|at| at.elapsed() < crate::ui::BANNER_IN);
         let motion = if files_moving || servers_moving || connecting || ending {
             iced::window::frames().map(|_| Message::Tick)
-        } else if (servers && self.host_hover.is_some()) || pulsing {
-            iced::time::every(CARD_GLOW_TICK).map(|_| Message::Tick)
+        } else if linking {
+            iced::time::every(LINK_ARC_TICK).map(|_| Message::Tick)
         } else {
             Subscription::none()
         };

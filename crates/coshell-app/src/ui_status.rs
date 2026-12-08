@@ -1,4 +1,5 @@
-//! The clock the AI's working motions keep (the dock's turning light, the reply's pulse).
+//! The clock that counts the dots after the AI's "working" line.
 
-/// One cycle of the working motions (seconds); the AI's working clock wraps at it.
-pub const CYCLE_SECS: f32 = 3.6;
+/// The clock wraps here (seconds): a whole number of one-two-three dot rounds, so the count
+/// does not skip at the wrap.
+pub const CYCLE_SECS: f32 = 2.7;

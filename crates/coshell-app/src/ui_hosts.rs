@@ -87,8 +87,7 @@ fn password_field(ed: &HostEditor) -> El<'_> {
         .on_input(|v| Message::HostField(HostField::Password, v))
         .on_submit(Message::HostSave(false))
         .secure(true)
-        .font(crate::fonts::MONO)
-        .size(12)
+        .size(13)
         .padding([6, 10])
         .style(input_style);
     let mut line = row![input].spacing(8).align_y(Alignment::Center);
@@ -342,7 +341,7 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
             .width(Length::Fill)
             .style(|_| container::Style {
                 background: Some(Background::Color(alpha(theme::WARN, 0.08))),
-                border: Border { color: alpha(theme::WARN, 0.35), width: 1.0, radius: crate::ui::R_CONTROL.into() },
+                border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
                 ..Default::default()
             }),
             muted(tf("{0} · 마스킹 {1}건", &[&a.label, &a.secrets])),
