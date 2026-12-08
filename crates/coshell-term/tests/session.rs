@@ -196,3 +196,48 @@ fn styled_lines_keep_the_colours_programs_chose() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn dropping_a_session_closes_its_transport() {
+    // The reader blocks until the transport is closed, as a shell's output does.
+    struct Held(Mutex<Option<std::sync::mpsc::Sender<()>>>);
+    impl Transport for Held {
+        fn write(&self, _: &[u8]) {}
+        fn resize(&self, _: GridSize) {}
+        fn close(&self) {
+            self.0.lock().unwrap().take();
+        }
+    }
+    struct Until(std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>);
+    impl std::io::Read for Until {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            let _ = self.0.recv();
+            let _ = self.1.send(());
+            Ok(0)
+        }
+    }
+    let (hold, held) = std::sync::mpsc::channel();
+    let (ended, end) = std::sync::mpsc::channel();
+    let s = Session::new(Arc::new(Held(Mutex::new(Some(hold)))), Box::new(Until(held, ended)), GridSize::DEFAULT);
+    drop(s);
+    assert!(end.recv_timeout(Duration::from_secs(2)).is_ok(), "the reader never saw the end");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_a_local_session_ends_its_shell() {
+    let mut s = Session::spawn_local(GridSize::DEFAULT).unwrap();
+    let mut rx = s.take_events().unwrap();
+    drop(s);
+    let ended = futures::executor::block_on(async {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            match rx.next().await {
+                Some(TermEvent::Exited) | None => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    });
+    assert!(ended, "the shell outlived its tab");
+}

@@ -13,6 +13,8 @@ use crate::{ConnectOptions, HostSpec, SshError};
 
 /// Guard against pathological files with many stale lines for one host.
 const MAX_STALE_LINES: usize = 16;
+/// How long a `-R` forward waits for its destination here before refusing the connection.
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Behaviour for keys not matching `known_hosts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,7 +103,16 @@ impl ClientHandler {
     async fn verify(&self, key: &PublicKey) -> bool {
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
         let (host, port) = (self.host.clone(), self.port);
-        match keys::check_known_hosts_path(&self.host, self.port, key, &self.known_hosts) {
+        let checked = match keys::check_known_hosts_path(&self.host, self.port, key, &self.known_hosts) {
+            // A key of another kind is on record for this host. We ask for the kinds on record
+            // first (`known_algorithms`), so the server has dropped that key or is not the server.
+            Ok(false) => match pinned_line(&self.known_hosts, &self.host, self.port) {
+                Some(line) => Err(keys::Error::KeyChanged { line }),
+                None => Ok(false),
+            },
+            other => other,
+        };
+        match checked {
             Ok(true) => true,
             Ok(false) => match self.policy {
                 HostKeyPolicy::AcceptNew => self.learn(key),
@@ -126,6 +137,7 @@ impl ClientHandler {
                 },
             },
             Err(keys::Error::KeyChanged { line }) => {
+                let line = physical_line(&self.known_hosts, line);
                 // Only an explicit Replace may proceed; "once"/"save" are never valid for a changed key.
                 if self.ask(key, HostKeyKind::Changed { line }).await == Some(HostKeyDecision::ReplaceAndSave) {
                     match replace_known_host(&self.known_hosts, &self.host, self.port, key) {
@@ -139,6 +151,26 @@ impl ClientHandler {
             Err(e) => self.reject(SshError::KnownHosts(e.to_string())),
         }
     }
+}
+
+/// The line of the file that russh calls `entry`: it numbers lines without counting comments.
+fn nth_entry(text: &str, entry: usize) -> usize {
+    text.lines().enumerate().filter(|(_, l)| !l.starts_with('#')).nth(entry.saturating_sub(1)).map_or(entry, |(i, _)| i + 1)
+}
+
+fn physical_line(path: &Path, entry: usize) -> usize {
+    std::fs::read_to_string(path).map_or(entry, |text| nth_entry(&text, entry))
+}
+
+/// Where a key for this host is on record, as russh numbers it.
+fn pinned_line(path: &Path, host: &str, port: u16) -> Option<usize> {
+    keys::known_hosts::known_host_keys_path(host, port, path).ok()?.first().map(|(line, _)| *line)
+}
+
+/// The kinds of key on record for a host, to be asked for before any other (as OpenSSH does),
+/// so a server we know is recognised by the key we know.
+pub(crate) fn known_algorithms(path: &Path, host: &str, port: u16) -> Vec<keys::Algorithm> {
+    keys::known_hosts::known_host_keys_path(host, port, path).map(|k| k.iter().map(|(_, key)| key.algorithm()).collect()).unwrap_or_default()
 }
 
 /// Remove every known_hosts line that conflicts with `key` for this host,
@@ -156,6 +188,7 @@ pub(crate) fn replace_known_host(path: &Path, host: &str, port: u16, key: &Publi
             Err(e) => return Err(SshError::KnownHosts(e.to_string())),
         };
         let text = std::fs::read_to_string(path).map_err(io)?;
+        let line = nth_entry(&text, line);
         let kept: Vec<&str> = text.split_inclusive('\n').enumerate().filter(|(i, _)| i + 1 != line).map(|(_, l)| l).collect();
         let tmp = path.with_extension("coshell-tmp");
         std::fs::write(&tmp, kept.concat()).map_err(io)?;
@@ -191,18 +224,23 @@ impl client::Handler for ClientHandler {
             reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
             return Ok(());
         };
-        match tokio::net::TcpStream::connect((host.as_str(), port)).await {
-            Ok(sock) => {
-                reply.accept().await;
-                tokio::spawn(forward::pipe(sock, channel.into_stream(), stats));
-            }
-            Err(e) => {
-                if let Ok(mut l) = stats.last_error.lock() {
-                    *l = Some(format!("{host}:{port}: {e}"));
+        // Not awaited here: russh runs this inside the session's loop, and a destination that
+        // does not answer would hold the terminal and every other channel until it gave up.
+        tokio::spawn(async move {
+            let connected = tokio::time::timeout(REMOTE_CONNECT_TIMEOUT, tokio::net::TcpStream::connect((host.as_str(), port))).await;
+            match connected.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())) {
+                Ok(sock) => {
+                    reply.accept().await;
+                    forward::pipe(sock, channel.into_stream(), stats).await;
                 }
-                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                Err(e) => {
+                    if let Ok(mut l) = stats.last_error.lock() {
+                        *l = Some(format!("{host}:{port}: {e}"));
+                    }
+                    reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                }
             }
-        }
+        });
         Ok(())
     }
 }

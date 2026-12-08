@@ -251,14 +251,18 @@ impl Connection {
     }
 }
 
-fn client_config(opts: &ConnectOptions) -> Arc<client::Config> {
+fn client_config(opts: &ConnectOptions, hop: &HostSpec) -> Arc<client::Config> {
+    let default = russh::Preferred::DEFAULT.key;
+    let known = hostkey::known_algorithms(&opts.known_hosts, &hop.host, hop.port);
+    let on_record = |a: &russh::keys::Algorithm| known.iter().any(|k| k == a || (k.clone().is_rsa() && a.clone().is_rsa()));
+    let key: Vec<_> = default.iter().filter(|a| on_record(a)).chain(default.iter().filter(|a| !on_record(a))).cloned().collect();
     Arc::new(client::Config {
         inactivity_timeout: None,
         keepalive_interval: Some(opts.keepalive),
         keepalive_max: KEEPALIVE_MAX,
         nodelay: true,
         window_size: WINDOW_SIZE,
-        preferred: russh::Preferred { cipher: std::borrow::Cow::Borrowed(CIPHERS), ..Default::default() },
+        preferred: russh::Preferred { cipher: std::borrow::Cow::Borrowed(CIPHERS), key: key.into(), ..Default::default() },
         ..Default::default()
     })
 }
@@ -292,7 +296,7 @@ pub async fn connect_chain_with(
         let issue = handler.issue();
         let waited = handler.waited();
         routes = handler.routes();
-        let config = client_config(opts);
+        let config = client_config(opts, hop);
 
         let connecting = async {
             match handles.last() {

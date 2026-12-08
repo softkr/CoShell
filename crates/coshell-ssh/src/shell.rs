@@ -14,6 +14,7 @@ const TERM: &str = "xterm-256color";
 enum Cmd {
     Data(Vec<u8>),
     Resize(GridSize),
+    Close,
 }
 
 /// Write side handed to the terminal session. Cheap, non-blocking.
@@ -27,6 +28,9 @@ impl Transport for SshTransport {
     }
     fn resize(&self, size: GridSize) {
         let _ = self.tx.send(Cmd::Resize(size));
+    }
+    fn close(&self) {
+        let _ = self.tx.send(Cmd::Close);
     }
 }
 
@@ -113,8 +117,8 @@ pub async fn open_shell(
                             )
                             .await;
                     }
-                    // Transport dropped (tab closed).
-                    None => break,
+                    // Tab closed.
+                    Some(Cmd::Close) | None => break,
                 },
             }
         }

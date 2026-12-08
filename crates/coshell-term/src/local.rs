@@ -80,12 +80,18 @@ impl Transport for LocalPty {
             let _ = m.resize(pty_size(size));
         }
     }
+
+    fn close(&self) {
+        if let Ok(mut c) = self.child.lock() {
+            let _ = c.kill();
+            // Reap it, or every closed tab leaves a zombie.
+            let _ = c.wait();
+        }
+    }
 }
 
 impl Drop for LocalPty {
     fn drop(&mut self) {
-        if let Ok(mut c) = self.child.lock() {
-            let _ = c.kill();
-        }
+        self.close();
     }
 }

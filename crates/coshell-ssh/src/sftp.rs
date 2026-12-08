@@ -223,6 +223,7 @@ impl Sftp {
     async fn put(&self, local: &Path, remote: &str, progress: &TransferProgress) -> Result<(), SshError> {
         let shown = local.display().to_string();
         let mut src = tokio::fs::File::open(local).await.map_err(|e| err(&shown, e))?;
+        let local_mode = local_mode(&src).await;
         let old_mode = self.0.metadata(remote).await.ok().and_then(|m| m.permissions).map(|p| p & MODE_MASK);
         let part = format!("{remote}{PART_SUFFIX}");
         let result = async {
@@ -230,7 +231,9 @@ impl Sftp {
             copy(&mut src, &mut dst, progress, remote).await?;
             dst.shutdown().await.map_err(|e| err(&part, e))?;
             drop(dst);
-            if let Some(mode) = old_mode {
+            // A file that is new on the server keeps the mode it has here, so a private key or
+            // an `.env` does not arrive readable by everyone.
+            if let Some(mode) = old_mode.or(local_mode) {
                 self.chmod(&part, mode).await?;
             }
             self.replace(&part, remote).await
@@ -342,5 +345,19 @@ where
         }
         dst.write_all(&buf[..n]).await.map_err(|e| err(name, e))?;
         progress.done.fetch_add(n as u64, Ordering::Relaxed);
+    }
+}
+
+/// The permission bits of a local file; none where the platform has no such thing.
+async fn local_mode(file: &tokio::fs::File) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.metadata().await.ok().map(|m| m.permissions().mode() & MODE_MASK)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        None
     }
 }

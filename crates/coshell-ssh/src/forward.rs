@@ -13,6 +13,8 @@ use tokio::task::{JoinHandle, JoinSet};
 use crate::{Connection, SshError};
 
 const COPY_BUF: usize = 16 * 1024;
+/// Pause after a failed accept before trying again.
+const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 const SOCKS_VERSION: u8 = 5;
 const SOCKS_NO_AUTH: u8 = 0;
 const SOCKS_NO_ACCEPTABLE: u8 = 0xFF;
@@ -52,7 +54,7 @@ impl ForwardSpec {
         let bind = match self {
             ForwardSpec::Local { bind, .. } | ForwardSpec::Remote { bind, .. } | ForwardSpec::Dynamic { bind, .. } => bind,
         };
-        !matches!(bind.as_str(), "127.0.0.1" | "localhost" | "::1" | "")
+        !matches!(bind.as_str(), "127.0.0.1" | "localhost" | "::1")
     }
 
     /// Parse OpenSSH-style specs: `L:[bind:]port:host:hostport`, `R:…`, `D:[bind:]port`.
@@ -269,7 +271,11 @@ where
                     let _ = sock.set_nodelay(true);
                     children.spawn(handle(sock, peer, stats.clone()));
                 }
-                Err(e) => stats.error(e),
+                Err(e) => {
+                    // Out of descriptors fails again at once; do not spin on it.
+                    stats.error(e);
+                    tokio::time::sleep(ACCEPT_RETRY).await;
+                }
             },
             Some(_) = children.join_next(), if !children.is_empty() => {}
         }

@@ -145,9 +145,9 @@ async fn auto(
     passphrase: Option<Zeroizing<String>>,
 ) -> Result<Outcome, SshError> {
     if agent_available()
-        && let Ok(Some(Outcome::Success)) = agent(handle, cx).await
+        && let Ok(Some(o @ (Outcome::Success | Outcome::Failure { partial: true, .. }))) = agent(handle, cx).await
     {
-        return Ok(Outcome::Success);
+        return Ok(o);
     }
     let candidates: Vec<PathBuf> = match identity {
         Some(p) => vec![p.to_path_buf()],
@@ -221,7 +221,9 @@ async fn agent(handle: &mut Handle, cx: &Ctx<'_>) -> Result<Option<Outcome>, Ssh
         match handle.authenticate_publickey_with(&cx.hop.user, key, hash, &mut agent).await {
             Ok(r) => {
                 let o: Outcome = r.into();
-                if matches!(o, Outcome::Success) {
+                // Accepted, or accepted as the first of two factors: offering more keys after
+                // that only burns attempts and loses the "one more step" answer.
+                if matches!(o, Outcome::Success | Outcome::Failure { partial: true, .. }) {
                     return Ok(Some(o));
                 }
                 last = Some(o);

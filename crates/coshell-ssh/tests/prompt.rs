@@ -124,6 +124,46 @@ async fn changed_key_never_accepted_once_or_saved() {
     }
 }
 
+/// A key of a kind the test server never offers (throwaway, generated for this fixture).
+const OTHER_KIND: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBM17nsFIPlvPkzQRchqjqEZmAR+QL0vRZAE4TMX5zK/fFG2F5KPz1v8RkvFIVnZroyKc061p32feKln9WG20iU0=";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_a_key_leaves_the_lines_around_a_comment_alone() {
+    let (tp, _) = start(Role::Target).await;
+    let dir = tempfile::tempdir().unwrap();
+    let kh = dir.path().join("known_hosts");
+    std::fs::write(&kh, "# work servers\n# checked by hand\n").unwrap();
+    for other in 1..=3 {
+        trust(&kh, other, &host_key().public_key().clone());
+    }
+    trust(&kh, tp, &host_key().public_key().clone());
+    let m = Mock::host(HostKeyDecision::ReplaceAndSave);
+
+    connect_chain_with(&[hop(TARGET_USER, tp)], &opts(&kh, HostKeyPolicy::Ask), dyn_p(&m)).await.unwrap();
+
+    // Two comments, three other hosts, then the stale line: the sixth of the file.
+    assert!(matches!(m.host_queries.lock().unwrap()[0].kind, HostKeyKind::Changed { line: 6 }));
+    let text = std::fs::read_to_string(&kh).unwrap();
+    assert!(text.starts_with("# work servers\n# checked by hand\n"), "{text}");
+    for other in 1..=3 {
+        assert!(text.contains(&format!("[127.0.0.1]:{other} ")), "host {other} was dropped:\n{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_of_another_kind_than_the_one_on_record_is_a_changed_key() {
+    for policy in [HostKeyPolicy::AcceptNew, HostKeyPolicy::Ask] {
+        let (tp, _) = start(Role::Target).await;
+        let dir = tempfile::tempdir().unwrap();
+        let kh = dir.path().join("known_hosts");
+        std::fs::write(&kh, format!("[127.0.0.1]:{tp} {OTHER_KIND}\n")).unwrap();
+        let m = Mock::host(HostKeyDecision::AcceptOnce);
+        let err = connect_chain_with(&[hop(TARGET_USER, tp)], &opts(&kh, policy), dyn_p(&m)).await.err().unwrap();
+        assert!(matches!(err, SshError::HostKeyChanged { .. }), "{policy:?}: {err}");
+        assert_eq!(std::fs::read_to_string(&kh).unwrap().lines().count(), 1, "{policy:?}: nothing may be learned");
+    }
+}
+
 async fn otp_target() -> (u16, tempfile::TempDir, std::path::PathBuf) {
     let (port, key) = start(Role::Otp).await;
     let dir = tempfile::tempdir().unwrap();

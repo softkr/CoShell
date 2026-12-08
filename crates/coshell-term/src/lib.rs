@@ -56,6 +56,10 @@ pub enum TermEvent {
 pub trait Transport: Send + Sync + 'static {
     fn write(&self, bytes: &[u8]);
     fn resize(&self, size: GridSize);
+    /// End the shell and let its reader see EOF. Called when the session is dropped: the
+    /// terminal holds the transport (for its replies) and the reader thread holds the terminal,
+    /// so nothing would let go by itself.
+    fn close(&self) {}
 }
 
 /// Bridges alacritty's events to the UI channel and transport.
@@ -213,6 +217,12 @@ pub struct Session {
     events: Option<UnboundedReceiver<TermEvent>>,
     dirty: Arc<AtomicBool>,
     size: GridSize,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.transport.close();
+    }
 }
 
 impl Session {
