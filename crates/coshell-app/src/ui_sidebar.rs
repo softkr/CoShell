@@ -106,7 +106,7 @@ pub fn dock_server_id(tab: crate::app::TabId) -> String {
     format!("dock-server-{tab}")
 }
 
-/// The dock down the left edge: the servers, the conversation, the search, then a button for
+/// The dock down the left edge: the servers, the conversation, then a button for
 /// each connected server (its files), and the settings at the foot.
 pub fn dock(app: &CoShell) -> El<'_> {
     let panel = |tab: SidebarTab| if app.settings.sidebar_open && app.sidebar_tab == tab { Lit::Panel } else { Lit::Off };
@@ -114,7 +114,6 @@ pub fn dock(app: &CoShell) -> El<'_> {
     let top = column![
         dock_item(&crate::icons::DOCK_TERMINAL, tr("서버"), panel(SidebarTab::Servers), Message::DockTab(SidebarTab::Servers)),
         dock_item(&crate::icons::CHAT, tr("AI 대화 (⌘L)"), chat, Message::AiToggle),
-        dock_item(&SEARCH, tr("서버 검색 · 명령 (⌘K)"), Lit::Off, Message::OpenPalette),
     ]
     .spacing(8);
     // Each connected server, by what it runs: its files in the side panel.
@@ -279,6 +278,15 @@ fn env_groups() -> [(Env, &'static str, Color); 4] {
         (Env::Dev, tr("개발"), theme::OK),
         (Env::None, tr("기타"), theme::TEXT_2),
     ]
+}
+
+/// Whether `tab`'s load is on screen as rings on its row in the server list, so the status bar
+/// need not repeat it: the list is open, unfiltered, and the row's group is not folded.
+pub(crate) fn shows_load(app: &CoShell, tab: &crate::app::Tab) -> bool {
+    let listed = app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Servers && app.host_filter.trim().is_empty();
+    let Some(alias) = tab.alias.as_deref().filter(|a| listed && app.hosts.iter().any(|e| e.alias == *a)) else { return false };
+    let env = app.env_of(alias);
+    env_groups().into_iter().any(|(e, label, _)| e == env && !app.collapsed_groups.iter().any(|k| k == label))
 }
 
 /// Hosts grouped by environment; a row opens the server (or switches to its open tab).

@@ -519,6 +519,8 @@ pub struct CoShell {
     glance_step: usize,
     /// Seconds into the chat's fold cycle ([`crate::ui_status`]), and when it began / last moved.
     pub fold: f32,
+    /// When the shell was last typed to: the prompt dock's caret stays lit for a moment after.
+    pub typed_at: std::time::Instant,
     fold_clock: Option<(std::time::Instant, std::time::Instant)>,
     /// When a scroll area last moved, while its scrollbar is showing.
     scrolled_at: Option<std::time::Instant>,
@@ -669,6 +671,8 @@ pub enum Message {
     /// The AI face shuts its eyes, then opens them again.
     FaceBlink,
     FaceBlinkEnd,
+    /// The prompt dock's caret turns on or off (only a redraw).
+    CaretBlink,
     /// The working AI face looks the next way.
     FaceGlance,
     /// Next frame of the chat's folding status mark.
@@ -1005,6 +1009,7 @@ impl CoShell {
             face: crate::ui::Face::STILL,
             glance_step: 0,
             fold: 0.0,
+            typed_at: std::time::Instant::now(),
             fold_clock: None,
             scrolled_at: None,
             wave: 0.0,
@@ -2035,7 +2040,11 @@ impl CoShell {
                 }
                 Task::none()
             }
-            Message::Input(id, bytes) => self.terminal_input(id, bytes),
+            Message::Input(id, bytes) => {
+                self.typed_at = std::time::Instant::now();
+                self.terminal_input(id, bytes)
+            }
+            Message::CaretBlink => Task::none(),
             Message::Resize(id, size) => {
                 if let Some(Tab { phase: Phase::Live(s), .. }) = self.tab_mut(id) {
                     s.resize(size);
@@ -3783,6 +3792,12 @@ impl CoShell {
         } else {
             Subscription::none()
         };
+        // The caret blinks while the keyboard is the shell's.
+        let caret = if !self.host_view && self.active_tab().is_some_and(|t| self.terminal_active(t) && self.ask.is_none() && self.run_input.is_none()) {
+            iced::time::every(crate::ui_term::CARET_BLINK).map(|_| Message::CaretBlink)
+        } else {
+            Subscription::none()
+        };
         let glance = if self.tabs.iter().any(|t| t.chat.is_streaming()) {
             iced::time::every(GLANCE_EVERY).map(|_| Message::FaceGlance)
         } else {
@@ -3843,7 +3858,7 @@ impl CoShell {
             Some(_) => iced::time::every(SCROLLBAR_TICK).map(|_| Message::ScrollbarTick),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, blink, glance, fold, transfers, edits, follow, scrollbar, branch, wave, starting, motion])
+        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, blink, caret, glance, fold, transfers, edits, follow, scrollbar, branch, wave, starting, motion])
     }
 }
 

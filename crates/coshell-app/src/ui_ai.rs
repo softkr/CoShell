@@ -14,7 +14,7 @@ use crate::assist::{self, Agent, Risk, Segment};
 use crate::theme::{self, alpha};
 use crate::icons::{CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, COPY, PAPERCLIP, PENCIL, PLUS, X};
 use crate::selectable::Selectable;
-use crate::ui::{Btn, El, SEMIBOLD, btn, icon_btn, input_style, mono, muted, tip};
+use crate::ui::{Btn, El, SEMIBOLD, btn, input_style, mono, muted, tip};
 
 /// The first code block's run button (tests click it by this id).
 pub const RUN_BTN: &str = "ai-run";
@@ -66,29 +66,51 @@ pub fn target_label(tab: &Tab) -> String {
 }
 
 /// The profile in use, as a small badge that opens the list of profiles.
-fn profile_pick(app: &CoShell) -> El<'_> {
+pub(crate) fn profile_pick(app: &CoShell) -> El<'_> {
     let ai = &app.ai;
     let active = ai.active();
     let choices: Vec<ProfileChoice> =
         ai.store.profiles.iter().map(|p| ProfileChoice { id: p.id.clone(), name: p.name.clone() }).collect();
     let selected = choices.iter().find(|c| c.id == active.id).cloned();
-    let profile = pick_list(choices, selected, |c: ProfileChoice| Message::AiProfile(c.id))
-        .text_size(11.0)
-        .font(crate::fonts::MONO)
-        .padding([2, 8])
+    let label = selected.as_ref().map_or_else(String::new, |c| c.name.clone());
+    let picker = pick_list(choices, selected, |c: ProfileChoice| Message::AiProfile(c.id))
+        .text_size(PICK_TEXT)
+        .padding(PICK_PAD)
         .handle(pick_list::Handle::None)
-        .style(|_, st| pick_list::Style {
-            text_color: theme::TEXT_2,
-            placeholder_color: theme::TEXT_3,
-            handle_color: theme::TEXT_2,
-            background: Background::Color(if matches!(st, pick_list::Status::Hovered | pick_list::Status::Opened { .. }) { theme::BG_3 } else { theme::BG_2 }),
-            border: Border { color: theme::LINE, width: 1.0, radius: crate::ui::R_PILL.into() },
-        })
+        .style(|_, st| pick_chip_style(st))
         .menu_style(crate::ui::menu_style);
-    tip(profile, tf("모델: {0}", &[&active.model]), iced::widget::tooltip::Position::Top)
+    pick_chip(picker, label, theme::SLATE_300)
 }
 
-/// The mode picker in the question dock's tools, found on screen by tests.
+/// The status bar's pickers' text and room around it.
+const PICK_TEXT: f32 = 11.0;
+const PICK_PAD: [u16; 2] = [1, 4];
+
+/// A picker that reads like the status bar's other figures: plain text, a faint ground only
+/// under the pointer. Its own text is not drawn (room is kept in it for a handle that is not
+/// there); the choice is drawn over it.
+fn pick_chip_style(st: pick_list::Status) -> pick_list::Style {
+    let lit = matches!(st, pick_list::Status::Hovered | pick_list::Status::Opened { .. });
+    pick_list::Style {
+        text_color: Color::TRANSPARENT,
+        placeholder_color: Color::TRANSPARENT,
+        handle_color: Color::TRANSPARENT,
+        background: Background::Color(if lit { alpha(Color::WHITE, 0.07) } else { Color::TRANSPARENT }),
+        border: Border { radius: 4.0.into(), ..Default::default() },
+    }
+}
+
+/// The choice, centred over its picker. Text takes no clicks, so they reach the picker under it.
+/// The picker with its choice drawn over it, in the status bar's figures' type.
+fn pick_chip<'a>(picker: impl Into<El<'a>>, value: String, ink: Color) -> El<'a> {
+    let face = container(text(value).size(PICK_TEXT).color(ink).wrapping(iced::widget::text::Wrapping::None))
+        .padding(Padding::ZERO.left(f32::from(PICK_PAD[1])))
+        .align_left(Length::Fill)
+        .center_y(Length::Fill);
+    iced::widget::stack![picker.into(), face].into()
+}
+
+/// The mode picker, found on screen by tests.
 pub const MODE_PICK: &str = "ai-mode";
 
 /// The modes on offer, on any server.
@@ -106,47 +128,48 @@ impl std::fmt::Display for Agent {
     }
 }
 
-/// The question dock's tools, under it: what the assistant may read
-/// (the terminal itself, an attached piece of output) and which profile answers.
-pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> El<'a> {
+/// How much the assistant may do by itself in `tab`, as a small badge that opens the choices.
+pub(crate) fn mode_pick<'a>(app: &CoShell, tab: &Tab) -> El<'a> {
     let id = tab.id;
     // How much the assistant may do by itself here: nothing, all but destructive commands, or (this tab only) everything.
     let mode = app.agent_mode(tab);
     let full = mode == Agent::Full;
     let picker = pick_list(agent_choices(), Some(mode), move |m: Agent| Message::AiMode(id, m))
-        .text_size(11.0)
-        .padding([2, 8])
+        .text_size(PICK_TEXT)
+        .padding(PICK_PAD)
         .handle(pick_list::Handle::None)
-        .style(move |_, st| pick_list::Style {
-            text_color: if full { theme::WARN } else { theme::TEXT_2 },
-            placeholder_color: theme::TEXT_3,
-            handle_color: theme::TEXT_2,
-            background: Background::Color(if matches!(st, pick_list::Status::Hovered | pick_list::Status::Opened { .. }) { theme::BG_3 } else { theme::BG_2 }),
-            border: Border { color: if full { alpha(theme::WARN, 0.6) } else { theme::LINE }, width: 1.0, radius: crate::ui::R_PILL.into() },
-        })
+        .style(|_, st| pick_chip_style(st))
         .menu_style(crate::ui::menu_style);
-    // A guarded production server keeps changes for ▶ in auto too.
-    let hint = match (mode, tab.env == crate::hosts::Env::Prod && app.prod_guard) {
-        (Agent::Manual, _) => tr("AI는 명령을 제안만 합니다 (실행은 ▶로 직접, 결과는 AI가 이어서 읽습니다)"),
-        (Agent::Auto, true) => tr("AI가 조회 명령을 직접 실행하고 이어서 진행합니다 (운영 잠금: 변경·위험 명령은 ▶로 직접)"),
-        (Agent::Auto, false) => tr("AI가 위험 명령을 뺀 모든 명령을 직접 실행하고 이어서 진행합니다 (위험 명령은 ▶로 직접)"),
-        (Agent::Full, _) => tr("AI가 변경·삭제 명령까지 스스로 실행합니다 (이 탭만)"),
-    };
-    let mut tools = row![container(tip(picker, hint, iced::widget::tooltip::Position::Top)).id(iced::widget::Id::new(MODE_PICK))].spacing(8).align_y(Alignment::Center);
-    tools = tools.push(match &tab.chat.attachment {
-        Some(a) => {
-            let masked = if a.secrets > 0 { tf(" · 마스킹 {0}", &[&a.secrets]) } else { String::new() };
+    container(pick_chip(picker, mode.to_string(), if full { theme::WARN } else { theme::SLATE_300 })).id(iced::widget::Id::new(MODE_PICK)).into()
+}
+
+/// The question dock's tools, under it, when there are any: an attached piece of output, and
+/// the mode and the profile while the status bar (their place) is hidden.
+pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
+    let id = tab.id;
+    let pickers = !app.settings.statusbar_open;
+    if !pickers && tab.chat.attachment.is_none() {
+        return None;
+    }
+    let mut tools = row![].spacing(8).align_y(Alignment::Center);
+    if pickers {
+        tools = tools.push(mode_pick(app, tab));
+    }
+    // What is attached (from ⌘K, or a block's own button), and a way to take it off.
+    if let Some(a) = &tab.chat.attachment {
+        let masked = if a.secrets > 0 { tf(" · 마스킹 {0}", &[&a.secrets]) } else { String::new() };
+        tools = tools.push(
             row![
                 chip(format!("{}{masked}", a.label)),
                 button(crate::icons::tinted(&X, 11.0, theme::TEXT_3)).padding(3).style(crate::ui::btn_style(Btn::Ghost)).on_press(Message::AiDetach(id)),
             ]
-            .align_y(Alignment::Center)
-            .into()
-        }
-        None => icon_btn(&PAPERCLIP, tr("터미널 출력을 AI 질문에 첨부"), Btn::Ghost, Some(Message::AiAttach(id))),
-    });
-    tools = tools.push(Space::new().width(Length::Fill)).push(profile_pick(app));
-    container(tools).padding(Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 14.0 }).into()
+            .align_y(Alignment::Center),
+        );
+    }
+    if pickers {
+        tools = tools.push(Space::new().width(Length::Fill)).push(profile_pick(app));
+    }
+    Some(container(tools).padding(Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 14.0 }).into())
 }
 
 
@@ -219,7 +242,9 @@ fn reply_pieces<'a>(tab: &'a Tab, index: usize, t: &'a Turn, working: Option<f32
     if t.stopped {
         out.push((at, said_piece(muted(tr("응답을 중지했습니다")))));
     }
-    if let Some(fold) = working {
+    // A running command whose block is on screen says so itself.
+    let block_says = t.execs.iter().any(|e| e.state == ExecState::Running && e.seq.is_some_and(visible));
+    if let Some(fold) = working.filter(|_| !block_says) {
         out.push((at, said_piece(working_label(t, fold))));
     }
 }
@@ -527,8 +552,8 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
         ExecState::Done { output, .. } if output.trim().is_empty() => tr("(출력 없음)").to_string(),
         ExecState::Done { output, .. } => output.trim_end().to_string(),
         ExecState::Failed(err) => err.clone(),
-        ExecState::Running => tr("실행 중…").to_string(),
-        ExecState::Typed => tr("터미널에 입력함").to_string(),
+        // Nothing out yet: the head already says where it stands.
+        ExecState::Running | ExecState::Typed => String::new(),
     };
     let lines = out_text.lines().count();
     let more = lines > OUT_PREVIEW;
@@ -548,7 +573,11 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
         }));
     }
     let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill);
-    crate::ui::gutter_row(Space::new(), alpha(theme::ACCENT, 0.8), column![head, input, output].spacing(6))
+    let mut col = column![head, input].spacing(6);
+    if !matches!(e.state, ExecState::Running | ExecState::Typed) {
+        col = col.push(output);
+    }
+    crate::ui::gutter_row(Space::new(), alpha(theme::ACCENT, 0.8), col)
 }
 
 /// The IN / OUT labels' column, and how many lines of output show before it is opened.

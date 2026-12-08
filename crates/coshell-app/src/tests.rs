@@ -1585,7 +1585,6 @@ fn chat_opens_and_closes_with_its_shortcut_and_tabs_stay_compact() {
     {
         let mut ui = simulator(ui::view(&app));
         ui.find("터미널 출력은 직접 첨부할 때만 전송됩니다").expect("chat shown");
-        ui.find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("its tools");
     }
     let _ = app.update(Message::AiToggle);
     assert!(app.ask.is_none());
@@ -2419,8 +2418,10 @@ fn design_sample_screen() {
     load_fonts();
     let settings = iced::Settings { default_font: crate::fonts::SANS, ..Default::default() };
     let mut ui = iced_test::Simulator::with_size(settings, (1440.0, 900.0), ui::view(&app));
-    // The cards say where a command ran with a folder chip; who is in the status bar.
-    for t in ["ops@app-01 (192.168.10.42)", "df -h /var", "06:34:12", "SSH 연결됨", "지연시간", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
+    // The cards say where a command ran with a folder chip; who is in the status bar. The
+    // latency is on the server's row in the sidebar, so the status bar does not repeat it.
+    assert!(ui.find("지연시간").is_err());
+    for t in ["ops@app-01 (192.168.10.42)", "df -h /var", "06:34:12", "SSH 연결됨", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
@@ -2770,7 +2771,7 @@ fn dock_opens_panels_and_closes_the_one_showing() {
         if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
             let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join(name));
         }
-        ui.find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).map(|t| t.bounds().x).ok()
+        ui.find(iced::widget::Id::new(crate::ui_term::ASK_ACTION)).map(|t| t.bounds().x).ok()
     };
     let (pouring, nearly, settled) = (width_at(&mut app, 0.3, "chat-intro-pour"), width_at(&mut app, 0.75, "chat-intro-nearly"), width_at(&mut app, 1.0, "chat-intro-done"));
     assert_eq!(pouring, settled, "what is said is laid out once: nothing re-wraps while the sheet opens");
@@ -3116,6 +3117,21 @@ fn the_stop_button_stays_when_the_question_dock_is_closed() {
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
     let _ = app.update(Message::AskCancel);
     assert!(app.ask.is_none() && chat_of(&app, id).is_streaming(), "Esc closes the dock, the assistant goes on");
+    // Its command runs: the program dock's one stop button stops the assistant too, and the
+    // strip does not say it a second time.
+    let mut ui = simulator(ui::view(&app));
+    assert!(ui.find(iced::widget::Id::new(crate::ui_term::AI_STOP)).is_err(), "one stop button, not two");
+    ui.click(iced::widget::Id::new(crate::ui_term::RUN_ACTION)).expect("stop is within reach");
+    assert!(ui.into_messages().any(|m| matches!(m, Message::AiStop(t) if t == id)));
+    // A line is being typed for the program and the dock's button sends it: the strip is back.
+    let _ = app.update(Message::RunInput("y".into()));
+    simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_term::AI_STOP)).expect("stop is still within reach");
+    let _ = app.update(Message::RunInput(String::new()));
+    // A reply is coming and nothing runs: the dock has no stop, the strip has.
+    let _ = app.update(Message::AiStop(id));
+    let tab = tab_mut(&mut app, id);
+    tab.chat.turns.push(turn(Role::Assistant, ""));
+    tab.chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
     let mut ui = simulator(ui::view(&app));
     ui.click(iced::widget::Id::new(crate::ui_term::AI_STOP)).expect("stop is within reach");
     assert!(ui.into_messages().any(|m| matches!(m, Message::AiStop(t) if t == id)));
@@ -3162,10 +3178,17 @@ fn full_allow_needs_a_confirmation_and_stays_on_its_tab() {
     assert!(!tab_mut(&mut app, c).full_allow, "a new tab starts without it");
     // It is not a setting: nothing of it is written to the settings file.
     assert!(!toml::to_string_pretty(&app.settings).unwrap().contains("full"));
-    // On, it shows over the dock even with the question dock closed.
+    // On, the status bar's mode picker says so. With the status bar hidden, a warning shows
+    // over the dock while the assistant works, even with the question dock closed.
     let _ = app.update(Message::Activate(a));
     assert!(app.ask.is_none());
-    simulator(ui::view(&app)).find("완전 허용").expect("a standing warning");
+    simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode, in the status bar");
+    app.settings.statusbar_open = false;
+    assert!(simulator(ui::view(&app)).find("완전 허용").is_err(), "nothing to warn of while the assistant is idle");
+    let tab = tab_mut(&mut app, a);
+    tab.chat.turns.push(turn(Role::Assistant, ""));
+    tab.chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
+    simulator(ui::view(&app)).find("완전 허용").expect("the warning while it works");
 }
 
 #[test]
@@ -3260,9 +3283,13 @@ fn an_unreadable_result_tells_the_model_not_to_run_it_again() {
 }
 
 #[test]
-fn the_mode_picker_is_in_the_question_dock_with_all_three_modes() {
+fn the_mode_picker_is_in_the_status_bar_with_all_three_modes() {
     let mut app = app();
     let _id = quiet_tab(&mut app);
+    simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode picker, without asking");
+    // No status bar: it is under the question dock.
+    app.settings.statusbar_open = false;
+    assert!(simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).is_err());
     let _ = app.update(Message::AiToggle);
     simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode picker");
     assert_eq!(crate::ui_ai::agent_choices(), [Agent::Manual, Agent::Auto, Agent::Full]);
@@ -3359,7 +3386,10 @@ fn a_server_marked_production_keeps_full_allow() {
     let id = quiet_tab(&mut app);
     tab_mut(&mut app, id).full_allow = true;
     tab_mut(&mut app, id).env = Env::Prod;
-    simulator(ui::view(&app)).find("완전 허용").expect("the standing warning");
+    app.settings.statusbar_open = false;
+    tab_mut(&mut app, id).chat.turns.push(turn(Role::Assistant, ""));
+    tab_mut(&mut app, id).chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
+    simulator(ui::view(&app)).find("완전 허용").expect("the warning while it works");
     let tab = app.tabs.iter().find(|t| t.id == id).unwrap();
     assert_eq!(app.agent_mode(tab), Agent::Full);
 }

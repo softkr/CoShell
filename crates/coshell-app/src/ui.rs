@@ -804,9 +804,8 @@ fn status_bar(app: &CoShell) -> El<'_> {
             // The dot carries the state's colour; the words stay quiet unless something is wrong.
             let words = if color == theme::OK { theme::TEXT_2 } else { color };
             left.push(row![dot(color, 7.0), text(state).size(11).font(MEDIUM).color(words)].spacing(6).align_y(Alignment::Center).into());
-            if t.is_local() {
-                left.push(small(format!("{}@{} (localhost)", crate::login_user(), coshell_term::local_shell_name()), theme::SLATE_300));
-            } else {
+            // A local shell is said by "로컬 셸" already; a server says whom and where.
+            if !t.is_local() {
                 left.push(small(target_line(t), theme::SLATE_300));
                 // Jump hosts and tunnels are details: shown only when there are some.
                 if t.route.len() > 1 {
@@ -827,7 +826,14 @@ fn status_bar(app: &CoShell) -> El<'_> {
                     left.push(small(tf("파일 전송 중 {0}", &[&t.files.running()]), theme::ACCENT_TX));
                 }
             }
-            if !t.is_local() {
+            // What the assistant may do here and which profile answers, first on the right.
+            if matches!(t.phase, Phase::Live(_)) && !t.exited {
+                right.push(crate::ui_ai::mode_pick(app, t));
+                right.push(crate::ui_ai::profile_pick(app));
+            }
+            // Rings on the server's row in the sidebar already give its load and its latency.
+            let in_sidebar = crate::ui_sidebar::shows_load(app, t);
+            if !t.is_local() && !(in_sidebar && t.stats.as_ref().is_some_and(|s| s.latency_ms.is_some())) {
                 let ms = t.stats.as_ref().and_then(|s| s.latency_ms).map(|ms| format!("{ms}ms")).unwrap_or_else(|| {
                     let total: std::time::Duration = t.steps.iter().filter_map(|s| if let Step::Done(d) = s { Some(*d) } else { None }).sum();
                     format!("{}ms", total.as_millis())
@@ -835,7 +841,7 @@ fn status_bar(app: &CoShell) -> El<'_> {
                 right.push(row![small(tr("지연시간").into(), theme::TEXT_3), text(ms).size(11).font(crate::fonts::MONO).color(theme::SLATE_300)].spacing(5).align_y(Alignment::Center).into());
             }
             // The session's load, wherever the sidebar is: the latest CPU, memory and disk.
-            if let Some(st) = t.stats.as_ref().filter(|_| matches!(t.phase, Phase::Live(_)) && !t.exited) {
+            if let Some(st) = t.stats.as_ref().filter(|_| matches!(t.phase, Phase::Live(_)) && !t.exited && !in_sidebar) {
                 let mount = if st.disk_mount.is_empty() { "/" } else { st.disk_mount.as_str() };
                 for (label, v) in [("CPU".to_string(), st.cpu), ("MEM".to_string(), st.mem), (format!("DISK {mount}"), st.disk)] {
                     right.push(load_figure(label, v));
@@ -905,7 +911,7 @@ fn body(app: &CoShell) -> El<'_> {
             match crate::ui_term::talk_only(app, tab) {
                 Some(talk) => layers.push(talk),
                 // No dock here: what the assistant is doing (and its stop button) floats at the bottom.
-                None => layers.extend(crate::ui_term::ai_strip(app, tab).map(|s| container(s).align_bottom(Length::Fill).padding(Padding { bottom: 12.0, ..Padding::ZERO }).into())),
+                None => layers.extend(crate::ui_term::ai_strip(app, tab, false).map(|s| container(s).align_bottom(Length::Fill).padding(Padding { bottom: 12.0, ..Padding::ZERO }).into())),
             }
             if tab.exited {
                 layers.push(exited_banner(tab));

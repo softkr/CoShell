@@ -20,7 +20,7 @@ use crate::ui::{El, kbd, mono};
 
 const TEXT: f32 = 13.0;
 /// The composer dock.
-const R_DOCK: f32 = 16.0;
+const R_DOCK: f32 = crate::ui::R_CONTROL;
 /// Output line height (the design's `leading-6`).
 const OUTPUT_LINE_H: f32 = 24.0;
 /// The IN / OUT labels' column on a command the assistant ran.
@@ -367,6 +367,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     }
     // One button, as in the question dock: with nothing typed it sends Ctrl+C to the program
     // (wherever the keyboard is); with a line typed it sends the line. Same square either way.
+    // A command the assistant typed is stopped along with the assistant: the one stop there is.
     let square = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, ink: Color, fill: Color| {
         button(container(crate::icons::tinted(icon, size, ink)).center(SEND_D)).padding(0).style(move |_, st| button::Style {
             background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { alpha(fill, 0.8) } else { fill })),
@@ -375,7 +376,8 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
         })
     };
     let (act, says): (iced::widget::Button<'a, Message>, &str) = if value.is_empty() {
-        (square(&STOP, 22.0, Color::WHITE, theme::ERR).on_press(Message::Input(tab.id, b"\x03".to_vec())), tr("중단 · Ctrl+C"))
+        let stop = if tab.chat.running_exec() { Message::AiStop(tab.id) } else { Message::Input(tab.id, b"\x03".to_vec()) };
+        (square(&STOP, 22.0, Color::WHITE, theme::ERR).on_press(stop), tr("중단 · Ctrl+C"))
     } else {
         (square(&ARROW_UP, 14.0, theme::BG_0, Color::WHITE).on_press(Message::RunSubmit), tr("보내기"))
     };
@@ -391,6 +393,15 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
             ..Default::default()
         })
         .into()
+}
+
+/// How long the prompt dock's caret is on, then off.
+pub const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(530);
+
+/// Whether the caret is on, `since` the last keystroke: on first, then every other half-period.
+/// Tests always see it on, so snapshots do not depend on the clock.
+fn caret_lit(since: std::time::Duration) -> bool {
+    cfg!(test) || (since.as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2)
 }
 
 /// The prompt waiting for input: what is typed, the caret, and an inline suggestion.
@@ -414,7 +425,10 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     } else {
         r = r.push(prompt_segments(tab, p)).push(mono(p.sym.clone(), TEXT, theme::TEXT_2));
     }
-    let caret = || -> El<'a> { container(Space::new()).width(2).height(16).style(crate::ui::fill(theme::ACCENT_TX)).into() };
+    // Blinking while the keyboard is the shell's; lit while typing, and steady otherwise.
+    let lit = !app.terminal_active(tab) || caret_lit(app.typed_at.elapsed());
+    let ink = if lit { theme::ACCENT_TX } else { Color::TRANSPARENT };
+    let caret = || -> El<'a> { container(Space::new()).width(2).height(16).style(crate::ui::fill(ink)).into() };
     let chars: Vec<char> = typed.chars().collect();
     let split = chars.len().saturating_sub(caret_tail);
     let before: String = chars[..split].iter().collect();
@@ -435,13 +449,6 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     if ghost.is_some() {
         r = r.push(kbd("Tab ⇥"));
     }
-    // The conversation (⌘L, or `#`), for the mouse.
-    let chat = button(container(crate::icons::tinted(&crate::icons::CHAT, 16.0, theme::TEXT_2)).center(28)).padding(0).on_press(Message::AiToggle).style(|_, st| button::Style {
-        background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::BG_3)),
-        border: Border { radius: 10.0.into(), ..Default::default() },
-        ..Default::default()
-    });
-    r = r.push(crate::ui::tip(chat, tr("AI 대화 (⌘L)"), iced::widget::tooltip::Position::Top));
     // Return: Enter to the shell.
     let send = send_button().on_press(Message::Input(tab.id, b"\r".to_vec()));
     r = r.push(send);
@@ -577,22 +584,26 @@ pub fn talk_only<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
     let body = crate::ui::scroll(container(col).padding(Padding { top: 24.0, right: 28.0, bottom: 0.0, left: STREAM_PAD_L }).width(Length::Fill)).anchor_bottom().height(Length::Fill).width(Length::Fill);
     let body = iced::widget::stack![margin_line(), body];
     let dock = container(ask_dock(app, tab, q)).padding(DOCK_PAD).id(iced::widget::Id::new(DOCK));
-    Some(iced::widget::opaque(container(column![body].extend(ai_strip(app, tab)).push(dock)).width(Length::Fill).height(Length::Fill).style(crate::ui::fill(theme::BG_0))))
+    Some(iced::widget::opaque(container(column![body].extend(ai_strip(app, tab, true)).push(dock)).width(Length::Fill).height(Length::Fill).style(crate::ui::fill(theme::BG_0))))
 }
 
 /// The stop button on the strip over the dock, found on screen by tests.
 pub const AI_STOP: &str = "ai-stop";
 
-/// A line over the dock that does not depend on the question dock being open: what the
-/// assistant is doing, with a stop button, and a warning while full allow is on for this tab
-/// (a click turns it off).
-pub fn ai_strip<'a>(app: &CoShell, tab: &Tab) -> Option<El<'a>> {
+/// A line over the dock that does not depend on the question dock being open: a stop button
+/// while the assistant works, and with it a warning when full allow is on for this tab (a click
+/// turns it off). `docked`: the dock and the stream are drawn with it, so what the assistant is
+/// doing is already said in the stream, and while the dock is the program's and shows its stop
+/// button that does what this one would.
+pub fn ai_strip<'a>(app: &CoShell, tab: &Tab, docked: bool) -> Option<El<'a>> {
     let asking = app.ask.as_ref().is_some_and(|(id, _)| *id == tab.id);
     // The question dock has its own stop button, unless a running command has taken the dock.
-    let tools_shown = asking && !app.program_has_dock(tab);
-    let working = crate::ui_ai::working_now(tab, app.fold).filter(|_| !tools_shown);
-    // What applies, not the flag; and not twice: the dock's tools already say it.
-    let full = app.agent_mode(tab) == crate::assist::Agent::Full && !tools_shown;
+    let ask_dock = asking && !app.program_has_dock(tab);
+    let dock_stops = docked && app.program_has_dock(tab) && !app.run_input.as_ref().is_some_and(|(id, t)| *id == tab.id && !t.is_empty());
+    let working = crate::ui_ai::working_now(tab, app.fold).filter(|_| !ask_dock && !dock_stops);
+    // What applies, not the flag; only while it matters (the assistant is at work); and not
+    // twice: the mode picker (in the status bar, or under the question dock without one) says it.
+    let full = app.agent_mode(tab) == crate::assist::Agent::Full && !(app.settings.statusbar_open || ask_dock) && tab.chat.is_streaming();
     if working.is_none() && !full {
         return None;
     }
@@ -603,7 +614,10 @@ pub fn ai_strip<'a>(app: &CoShell, tab: &Tab) -> Option<El<'a>> {
     }
     if let Some(doing) = working {
         let stop = button(text(tr("중지")).size(11).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiStop(tab.id)).style(crate::ui::tint_style(theme::ERR_TX, true));
-        r = r.push(doing).push(container(stop).id(iced::widget::Id::new(AI_STOP)));
+        if !docked {
+            r = r.push(doing);
+        }
+        r = r.push(container(stop).id(iced::widget::Id::new(AI_STOP)));
     }
     Some(container(r).padding(Padding { top: 4.0, right: DOCK_PAD.right + 4.0, bottom: 0.0, left: DOCK_PAD.left }).into())
 }
@@ -621,7 +635,7 @@ fn welcome_card<'a>(tab: &'a Tab) -> El<'a> {
 
 /// The question dock with its tools under it: what the assistant may do, an attachment, the profile.
 fn ask_dock<'a>(app: &'a CoShell, tab: &'a Tab, q: &'a str) -> El<'a> {
-    column![ask_row(app, tab, q), crate::ui_ai::dock_tools(app, tab)].into()
+    column![ask_row(app, tab, q)].extend(crate::ui_ai::dock_tools(app, tab)).into()
 }
 
 pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
@@ -707,7 +721,7 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
         layers = layers.push(search_strip(query, shown, screen.blocks.len()));
     }
     layers = layers.push(body);
-    layers = layers.extend(ai_strip(app, tab));
+    layers = layers.extend(ai_strip(app, tab, true));
     if let Some(d) = dock {
         layers = layers.push(d);
     }
