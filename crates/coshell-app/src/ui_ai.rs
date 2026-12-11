@@ -9,8 +9,9 @@ use iced::widget::{Space, button, column, container, pick_list, row, span, text,
 use iced::{Alignment, Background, Border, Color, Font, Length, Padding};
 
 use crate::ai::{Exec, ExecState, Settings, Turn};
-use crate::app::{CoShell, Message, Phase, Tab, TabId};
+use crate::app::{AiPick, CoShell, Message, Phase, Tab, TabId};
 use crate::assist::{self, Agent, Risk, Segment};
+use crate::context_menu::ContextMenu;
 use crate::theme::{self, alpha};
 use crate::icons::{CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, COPY, PAPERCLIP, PENCIL, PLUS, X};
 use crate::selectable::Selectable;
@@ -25,17 +26,6 @@ const AI_LABEL_W: f32 = 70.0;
 const ADV_EDITOR_H: f32 = 64.0;
 /// Output of a command the assistant ran scrolls beyond this.
 const EXEC_OUTPUT_MAX_H: f32 = 240.0;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ProfileChoice {
-    id: String,
-    name: String,
-}
-impl std::fmt::Display for ProfileChoice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.name)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FormatChoice(Format);
@@ -69,40 +59,92 @@ pub fn target_label(tab: &Tab) -> String {
 pub(crate) fn profile_pick(app: &CoShell) -> El<'_> {
     let ai = &app.ai;
     let active = ai.active();
-    let choices: Vec<ProfileChoice> =
-        ai.store.profiles.iter().map(|p| ProfileChoice { id: p.id.clone(), name: p.name.clone() }).collect();
-    let selected = choices.iter().find(|c| c.id == active.id).cloned();
-    let label = selected.as_ref().map_or_else(String::new, |c| c.name.clone());
-    let picker = pick_list(choices, selected, |c: ProfileChoice| Message::AiProfile(c.id))
-        .text_size(PICK_TEXT)
-        .padding(PICK_PAD)
-        .handle(pick_list::Handle::None)
-        .style(|_, st| pick_chip_style(st))
-        .menu_style(crate::ui::menu_style);
-    pick_chip(picker, label, theme::SLATE_300)
+    let open = app.pick_menu == Some(AiPick::Profile);
+    let mut rows: Vec<El<'_>> = ai
+        .store
+        .profiles
+        .iter()
+        .map(|p| pick_row(p.name.clone(), Some(p.model.clone()), theme::TEXT, p.id == active.id, Message::AiProfile(p.id.clone())))
+        .collect();
+    rows.push(pick_rule());
+    rows.push(pick_row(tr("AI 설정").into(), None, theme::TEXT_2, false, Message::AiSettingsOpen));
+    let chip = pick_chip(active.name.clone(), theme::SLATE_300, open, AiPick::Profile);
+    ContextMenu::new(chip, Message::AiPickMenu(Some(AiPick::Profile)), Message::AiPickMenu(None))
+        .menu(open.then(|| pick_menu(rows)))
+        .drop_down()
+        .into()
 }
 
 /// The status bar's pickers' text and room around it.
 const PICK_TEXT: f32 = 11.0;
-const PICK_PAD: [u16; 2] = [1, 4];
+const PICK_PAD: [u16; 2] = [2, 6];
+/// Every picker's menu is the same width, whatever its choices are called.
+const PICK_MENU_W: f32 = 236.0;
 
-/// A picker that reads like the status bar's other figures: plain text, a faint ground only
-/// under the pointer. The list draws nothing itself; the choice is drawn over it, and the
-/// pair takes only the choice's room (`Tight`), so it sits as far from its neighbours as
-/// they sit from each other.
-fn pick_chip_style(_: pick_list::Status) -> pick_list::Style {
-    pick_list::Style {
-        text_color: Color::TRANSPARENT,
-        placeholder_color: Color::TRANSPARENT,
-        handle_color: Color::TRANSPARENT,
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
-    }
+/// A picker that reads like the status bar's other figures: the current value with a
+/// small chevron (it opens a menu), and a faint ground under the pointer and while open.
+fn pick_chip<'a>(label: String, ink: Color, open: bool, pick: AiPick) -> El<'a> {
+    let face = row![
+        text(label).size(PICK_TEXT).color(ink).wrapping(iced::widget::text::Wrapping::None),
+        crate::icons::tinted(&CHEVRON_DOWN, 9.0, if open { ink } else { theme::TEXT_3 }),
+    ]
+    .spacing(3)
+    .align_y(Alignment::Center);
+    button(face).padding(PICK_PAD).on_press(Message::AiPickMenu(Some(pick))).style(move |_, st| {
+        let hover = open || matches!(st, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: hover.then_some(Background::Color(theme::CHIP)),
+            border: Border { radius: 4.0.into(), ..Default::default() },
+            ..Default::default()
+        }
+    })
+    .into()
 }
 
-fn pick_chip<'a>(picker: impl Into<El<'a>>, value: String, ink: Color) -> El<'a> {
-    let face = container(text(value).size(PICK_TEXT).color(ink).wrapping(iced::widget::text::Wrapping::None)).padding(PICK_PAD);
-    crate::tight::Tight::new(picker, face, theme::CHIP, 4.0, f32::from(PICK_PAD[1])).into()
+/// The card a picker's choices sit on.
+fn pick_menu<'a>(rows: Vec<El<'a>>) -> El<'a> {
+    container(iced::widget::Column::with_children(rows).spacing(2))
+        .padding(6)
+        .width(PICK_MENU_W)
+        .style(|_| container::Style {
+            background: Some(Background::Color(theme::BG_2)),
+            border: Border { color: theme::LINE_2, width: 1.0, radius: crate::ui::R_CONTROL.into() },
+            shadow: crate::ui::FLOAT_SHADOW,
+            ..Default::default()
+        })
+        .into()
+}
+
+/// One choice in a picker's menu: its name, one line of what it means, and a check
+/// where it is in use. Tall enough that the pointer does not have to aim.
+fn pick_row<'a>(label: String, hint: Option<String>, ink: Color, current: bool, msg: Message) -> El<'a> {
+    // The check and the empty slot beside it hold the labels in one column.
+    let mark: El<'a> = container(if current { crate::icons::tinted(&CHECK, 12.0, ink) } else { Space::new().width(12).into() })
+        .padding([2, 0])
+        .into();
+    let mut body = column![text(label).size(13.0).font(if current { crate::ui::MEDIUM } else { crate::fonts::SANS }).color(ink)].spacing(2);
+    if let Some(hint) = hint {
+        body = body.push(text(hint).size(11.0).color(theme::TEXT_3).wrapping(iced::widget::text::Wrapping::None));
+    }
+    button(row![mark, body].spacing(8).align_y(Alignment::Start))
+        .width(Length::Fill)
+        .padding([6, 10])
+        .on_press(msg)
+        .style(move |_, st| {
+            let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: hover.then_some(Background::Color(theme::BG_3)),
+                text_color: ink,
+                border: Border { radius: 6.0.into(), ..Default::default() },
+                ..Default::default()
+            }
+        })
+        .into()
+}
+
+/// The hairline between a picker's choices and a footer link.
+fn pick_rule<'a>() -> El<'a> {
+    container(crate::ui::rule(true)).padding(Padding { top: 4.0, right: 2.0, bottom: 4.0, left: 2.0 }).into()
 }
 
 /// The mode picker, found on screen by tests.
@@ -129,13 +171,28 @@ pub(crate) fn mode_pick<'a>(app: &CoShell, tab: &Tab) -> El<'a> {
     // How much the assistant may do by itself here: nothing, all but destructive commands, or (this tab only) everything.
     let mode = app.agent_mode(tab);
     let full = mode == Agent::Full;
-    let picker = pick_list(agent_choices(), Some(mode), move |m: Agent| Message::AiMode(id, m))
-        .text_size(PICK_TEXT)
-        .padding(PICK_PAD)
-        .handle(pick_list::Handle::None)
-        .style(|_, st| pick_chip_style(st))
-        .menu_style(crate::ui::menu_style);
-    container(pick_chip(picker, mode.to_string(), if full { theme::WARN } else { theme::SLATE_300 })).id(iced::widget::Id::new(MODE_PICK)).into()
+    let open = app.pick_menu == Some(AiPick::Mode);
+    let rows = agent_choices()
+        .into_iter()
+        .map(|m| pick_row(m.to_string(), Some(mode_hint(m).to_string()), if m == Agent::Full { theme::WARN } else { theme::TEXT }, m == mode, Message::AiMode(id, m)))
+        .collect();
+    let chip = pick_chip(mode.to_string(), if full { theme::WARN } else { theme::SLATE_300 }, open, AiPick::Mode);
+    container(
+        ContextMenu::new(chip, Message::AiPickMenu(Some(AiPick::Mode)), Message::AiPickMenu(None))
+            .menu(open.then(|| pick_menu(rows)))
+            .drop_down(),
+    )
+    .id(iced::widget::Id::new(MODE_PICK))
+    .into()
+}
+
+/// What each mode means, spelled out so the choice need not be remembered.
+fn mode_hint(mode: Agent) -> &'static str {
+    match mode {
+        Agent::Manual => tr("제안만 하고 실행은 내가 합니다"),
+        Agent::Auto => tr("변경은 바로 실행, 삭제·운영 서버는 확인"),
+        Agent::Full => tr("변경·삭제까지 모두 자동 실행"),
+    }
 }
 
 /// The question dock's tools, under it, when there are any: an attached piece of output, and
@@ -785,7 +842,7 @@ fn advanced(s: &Settings) -> El<'_> {
     let mut auth_row = row![
         pick_list(auths, Some(AuthChoice(a.auth, p.format)), |c: AuthChoice| Message::AiSettingsAuth(c.0))
             .text_size(12)
-            .padding([5, 8])
+            .padding([7, 10])
             .style(crate::ui::pick_style)
             .menu_style(crate::ui::menu_style)
     ]
@@ -887,7 +944,7 @@ pub fn settings_page(s: &Settings) -> El<'_> {
     .spacing(8);
     if !s.models.is_empty() {
         let sel = s.models.iter().find(|m| **m == p.model).cloned();
-        model_row = model_row.push(pick_list(s.models.clone(), sel, Message::AiSettingsModel).text_size(12).padding([5, 8]).style(crate::ui::pick_style).menu_style(crate::ui::menu_style));
+        model_row = model_row.push(pick_list(s.models.clone(), sel, Message::AiSettingsModel).text_size(12).padding([7, 10]).style(crate::ui::pick_style).menu_style(crate::ui::menu_style));
     }
     let status: El<'_> = match &s.status {
         Some(Ok(m)) => row![crate::icons::tinted(&CHECK, 12.0, theme::OK), text(m.clone()).size(12.0).color(theme::OK)].spacing(5).align_y(Alignment::Center).into(),
@@ -900,7 +957,7 @@ pub fn settings_page(s: &Settings) -> El<'_> {
             tr("API 형식"),
             pick_list(formats, Some(FormatChoice(p.format)), |f: FormatChoice| Message::AiSettingsFormat(f.0))
                 .text_size(12)
-                .padding([6, 10])
+                .padding([7, 10])
                 .width(Length::Fill)
                 .style(crate::ui::pick_style)
                 .menu_style(crate::ui::menu_style)

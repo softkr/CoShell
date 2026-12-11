@@ -138,7 +138,7 @@ fn jump_chain<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
         let picker = pick_list(options.clone(), picked.map(|a| choice(a)), move |c: JumpChoice| Message::HostJumpPick(i, c.alias))
             .placeholder(placeholder)
             .text_size(12)
-            .padding([6, 10])
+            .padding([7, 10])
             .width(Length::Fill)
             .style(crate::ui::pick_style)
             .menu_style(crate::ui::menu_style);

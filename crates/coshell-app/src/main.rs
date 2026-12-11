@@ -14,7 +14,6 @@ mod conn;
 mod files;
 mod form;
 mod context_menu;
-mod tight;
 mod fonts;
 mod hangul;
 mod hosts;

@@ -267,7 +267,7 @@ pub(crate) fn menu_style(_: &Theme) -> iced::overlay::menu::Style {
     iced::overlay::menu::Style {
         background: Background::Color(theme::BG_2),
         border: Border { color: theme::LINE_2, width: 1.0, radius: R_CONTROL.into() },
-        text_color: theme::TEXT_2,
+        text_color: theme::TEXT,
         selected_text_color: theme::TEXT,
         selected_background: Background::Color(theme::BG_3),
         shadow: FLOAT_SHADOW,

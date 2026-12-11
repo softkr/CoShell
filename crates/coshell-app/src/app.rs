@@ -451,6 +451,8 @@ pub struct CoShell {
     pub close_confirm: Option<TabId>,
     /// Tab waiting for "turn full allow on?" confirmation.
     pub full_confirm: Option<TabId>,
+    /// The status bar picker whose drop-down menu is open.
+    pub pick_menu: Option<AiPick>,
     /// Sidebar host whose right-click menu is open.
     pub host_menu: Option<String>,
     /// Sidebar host under the pointer: shows its connect / disconnect icon.
@@ -565,6 +567,15 @@ pub enum HostField {
     Port,
     Identity,
     Password,
+}
+
+/// The status bar's pickers whose drop-down menu is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiPick {
+    /// How much the assistant may do by itself.
+    Mode,
+    /// Which profile answers.
+    Profile,
 }
 
 #[derive(Debug, Clone)]
@@ -764,6 +775,8 @@ pub enum Message {
     AiToggle,
     About,
     AiProfile(String),
+    /// A status bar picker's drop-down menu opened (`Some`) or dismissed.
+    AiPickMenu(Option<AiPick>),
     AiStop(TabId),
     AiEvent(TabId, Result<StreamEvent, AiError>),
     AiAttach(TabId),
@@ -951,6 +964,7 @@ impl CoShell {
             search: None,
             close_confirm: None,
             full_confirm: None,
+            pick_menu: None,
             host_menu: None,
             host_hover: None,
             delete_confirm: None,
@@ -3248,6 +3262,7 @@ impl CoShell {
                 Some(id) => self.update(Message::Files(id, FilesMsg::Dismiss)),
                 None => Task::none(),
             },
+            Shortcut::Escape if self.pick_menu.is_some() => self.update(Message::AiPickMenu(None)),
             Shortcut::Escape if self.host_menu.is_some() => self.update(Message::HostMenu(None)),
             Shortcut::Escape if self.delete_confirm.is_some() => self.update(Message::HostDeleteCancel),
             Shortcut::Escape if self.update_confirm => self.update(Message::UpdateCancel),
@@ -3401,11 +3416,16 @@ impl CoShell {
                 if self.ask.as_ref().is_some_and(|(t, _)| *t == id) { self.update(Message::AskCancel) } else { self.open_chat(id) }
             }
             Message::AiProfile(pid) => {
+                self.pick_menu = None;
                 if let Some(e) = self.ai.set_active(&pid) {
                     self.notice = Some(e);
                 }
                 // Picked in the status bar: the keyboard goes back where it was.
                 self.focus_terminal()
+            }
+            Message::AiPickMenu(which) => {
+                self.pick_menu = which;
+                Task::none()
             }
             Message::AiStop(id) => {
                 if let Some(tab) = self.tab_mut(id) {
@@ -3510,6 +3530,7 @@ impl CoShell {
                 Task::none()
             }
             Message::AiMode(id, mode) => {
+                self.pick_menu = None;
                 match mode {
                     assist::Agent::Manual => {
                         // Manual is for the whole app: no tab keeps a full allow that would come back

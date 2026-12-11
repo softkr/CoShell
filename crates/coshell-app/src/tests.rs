@@ -3289,6 +3289,59 @@ fn the_mode_picker_is_in_the_status_bar_with_all_three_modes() {
 }
 
 #[test]
+fn the_mode_menu_spells_out_each_mode_and_closes_on_pick() {
+    let mut app = app();
+    let id = quiet_tab(&mut app);
+    let _ = app.update(Message::AiPickMenu(Some(crate::app::AiPick::Mode)));
+    {
+        let mut ui = simulator(ui::view(&app));
+        // Every choice and what it means: the menu does not leave the modes to memory.
+        for t in ["수동", "자동", "완전 허용", "제안만 하고 실행은 내가 합니다", "변경은 바로 실행, 삭제·운영 서버는 확인", "변경·삭제까지 모두 자동 실행"] {
+            ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
+        }
+    }
+    // Picking closes the menu, and so does Esc without picking.
+    let _ = app.update(Message::AiMode(id, Agent::Manual));
+    assert!(app.pick_menu.is_none(), "picking closes the menu");
+    let _ = app.update(Message::AiPickMenu(Some(crate::app::AiPick::Mode)));
+    let _ = app.update(Message::Shortcut(crate::app::Shortcut::Escape));
+    assert!(app.pick_menu.is_none(), "Esc closes the menu");
+}
+
+#[test]
+fn the_profile_menu_shows_the_models_and_reaches_the_settings() {
+    let mut app = app();
+    let _id = quiet_tab(&mut app);
+    assert_eq!(app.ai.store.active, "ollama");
+    let _ = app.update(Message::AiPickMenu(Some(crate::app::AiPick::Profile)));
+    {
+        let mut ui = simulator(ui::view(&app));
+        // Each profile stands next to its model, so two of a name stay apart.
+        for t in ["Claude", "claude-sonnet-5-5", "OpenAI", "gpt-5", "Ollama (로컬)", "llama3.1", "AI 설정"] {
+            ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
+        }
+    }
+    let _ = app.update(Message::AiProfile("claude".into()));
+    assert!(app.pick_menu.is_none(), "picking closes the menu");
+    assert_eq!(app.ai.store.active, "claude");
+}
+
+#[test]
+fn the_dropdowns_look() {
+    // To look at (COSHELL_SNAPSHOT_DIR): the status bar's menus, open over it.
+    let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") else { return };
+    let mut app = app();
+    let id = quiet_tab(&mut app);
+    // Full allow on: the chip and its row wear the warning colour.
+    let _ = app.update(Message::AiMode(id, Agent::Full));
+    let _ = app.update(Message::FullAllowConfirm);
+    let _ = app.update(Message::AiPickMenu(Some(crate::app::AiPick::Mode)));
+    let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("pick-mode-menu"));
+    let _ = app.update(Message::AiPickMenu(Some(crate::app::AiPick::Profile)));
+    let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("pick-profile-menu"));
+}
+
+#[test]
 fn the_stream_looks() {
     // To look at (COSHELL_SNAPSHOT_DIR): the conversation among the terminal's blocks, the
     // welcome, full allow on, and its confirmation.

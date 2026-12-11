@@ -58,7 +58,7 @@ pub(crate) fn dropdown<'a, T: Copy + PartialEq + 'a>(all: &[T], current: T, name
     let choices: Vec<Choice<T>> = all.iter().map(|&value| Choice { value, label: name(value) }).collect();
     pick_list(choices, Some(Choice { value: current, label: name(current) }), move |c: Choice<T>| msg(c.value))
         .text_size(13.0)
-        .padding([6, 10])
+        .padding([7, 12])
         .width(width)
         .style(crate::ui::pick_style)
         .menu_style(crate::ui::menu_style)

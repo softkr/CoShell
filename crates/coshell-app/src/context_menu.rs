@@ -121,16 +121,18 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for ContextMenu<'_, Messag
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         let at = tree.state.downcast_ref::<State>().at;
         let bounds = layout.bounds();
-        let anchor = if self.drop_down {
-            Point::new(bounds.x + bounds.width, bounds.y + bounds.height + DROP_GAP) + translation
+        let (anchor, lift) = if self.drop_down {
+            let anchor = Point::new(bounds.x + bounds.width, bounds.y + bounds.height + DROP_GAP) + translation;
+            // A menu flipped above must clear the button it belongs to.
+            (anchor, bounds.height + 2.0 * DROP_GAP)
         } else {
-            layout.position() + translation + Vector::new(at.x, at.y)
+            (layout.position() + translation + Vector::new(at.x, at.y), 0.0)
         };
         let right_aligned = self.drop_down;
         let (first, rest) = tree.children.split_at_mut(1);
         let content = self.content.as_widget_mut().overlay(&mut first[0], layout, renderer, viewport, translation);
         let menu = self.menu.as_mut().zip(rest.first_mut()).map(|(menu, tree)| {
-            overlay::Element::new(Box::new(Menu { menu, tree, anchor, right_aligned, on_close: self.on_close.clone() }))
+            overlay::Element::new(Box::new(Menu { menu, tree, anchor, lift, right_aligned, on_close: self.on_close.clone() }))
         });
         if content.is_none() && menu.is_none() {
             return None;
@@ -144,6 +146,8 @@ struct Menu<'a, 'b, Message> {
     tree: &'a mut Tree,
     /// The click point, in window coordinates.
     anchor: Point,
+    /// How far above the anchor a flipped menu stops (the button's height and the gaps).
+    lift: f32,
     /// The menu ends at the anchor instead of starting there.
     right_aligned: bool,
     on_close: Message,
@@ -156,7 +160,7 @@ impl<Message: Clone> overlay::Overlay<Message, Theme, Renderer> for Menu<'_, '_,
         // Kept inside the window: flipped up near the bottom, pushed left near the right edge.
         let left = if self.right_aligned { self.anchor.x - size.width } else { self.anchor.x };
         let x = left.min(bounds.width - size.width).max(0.0);
-        let y = if self.anchor.y + size.height > bounds.height { self.anchor.y - size.height } else { self.anchor.y }.max(0.0);
+        let y = if self.anchor.y + size.height > bounds.height { self.anchor.y - size.height - self.lift } else { self.anchor.y }.max(0.0);
         node.move_to(Point::new(x, y))
     }
 
