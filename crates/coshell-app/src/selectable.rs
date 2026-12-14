@@ -121,7 +121,7 @@ impl<'a, Message> Selectable<'a, Message> {
             font: Font::default(),
             size: Pixels(13.0),
             line_height: 20.0,
-            selection: Color::from_rgba(0.3, 0.5, 1.0, 0.35),
+            selection: crate::theme::selection(),
             on_copy: Box::new(on_copy),
         }
     }

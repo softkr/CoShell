@@ -23,34 +23,34 @@ pub fn sidebar(app: &CoShell) -> El<'_> {
         // The file panel has its own path bar instead of the search field.
         SidebarTab::Files => {
             let col = column![head(app), container(crate::ui_files::panel(app)).height(Length::Fill)];
-            return container(col).width(app.settings.sidebar_width).height(Length::Fill).style(fill(theme::SIDEBAR)).into();
+            return container(col).width(app.settings.sidebar_width).height(Length::Fill).style(fill(theme::sidebar())).into();
         }
     };
     // The search field is always there, like Finder's.
     let field = text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
         .id(SIDEBAR_SEARCH_INPUT)
         .on_input(Message::HostFilter)
-        .size(12)
+        .size(theme::FS_S)
         .padding(0)
         .style(crate::ui::bare_input_style);
-    let search = container(row![crate::icons::tinted(&SEARCH, 13.0, theme::TEXT_3), field].spacing(7).align_y(Alignment::Center))
+    let search = container(row![crate::icons::tinted(&SEARCH, 13.0, theme::text_3()), field].spacing(8).align_y(Alignment::Center))
         .padding([7, 10])
         .style(|_| container::Style {
-            background: Some(Background::Color(alpha(Color::WHITE, 0.06))),
+            background: Some(Background::Color(theme::wash(0.06))),
             border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
             ..Default::default()
         });
     let mut col = column![head(app), container(search).padding(Padding { top: 0.0, right: 12.0, bottom: 10.0, left: 12.0 })];
     col = col.push(crate::ui::scroll(container(content).padding(Padding { top: 0.0, right: 10.0, bottom: 8.0, left: 10.0 })).height(Length::Fill));
-    container(col).width(app.settings.sidebar_width).height(Length::Fill).style(fill(theme::SIDEBAR)).into()
+    container(col).width(app.settings.sidebar_width).height(Length::Fill).style(fill(theme::sidebar())).into()
 }
 
 /// The panel's name (the dock picks which panel) and its add button.
 fn head(app: &CoShell) -> El<'_> {
     let icon = |h: &'static std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, label: &'static str, msg: Message| -> El<'static> {
-        let b = button(container(crate::icons::tinted(h, size, theme::TEXT_2)).center(28)).padding(0).on_press(msg).style(|_, st| button::Style {
-            background: Some(Background::Color(if matches!(st, button::Status::Hovered) { theme::BG_3 } else { theme::BG_2 })),
-            border: Border { color: theme::LINE, width: 1.0, radius: R_CONTROL.into() },
+        let b = button(container(crate::icons::tinted(h, size, theme::text_2())).center(28)).padding(0).on_press(msg).style(|_, st| button::Style {
+            background: Some(Background::Color(if matches!(st, button::Status::Hovered) { theme::bg_3() } else { theme::bg_2() })),
+            border: Border { color: theme::line(), width: 1.0, radius: R_CONTROL.into() },
             ..Default::default()
         });
         crate::ui::tip(b, label, iced::widget::tooltip::Position::Bottom)
@@ -60,7 +60,7 @@ fn head(app: &CoShell) -> El<'_> {
         // The files of the server in front: named after it.
         SidebarTab::Files => (app.active_tab().map_or(tr("파일"), |t| t.display_name()), None),
     };
-    let mut line = row![text(name).size(13).font(SEMIBOLD).color(theme::TEXT), Space::new().width(Length::Fill)].align_y(Alignment::Center).height(28);
+    let mut line = row![text(name).size(theme::FS_M).font(SEMIBOLD).color(theme::text()), Space::new().width(Length::Fill)].align_y(Alignment::Center).height(28);
     if let Some(add) = add {
         line = line.push(add);
     }
@@ -85,20 +85,20 @@ enum Lit {
 fn dock_item<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, lit: Lit, msg: Message) -> El<'a> {
     let on = lit == Lit::Panel;
     let ink = match lit {
-        Lit::Off => theme::TEXT_2,
-        Lit::Panel => theme::TEXT,
-        Lit::Mode => theme::ACCENT,
+        Lit::Off => theme::text_2(),
+        Lit::Panel => theme::text(),
+        Lit::Mode => theme::accent(),
     };
     let b = button(container(crate::icons::tinted(icon, 20.0, ink)).center(DOCK_BTN)).padding(0).on_press(msg).style(move |_, st| {
         let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             // Bare on the rail: only the open one, and the one under the pointer, have a ground.
-            background: (on || hover).then_some(Background::Color(if on { theme::SELECTED } else { theme::HOVER })),
+            background: (on || hover).then_some(Background::Color(if on { theme::selected() } else { theme::hover() })),
             border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
             ..Default::default()
         }
     });
-    row![Space::new().width(3), crate::ui::tip(b, label, iced::widget::tooltip::Position::Right)].spacing(3).align_y(Alignment::Center).into()
+    row![Space::new().width(3), crate::ui::tip(b, label, iced::widget::tooltip::Position::Right)].spacing(4).align_y(Alignment::Center).into()
 }
 
 /// A connected server's button in the dock, found on screen by tests.
@@ -112,8 +112,8 @@ pub fn dock(app: &CoShell) -> El<'_> {
     let panel = |tab: SidebarTab| if app.settings.sidebar_open && app.sidebar_tab == tab { Lit::Panel } else { Lit::Off };
     let chat = if app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active) { Lit::Mode } else { Lit::Off };
     let top = column![
-        dock_item(&crate::icons::DOCK_TERMINAL, tr("서버"), panel(SidebarTab::Servers), Message::DockTab(SidebarTab::Servers)),
-        dock_item(&crate::icons::CHAT, tr("AI 대화 (⌘L)"), chat, Message::AiToggle),
+        dock_item(&crate::icons::PLUG, tr("서버"), panel(SidebarTab::Servers), Message::DockTab(SidebarTab::Servers)),
+        dock_item(&crate::icons::CHAT, tr("AI 대화 (⌘L)"), chat, Message::AskToggle),
     ]
     .spacing(8);
     // Each connected server, by what it runs: its files in the side panel.
@@ -121,7 +121,7 @@ pub fn dock(app: &CoShell) -> El<'_> {
     let top = if servers.is_empty() {
         top
     } else {
-        let rule = container(Space::new()).width(DOCK_BTN - 12.0).height(1).style(fill(theme::LINE_2));
+        let rule = container(Space::new()).width(DOCK_BTN - 12.0).height(1).style(fill(theme::line_2()));
         let mut top = top.push(container(rule).width(DOCK_BTN + 6.0).center_x(DOCK_BTN + 6.0));
         for t in servers {
             let icon = t.stats.as_ref().and_then(|s| s.os.as_deref()).map_or(&DOCK_TERMINAL, crate::ui_term::system_icon);
@@ -131,7 +131,7 @@ pub fn dock(app: &CoShell) -> El<'_> {
         top
     };
     let foot = dock_item(&crate::icons::GRID, tr("설정 (⌘,)"), Lit::Off, Message::SettingsOpen);
-    container(column![top, Space::new().height(Length::Fill), foot]).padding(Padding { top: 10.0, right: 0.0, bottom: 10.0, left: 4.0 }).width(DOCK_W).height(Length::Fill).style(fill(theme::SIDEBAR)).into()
+    container(column![top, Space::new().height(Length::Fill), foot]).padding(Padding { top: 10.0, right: 0.0, bottom: 10.0, left: 4.0 }).width(DOCK_W).height(Length::Fill).style(fill(theme::sidebar())).into()
 }
 
 /// A group's chevron, `open` (0 → 1) of the way from pointing right to pointing down.
@@ -154,7 +154,7 @@ const SERVER_R: f32 = crate::ui::R_ROW;
 /// that is not connected, so a long list of them stays short.
 const ROW_GAP: f32 = 3.0;
 const ROW_PAD: f32 = 8.0;
-const ROW_PAD_IDLE: f32 = 5.0;
+const ROW_PAD_IDLE: f32 = 4.0;
 /// Size of a server's dot and the room round it for the arc that runs while it connects.
 const PULSE_BOX: f32 = 16.0;
 const PULSE_DOT: f32 = 8.0;
@@ -215,7 +215,7 @@ impl<M> iced::widget::canvas::Program<M> for Ring {
         let start = std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * (1.0 - RING_SWEEP) / 2.0;
         let arc = |to: f32| Path::new(|p| p.arc(Arc { center: c, radius: r, start_angle: iced::Radians(start), end_angle: iced::Radians(start + std::f32::consts::TAU * RING_SWEEP * to) }));
         let line = |colour| Stroke { line_cap: iced::widget::canvas::LineCap::Round, ..Stroke::default().with_width(3.0).with_color(colour) };
-        frame.stroke(&arc(1.0), line(alpha(Color::WHITE, 0.1)));
+        frame.stroke(&arc(1.0), line(theme::wash(0.1)));
         let v = f32::from(self.value.min(100)) / 100.0;
         if v > 0.0 {
             frame.stroke(&arc(v), line(load_colour(self.value)));
@@ -236,18 +236,18 @@ fn ring<'a>(label: &'static str, value: u8) -> El<'a> {
 fn ring_owned<'a>(label: String, value: u8) -> El<'a> {
     let dial = iced::widget::stack![
         iced::widget::canvas(Ring { value }).width(RING_D).height(RING_D),
-        container(text(format!("{value}%")).size(9).font(crate::fonts::MONO).color(theme::TEXT)).center(RING_D),
+        container(text(format!("{value}%")).size(theme::FS_XS).font(crate::fonts::MONO).color(theme::text())).center(RING_D),
     ];
-    column![dial, text(label).size(9.0).font(crate::ui::MEDIUM).color(theme::TEXT_3)].spacing(0).align_x(Alignment::Center).into()
+    column![dial, text(label).size(theme::FS_XS).font(crate::ui::MEDIUM).color(theme::text_3())].spacing(0).align_x(Alignment::Center).into()
 }
 
 /// Environments in the order the sidebar lists them, with their header colour.
 fn env_groups() -> [(Env, &'static str, Color); 4] {
     [
-        (Env::Prod, tr("운영"), theme::WARN),
-        (Env::Stage, tr("스테이징"), theme::ENV_STAGE),
-        (Env::Dev, tr("개발"), theme::OK),
-        (Env::None, tr("기타"), theme::TEXT_2),
+        (Env::Prod, tr("운영"), theme::env_prod()),
+        (Env::Stage, tr("스테이징"), theme::env_stage()),
+        (Env::Dev, tr("개발"), theme::env_dev()),
+        (Env::None, tr("기타"), theme::text_2()),
     ]
 }
 
@@ -267,7 +267,7 @@ pub(crate) fn shows_load(app: &CoShell, tab: &crate::app::Tab) -> bool {
 fn servers(app: &CoShell) -> El<'_> {
     let q = app.host_filter.trim().to_lowercase();
     let active_alias = app.active_tab().filter(|_| !app.host_view).and_then(|t| t.alias.clone());
-    let mut col = column![].spacing(14);
+    let mut col = column![].spacing(12);
     let mut any = false;
     // Rows on screen so far, for their turn in the entrance.
     let mut shown_rows = 0;
@@ -288,10 +288,10 @@ fn servers(app: &CoShell) -> El<'_> {
         let header = button(
             row![
                 crate::ui::dot(color, 6.0),
-                text(label).size(12).font(SEMIBOLD).color(theme::TEXT_2),
+                text(label).size(theme::FS_S).font(SEMIBOLD).color(theme::text_2()),
                 Space::new().width(Length::Fill),
-                text(items.len().to_string()).size(12.0).font(crate::fonts::MONO).color(theme::TEXT_3),
-                chevron(app.group_folding(&key).unwrap_or(if collapsed { 0.0 } else { 1.0 }), theme::TEXT_3),
+                text(items.len().to_string()).size(theme::FS_S).font(crate::fonts::MONO).color(theme::text_3()),
+                chevron(app.group_folding(&key).unwrap_or(if collapsed { 0.0 } else { 1.0 }), theme::text_3()),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -300,8 +300,8 @@ fn servers(app: &CoShell) -> El<'_> {
         .padding([6, 8])
         .on_press(Message::GroupToggle(key.clone()))
         .style(|_, st| button::Style {
-            background: matches!(st, button::Status::Hovered).then_some(Background::Color(alpha(theme::BG_3, 0.6))),
-            border: Border { radius: 6.0.into(), ..Default::default() },
+            background: matches!(st, button::Status::Hovered).then_some(Background::Color(alpha(theme::bg_3(), 0.6))),
+            border: Border { radius: theme::R_M.into(), ..Default::default() },
             ..Default::default()
         });
         // Folding open or shut, the rows show while they move.
@@ -328,15 +328,15 @@ fn servers(app: &CoShell) -> El<'_> {
                 let stats = open_tab.and_then(|t| t.stats.as_ref()).filter(|_| on);
                 // What it runs, once it has said so; a terminal until then.
                 let icon = stats.and_then(|s| s.os.as_deref()).map_or(&DOCK_TERMINAL, crate::ui_term::system_icon);
-                let tile = container(crate::icons::tinted(icon, 14.0, if on { theme::TEXT } else { theme::TEXT_3 })).center(TILE).style(move |_| container::Style {
-                    background: Some(Background::Color(if on { alpha(color, 0.18) } else { alpha(Color::WHITE, 0.05) })),
-                    border: Border { radius: 9.0.into(), ..Default::default() },
+                let tile = container(crate::icons::tinted(icon, 14.0, if on { theme::text() } else { theme::text_3() })).center(TILE).style(move |_| container::Style {
+                    background: Some(Background::Color(if on { alpha(color, 0.18) } else { theme::wash(0.05) })),
+                    border: Border { radius: theme::R_L.into(), ..Default::default() },
                     ..Default::default()
                 });
                 let names = column![
                     // A name is prose (often Korean): the interface's face. The address under it is data.
-                    text(app.display_of(&alias)).size(13).font(crate::ui::MEDIUM).color(if idle { theme::SLATE_300 } else { theme::TEXT }).wrapping(text::Wrapping::None),
-                    text(e.host().to_string()).size(10).font(crate::fonts::MONO).color(if active || on { theme::TEXT_2 } else { theme::TEXT_3 }).wrapping(text::Wrapping::None),
+                    text(app.display_of(&alias)).size(theme::FS_M).font(crate::ui::MEDIUM).color(if idle { theme::slate_300() } else { theme::text() }).wrapping(text::Wrapping::None),
+                    text(e.host().to_string()).size(theme::FS_XS).font(crate::fonts::MONO).color(if active || on { theme::text_2() } else { theme::text_3() }).wrapping(text::Wrapping::None),
                 ]
                 .spacing(1);
                 // What it runs is only known (and only matters) once it is in use.
@@ -346,16 +346,16 @@ fn servers(app: &CoShell) -> El<'_> {
                 }
                 line = line.push(container(names).width(Length::Fill).clip(true));
                 if let Some(d) = disk {
-                    line = line.push(container(mono(format!("{d}%"), 10.0, theme::WARN)).padding([1, 6]).style(move |_| container::Style {
-                        background: Some(Background::Color(alpha(theme::WARN, 0.15))),
-                        border: Border { radius: 999.0.into(), ..Default::default() },
+                    line = line.push(container(mono(format!("{d}%"), theme::FS_XS, theme::warn())).padding([1, 6]).style(move |_| container::Style {
+                        background: Some(Background::Color(alpha(theme::warn(), 0.15))),
+                        border: Border { radius: theme::R_PILL.into(), ..Default::default() },
                         ..Default::default()
                     }));
                 }
                 // The dot is the connection alone: green while connected, an arc running round
                 // it while connecting, and none at all otherwise.
                 if link != Link::Off {
-                    let colour = if on { theme::OK } else { theme::INFO };
+                    let colour = if on { theme::ok() } else { theme::info() };
                     line = line.push(iced::widget::canvas(Pulse { colour, link, t: crate::motion::seconds() }).width(PULSE_BOX).height(PULSE_BOX));
                 }
                 // The action comes with the pointer; a server not in use shows none until then.
@@ -368,7 +368,7 @@ fn servers(app: &CoShell) -> El<'_> {
                         let mut rings = row![ring("CPU", s.cpu), ring("MEM", s.mem), ring_owned(format!("DISK {mount}"), s.disk)].spacing(RING_GAP).align_y(Alignment::Center);
                         // How quickly it answers, beside its gauges.
                         if let Some(ms) = s.latency_ms {
-                            rings = rings.push(Space::new().width(Length::Fill)).push(text(format!("{ms}ms")).size(10).font(crate::fonts::MONO).color(if ms < 150 { theme::OK } else { theme::WARN }).wrapping(text::Wrapping::None));
+                            rings = rings.push(Space::new().width(Length::Fill)).push(text(format!("{ms}ms")).size(theme::FS_XS).font(crate::fonts::MONO).color(if ms < 150 { theme::ok() } else { theme::warn() }).wrapping(text::Wrapping::None));
                         }
                         column![line, row![Space::new().width(TILE + 10.0), rings.width(Length::Fill)]].spacing(6).into()
                     }
@@ -380,13 +380,13 @@ fn servers(app: &CoShell) -> El<'_> {
                             // Lines of a list, not cards: the open server has a grey wash, one under
                             // the pointer a lighter one. The accent stays for what is acted on.
                             background: Some(Background::Color(if active {
-                                theme::SELECTED
+                                theme::selected()
                             } else if hover {
-                                theme::HOVER
+                                theme::hover()
                             } else {
                                 Color::TRANSPARENT
                             })),
-                            text_color: theme::TEXT,
+                            text_color: theme::text(),
                             border: Border { radius: SERVER_R.into(), ..Default::default() },
                             ..Default::default()
                         }
@@ -417,7 +417,7 @@ fn servers(app: &CoShell) -> El<'_> {
         col = col.push(widget);
     }
     if !any {
-        return container(text(tr("검색 결과가 없습니다")).size(12).color(theme::TEXT_3)).center_x(Length::Fill).padding([32, 0]).into();
+        return container(text(tr("검색 결과가 없습니다")).size(theme::FS_S).color(theme::text_3())).center_x(Length::Fill).padding([32, 0]).into();
     }
     col.into()
 }
@@ -428,20 +428,20 @@ fn servers(app: &CoShell) -> El<'_> {
 fn link_icon<'a>(open_tab: Option<&crate::app::Tab>, alias: &str, hovered: bool) -> El<'a> {
     let live = open_tab.is_some_and(|t| matches!(t.phase, Phase::Live(_)) && !t.exited);
     let action = match open_tab {
-        Some(t) if live => Some((&UNPLUG, tr("연결 해제"), Message::Close(t.id), theme::ERR_TX)),
+        Some(t) if live => Some((&UNPLUG, tr("연결 해제"), Message::Close(t.id), theme::err_tx())),
         Some(t) if matches!(t.phase, Phase::Connecting) => None,
-        Some(t) => Some((&PLUG, tr("다시 연결"), Message::Retry(t.id), theme::OK)),
-        None => Some((&PLUG, tr("연결"), Message::HostConnect(alias.to_string()), theme::OK)),
+        Some(t) => Some((&PLUG, tr("다시 연결"), Message::Retry(t.id), theme::ok())),
+        None => Some((&PLUG, tr("연결"), Message::HostConnect(alias.to_string()), theme::ok())),
     };
     let Some((icon, label, msg, color)) = action.filter(|_| hovered) else {
         let icon = if live { &PLUG } else { &UNPLUG };
-        let color = open_tab.map_or(theme::TEXT_3, crate::ui::tab_color);
+        let color = open_tab.map_or(theme::text_3(), crate::ui::tab_color);
         return container(crate::icons::tinted(icon, 14.0, color)).center(24).into();
     };
     let fg = color;
     let b = button(container(crate::icons::tinted(icon, 14.0, fg)).center(24)).padding(0).on_press(msg).style(move |_, st| button::Style {
         background: Some(Background::Color(alpha(fg, if matches!(st, button::Status::Hovered | button::Status::Pressed) { 0.25 } else { 0.12 }))),
-        border: Border { radius: 6.0.into(), ..Default::default() },
+        border: Border { radius: theme::R_M.into(), ..Default::default() },
         ..Default::default()
     });
     container(crate::ui::tip(b, label, iced::widget::tooltip::Position::Right)).id(HOST_ACTION).into()
@@ -451,36 +451,36 @@ fn link_icon<'a>(open_tab: Option<&crate::app::Tab>, alias: &str, hovered: bool)
 /// (not ones from ~/.ssh/config).
 fn host_menu<'a>(app: &CoShell, alias: &str) -> El<'a> {
     let item = |label: &'a str, color: Color, msg: Option<Message>| {
-        button(text(label).size(13.0))
+        button(text(label).size(theme::FS_M))
             .width(Length::Fill)
             .padding([5, 10])
             .on_press_maybe(msg)
             .style(move |_, st| {
                 let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
                 button::Style {
-                    background: hover.then_some(Background::Color(theme::BG_3)),
+                    background: hover.then_some(Background::Color(theme::bg_3())),
                     text_color: match st {
-                        button::Status::Disabled => theme::TEXT_3,
+                        button::Status::Disabled => theme::text_3(),
                         _ => color,
                     },
-                    border: Border { radius: 6.0.into(), ..Default::default() },
+                    border: Border { radius: theme::R_M.into(), ..Default::default() },
                     ..Default::default()
                 }
             })
     };
     let deletable = app.host_store.get(alias).is_some() && app.user_config_entry(alias).is_none();
     let col = column![
-        item(tr("편집"), theme::TEXT, Some(Message::HostEdit(alias.to_string()))),
-        item(tr("삭제"), theme::ERR_TX, deletable.then(|| Message::HostMenuDelete(alias.to_string()))),
+        item(tr("편집"), theme::text(), Some(Message::HostEdit(alias.to_string()))),
+        item(tr("삭제"), theme::err_tx(), deletable.then(|| Message::HostMenuDelete(alias.to_string()))),
     ]
     .spacing(2);
     container(col)
         .padding(4)
         .width(HOST_MENU_W)
         .style(|_| container::Style {
-            background: Some(Background::Color(theme::BG_2)),
-            border: Border { color: theme::LINE_2, width: 1.0, radius: R_CONTROL.into() },
-            shadow: crate::ui::FLOAT_SHADOW,
+            background: Some(Background::Color(theme::bg_2())),
+            border: Border { color: theme::line_2(), width: 1.0, radius: R_CONTROL.into() },
+            shadow: crate::ui::float_shadow(),
             ..Default::default()
         })
         .into()
@@ -494,7 +494,7 @@ pub(crate) fn meter<'a, M: 'a, R: iced::advanced::Renderer + 'a>(val: u8, color:
         .push((filled > 0).then(|| {
             container(Space::new()).width(Length::FillPortion(filled)).height(6).style(move |_| container::Style {
                 background: Some(Background::Color(color)),
-                border: Border { radius: 3.0.into(), ..Default::default() },
+                border: Border { radius: theme::R_S.into(), ..Default::default() },
                 ..Default::default()
             })
         }))
@@ -505,8 +505,8 @@ pub(crate) fn meter<'a, M: 'a, R: iced::advanced::Renderer + 'a>(val: u8, color:
 /// A load's colour: quiet grey while there is room, amber when it is nearly full, red at the end.
 pub(crate) fn load_colour(v: u8) -> Color {
     match v {
-        95.. => theme::ERR,
-        85.. => theme::WARN,
-        _ => theme::SLATE_300,
+        95.. => theme::err(),
+        85.. => theme::warn(),
+        _ => theme::slate_300(),
     }
 }

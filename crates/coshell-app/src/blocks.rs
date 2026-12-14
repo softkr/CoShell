@@ -165,12 +165,11 @@ pub struct Meta {
     pub time: String,
     pub started: Instant,
     pub took: Option<Duration>,
-    pub exit: Option<u32>,
 }
 
 impl Meta {
     pub fn new(cmd: &str, source: Source) -> Self {
-        Self { seq: 0, cmd: cmd.trim().to_string(), source, time: clock_now(), started: Instant::now(), took: None, exit: None }
+        Self { seq: 0, cmd: cmd.trim().to_string(), source, time: clock_now(), started: Instant::now(), took: None }
     }
 }
 

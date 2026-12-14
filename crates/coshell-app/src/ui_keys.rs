@@ -27,13 +27,13 @@ fn key_line<'a>(app: &'a CoShell, k: &'a SshKey) -> El<'a> {
             icon_btn(&TRASH, tr("삭제"), Btn::Ghost, Some(Message::KeyDeleteAsk(k.path.clone())))
         });
     }
-    let mut line = row![crate::icons::tinted(&KEY, 14.0, theme::TEXT_2), text(k.name.clone()).size(13).font(crate::ui::MEDIUM).color(theme::TEXT).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
+    let mut line = row![crate::icons::tinted(&KEY, 14.0, theme::text_2()), text(k.name.clone()).size(theme::FS_M).font(crate::ui::MEDIUM).color(theme::text()).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
     if let Some(n) = &k.note {
-        line = line.push(text(n.clone()).size(12.0).color(theme::TEXT_3).wrapping(text::Wrapping::None));
+        line = line.push(text(n.clone()).size(theme::FS_S).color(theme::text_3()).wrapping(text::Wrapping::None));
     }
-    line = line.push(Space::new().width(Length::Fill)).push(text(k.info.algorithm.clone()).size(11).font(crate::fonts::MONO).color(theme::TEXT_2));
+    line = line.push(Space::new().width(Length::Fill)).push(text(k.info.algorithm.clone()).size(theme::FS_S).font(crate::fonts::MONO).color(theme::text_2()));
     if k.info.encrypted {
-        line = line.push(text(tr("암호")).size(11).color(theme::WARN));
+        line = line.push(text(tr("암호")).size(theme::FS_S).color(theme::warn()));
     }
     // Where it is kept, in a column so the lines' ends agree.
     line = line.push(container(muted(if k.managed { "CoShell".to_string() } else { "~/.ssh".into() })).width(KEPT_W)).push(container(actions).width(ACTIONS_W).align_x(Alignment::End));
@@ -48,7 +48,7 @@ const ACTIONS_W: f32 = 84.0;
 /// Settings › SSH keys.
 pub fn page(app: &CoShell) -> El<'_> {
     let header = row![
-        text(tr("SSH 키")).size(13),
+        text(tr("SSH 키")).size(theme::FS_M),
         muted(tf("{0}개", &[&app.keys.len()])),
         Space::new().width(Length::Fill),
         icon_text_btn(&PLUS, tr("키 가져오기"), Btn::Primary, Some(Message::KeyImportOpen)),
@@ -58,7 +58,7 @@ pub fn page(app: &CoShell) -> El<'_> {
     let body: El<'_> = if app.keys.is_empty() {
         container(
             column![
-                text(tr("저장된 키가 없습니다")).size(13),
+                text(tr("저장된 키가 없습니다")).size(theme::FS_M),
                 muted(tr("‘키 가져오기’로 서버 접속에 쓰는 개인 키를 추가하세요.")),
             ]
             .spacing(6)
@@ -73,14 +73,14 @@ pub fn page(app: &CoShell) -> El<'_> {
             .height(Length::Fill)
             .into()
     };
-    column![header, muted(tr("~/.ssh 의 키와 CoShell에 저장한 키입니다. 서버 편집 › 고급 설정에서 골라 쓸 수 있습니다.")), body]
+    column![header, muted(tr("~/.ssh 의 키와 CoShell에 저장한 키입니다. 서버 편집의 SSH 키 항목에서 골라 쓸 수 있습니다.")), body]
         .spacing(10)
         .height(Length::Fill)
         .into()
 }
 
 fn label<'a>(s: &'a str) -> El<'a> {
-    text(s).size(12.0).color(theme::TEXT_2).into()
+    text(s).size(theme::FS_S).color(theme::text_2()).into()
 }
 
 /// "Import key": name, private key (paste or file), derived public key, passphrase, note.
@@ -89,19 +89,19 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         .placeholder(if composing { "" } else { tr("-----BEGIN OPENSSH PRIVATE KEY----- 로 시작하는 내용을 붙여 넣거나 파일을 선택하세요") })
         .on_action(Message::KeyImportPrivate)
         .font(crate::fonts::MONO)
-        .size(12.0)
+        .size(theme::FS_S)
         .height(PRIVATE_H)
         .padding(10)
         .style(|_, st| text_editor::Style {
-            background: Background::Color(theme::BG_0),
+            background: Background::Color(theme::bg_0()),
             border: Border {
-                color: if matches!(st, text_editor::Status::Focused { .. }) { alpha(theme::ACCENT, 0.7) } else { theme::LINE_2 },
+                color: if matches!(st, text_editor::Status::Focused { .. }) { alpha(theme::accent(), 0.7) } else { theme::line_2() },
                 width: 1.0,
                 radius: R_CONTROL.into(),
             },
-            placeholder: theme::TEXT_3,
-            value: theme::TEXT,
-            selection: alpha(theme::ACCENT, 0.35),
+            placeholder: theme::text_3(),
+            value: theme::text(),
+            selection: alpha(theme::accent(), 0.35),
         });
     let (status, public): (El<'_>, El<'_>) = match &k.info {
         Some(Ok(i)) => {
@@ -110,13 +110,13 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
                 s.push_str(tr(" · 암호로 보호됨"));
             }
             (
-                row![crate::icons::tinted(&CHECK, 12.0, theme::OK), text(s).size(12.0).color(theme::OK)].spacing(5).align_y(Alignment::Center).into(),
+                row![crate::icons::tinted(&CHECK, 12.0, theme::ok()), text(s).size(theme::FS_S).color(theme::ok())].spacing(6).align_y(Alignment::Center).into(),
                 match &i.public {
-                    Some(p) => container(text(p.clone()).size(11).font(crate::fonts::MONO).color(theme::TEXT_2))
+                    Some(p) => container(text(p.clone()).size(theme::FS_S).font(crate::fonts::MONO).color(theme::text_2()))
                         .padding([8, 10])
                         .width(Length::Fill)
                         .style(|_| container::Style {
-                            background: Some(Background::Color(theme::BG_2)),
+                            background: Some(Background::Color(theme::bg_2())),
                             border: Border { radius: R_CONTROL.into(), ..Default::default() },
                             ..Default::default()
                         })
@@ -125,15 +125,15 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
                 },
             )
         }
-        Some(Err(e)) => (text(e.clone()).size(12.0).color(theme::ERR_TX).into(), muted(tr("개인 키를 넣으면 자동으로 채워집니다"))),
+        Some(Err(e)) => (text(e.clone()).size(theme::FS_S).color(theme::err_tx()).into(), muted(tr("개인 키를 넣으면 자동으로 채워집니다"))),
         None => (Space::new().into(), muted(tr("개인 키를 넣으면 자동으로 채워집니다"))),
     };
     let ready = matches!(k.info, Some(Ok(_))) && !k.name.trim().is_empty();
     let mut col = column![
-        row![crate::icons::tinted(&KEY, 16.0, theme::TEXT_2), text(tr("키 가져오기")).size(14)].spacing(8).align_y(Alignment::Center),
+        row![crate::icons::tinted(&KEY, 16.0, theme::text_2()), text(tr("키 가져오기")).size(theme::FS_L)].spacing(8).align_y(Alignment::Center),
         Space::new().height(2),
         label(tr("이름")),
-        text_input(tr("예: 회사 서버 키"), &k.name).on_input(Message::KeyImportName).size(13.0).padding([7, 10]).style(input_style),
+        text_input(tr("예: 회사 서버 키"), &k.name).on_input(Message::KeyImportName).size(theme::FS_M).padding([7, 10]).style(input_style),
         Space::new().height(2),
         row![label(tr("개인 키")), Space::new().width(Length::Fill), btn(tr("파일 선택…"), Btn::Plain, Some(Message::KeyImportBrowse))]
             .align_y(Alignment::Center),
@@ -147,17 +147,17 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         text_input(tr("키에 암호가 있을 때만 입력"), k.passphrase.as_str())
             .on_input(Message::KeyImportPassphrase)
             .secure(true)
-            .size(13.0)
+            .size(theme::FS_M)
             .padding([7, 10])
             .style(input_style),
         muted(tr("키체인에만 저장되고, 접속할 때 자동으로 쓰입니다. 비워 두면 접속할 때 물어봅니다.")),
         Space::new().height(2),
         label(tr("메모")),
-        text_input(tr("예: 운영 서버 배포용"), &k.note).on_input(Message::KeyImportNote).size(13.0).padding([7, 10]).style(input_style),
+        text_input(tr("예: 운영 서버 배포용"), &k.note).on_input(Message::KeyImportNote).size(theme::FS_M).padding([7, 10]).style(input_style),
     ]
     .spacing(6);
     if let Some(e) = &k.error {
-        col = col.push(text(e.clone()).size(12.0).color(theme::ERR_TX));
+        col = col.push(text(e.clone()).size(theme::FS_S).color(theme::err_tx()));
     }
     col = col.push(Space::new().height(6)).push(
         row![

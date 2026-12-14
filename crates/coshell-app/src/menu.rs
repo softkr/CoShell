@@ -40,7 +40,7 @@ pub fn message(id: &str) -> Option<Message> {
         "find" => shortcut(Shortcut::Find),
         "find-up" => shortcut(Shortcut::FindNext(false)),
         "find-down" => shortcut(Shortcut::FindNext(true)),
-        "ai-panel" => shortcut(Shortcut::AiPanel),
+        "ai-panel" => shortcut(Shortcut::Ask),
         "sidebar" => shortcut(Shortcut::Sidebar),
         "statusbar" => shortcut(Shortcut::StatusBar),
         "zoom-in" => shortcut(Shortcut::Zoom(1)),

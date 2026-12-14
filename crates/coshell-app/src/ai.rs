@@ -43,7 +43,7 @@ pub struct Turn {
 pub enum ExecState {
     Running,
     /// Output already cleaned and masked.
-    Done { output: String, exit: Option<u32>, secrets: usize },
+    Done { output: String, secrets: usize },
     Failed(String),
     /// Typed into a terminal whose prompt was not recognised: not watched, nothing to read.
     Typed,
@@ -68,7 +68,9 @@ pub struct Chat {
     pub turns: Vec<Turn>,
     pub draft: text_editor::Content,
     pub attachment: Option<Attachment>,
-    pub streaming: Option<iced::task::Handle>,
+    /// The assistant is busy for this chat: the model's reply is streaming in, or a command it typed
+    /// is being watched on the screen. Either way the handle stops it.
+    pub working: Option<iced::task::Handle>,
     pub error: Option<String>,
     /// Risky command clicked once; a second click on Run runs it.
     pub run_confirm: Option<String>,
@@ -76,18 +78,18 @@ pub struct Chat {
 
 impl Default for Chat {
     fn default() -> Self {
-        Self { turns: Vec::new(), draft: text_editor::Content::new(), attachment: None, streaming: None, error: None, run_confirm: None }
+        Self { turns: Vec::new(), draft: text_editor::Content::new(), attachment: None, working: None, error: None, run_confirm: None }
     }
 }
 
 impl Chat {
-    pub fn is_streaming(&self) -> bool {
-        self.streaming.is_some()
+    pub fn is_working(&self) -> bool {
+        self.working.is_some()
     }
 
     /// Stop streaming (or a running command) and mark the partial answer.
     pub fn stop(&mut self) {
-        if let Some(h) = self.streaming.take() {
+        if let Some(h) = self.working.take() {
             h.abort();
             if let Some(t) = self.turns.last_mut().filter(|t| t.role == Role::Assistant) {
                 t.stopped = true;
@@ -109,7 +111,6 @@ impl Chat {
     }
 
     /// Commands the assistant ran since the user last spoke.
-    #[cfg(test)]
     pub fn agent_steps(&self) -> usize {
         self.turns.iter().rev().take_while(|t| t.role != Role::User || t.hidden).filter(|t| t.hidden).count()
     }
@@ -265,7 +266,7 @@ impl Ai {
     /// Validate and record the user's turn. `None` = nothing to send (or an
     /// error was put on the chat).
     pub fn begin(&self, chat: &mut Chat, target: &str, anchor: u64) -> Option<(Profile, Option<String>)> {
-        if chat.is_streaming() {
+        if chat.is_working() {
             return None;
         }
         let question = chat.draft.text().trim().to_string();
@@ -329,12 +330,12 @@ impl Ai {
             anchor,
         });
         let (task, handle) = Task::run(self.client.stream(&profile, key, &req), move |item| Message::AiEvent(tab, item)).abortable();
-        chat.streaming = Some(handle);
+        chat.working = Some(handle);
         task
     }
 
     pub fn retry(&self, tab: TabId, chat: &mut Chat, target: &str, agent: assist::Agent, anchor: u64) -> Task<Message> {
-        if chat.is_streaming() || chat.turns.last().is_none_or(|t| t.role != Role::User) {
+        if chat.is_working() || chat.turns.last().is_none_or(|t| t.role != Role::User) {
             return Task::none();
         }
         let profile = self.active().clone();

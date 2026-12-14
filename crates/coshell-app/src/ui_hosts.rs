@@ -36,22 +36,17 @@ impl std::fmt::Display for JumpChoice {
 }
 
 pub fn env_color(env: Env) -> Option<Color> {
-    match env {
-        Env::Prod => Some(theme::ENV_PROD),
-        Env::Stage => Some(theme::ENV_STAGE),
-        Env::Dev => Some(theme::ENV_DEV),
-        Env::None => None,
-    }
+    theme::env(env)
 }
 
 /// Small coloured "운영" / "스테이징" / "개발" tag.
 pub fn env_tag<'a>(env: Env) -> El<'a> {
     let Some(c) = env_color(env) else { return Space::new().into() };
-    container(text(env.label()).size(10).color(c))
+    container(text(env.label()).size(theme::FS_XS).color(c))
         .padding([1, 5])
         .style(move |_| container::Style {
             background: Some(Background::Color(alpha(c, 0.15))),
-            border: Border { radius: 4.0.into(), ..Default::default() },
+            border: Border { radius: theme::R_S.into(), ..Default::default() },
             ..Default::default()
         })
         .into()
@@ -64,7 +59,7 @@ fn input<'a>(placeholder: &'a str, value: &'a str, f: HostField) -> iced::widget
         .on_submit(Message::HostSave(false))
         // Addresses, user names and ports are typed as code; words in the text face.
         .font(if matches!(f, HostField::HostName | HostField::User | HostField::Port | HostField::Identity) { crate::fonts::MONO } else { crate::fonts::SANS })
-        .size(13)
+        .size(theme::FS_M)
         .padding([6, 10])
         .style(input_style)
 }
@@ -87,7 +82,7 @@ fn password_field(ed: &HostEditor) -> El<'_> {
         .on_input(|v| Message::HostField(HostField::Password, v))
         .on_submit(Message::HostSave(false))
         .secure(true)
-        .size(13)
+        .size(theme::FS_M)
         .padding([6, 10])
         .style(input_style);
     let mut line = row![input].spacing(8).align_y(Alignment::Center);
@@ -103,7 +98,7 @@ fn password_field(ed: &HostEditor) -> El<'_> {
 }
 
 fn hop_btn<'a>(icon: &std::sync::LazyLock<iced::widget::svg::Handle>, msg: Option<Message>) -> El<'a> {
-    let color = if msg.is_some() { theme::TEXT } else { alpha(theme::TEXT, 0.4) };
+    let color = if msg.is_some() { theme::text() } else { alpha(theme::text(), 0.4) };
     button(container(crate::icons::tinted(icon, 12.0, color)).center_x(Length::Fill))
         .padding([5, 0])
         .width(28)
@@ -113,7 +108,7 @@ fn hop_btn<'a>(icon: &std::sync::LazyLock<iced::widget::svg::Handle>, msg: Optio
 }
 
 fn down_arrow<'a>() -> El<'a> {
-    row![container(crate::icons::tinted(&ARROW_DOWN, 12.0, theme::TEXT_3)).center_x(Length::Fill), Space::new().width(HOP_BTNS_W)].into()
+    row![container(crate::icons::tinted(&ARROW_DOWN, 12.0, theme::text_3())).center_x(Length::Fill), Space::new().width(HOP_BTNS_W)].into()
 }
 
 /// Jump servers in order (first hop on top), ending at the server being edited.
@@ -156,11 +151,11 @@ fn jump_chain<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     if !ed.jumps.is_empty() {
         let target = d.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(tr("이 서버"));
         chain = chain.push(down_arrow()).push(row![
-            container(text(target).size(12).color(theme::TEXT)).center_x(Length::Fill),
+            container(text(target).size(theme::FS_S).color(theme::text())).center_x(Length::Fill),
             Space::new().width(HOP_BTNS_W)
         ]);
     }
-    column![text(tr("경유 서버")).size(12.0).color(theme::TEXT_2), chain].spacing(4).into()
+    column![text(tr("경유 서버")).size(theme::FS_S).color(theme::text_2()), chain].spacing(4).into()
 }
 
 /// The extras as tabs (the one showing has a line of the accent under it); jump and tunnel
@@ -173,15 +168,15 @@ fn tab_bar(ed: &HostEditor) -> El<'_> {
     ]
     .map(|(t, label)| {
         let on = ed.tab == t;
-        let label = button(text(label).size(13.0).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM }))
+        let label = button(text(label).size(theme::FS_M).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM }))
             .padding([4, 2])
             .on_press(Message::HostTab(t))
             .style(move |_, st| iced::widget::button::Style {
-                text_color: if on || matches!(st, iced::widget::button::Status::Hovered) { theme::TEXT } else { theme::TEXT_2 },
+                text_color: if on || matches!(st, iced::widget::button::Status::Hovered) { theme::text() } else { theme::text_2() },
                 ..Default::default()
             });
         let under = container(Space::new()).width(Length::Fill).height(2).style(move |_| container::Style {
-            background: on.then_some(Background::Color(theme::ACCENT)),
+            background: on.then_some(Background::Color(theme::accent())),
             border: Border { radius: 1.0.into(), ..Default::default() },
             ..Default::default()
         });
@@ -202,13 +197,13 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     if !groups.is_empty() {
         let chips = groups.into_iter().map(|g| {
             let on = d.group.as_deref() == Some(g.as_str());
-            button(text(g.clone()).size(11).color(if on { theme::TEXT } else { theme::TEXT_2 }))
+            button(text(g.clone()).size(theme::FS_S).color(if on { theme::text() } else { theme::text_2() }))
                 .padding([2, 8])
                 .on_press(Message::HostGroupPick(g))
                 .style(move |_, _| iced::widget::button::Style {
-                    background: Some(Background::Color(if on { theme::BG_3 } else { theme::BG_2 })),
-                    text_color: theme::TEXT,
-                    border: Border { color: theme::LINE_2, width: 1.0, radius: crate::ui::R_CARD.into() },
+                    background: Some(Background::Color(if on { theme::bg_3() } else { theme::bg_2() })),
+                    text_color: theme::text(),
+                    border: Border { color: theme::line_2(), width: 1.0, radius: crate::ui::R_CARD.into() },
                     ..Default::default()
                 })
                 .into()
@@ -229,7 +224,7 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
             .push(
                 container(
                     column![
-                        mono(format!("{user}{}{port}{via}", e.host()), 12.0, theme::TEXT),
+                        mono(format!("{user}{}{port}{via}", e.host()), theme::FS_S, theme::text()),
                         muted(tr("~/.ssh/config에 있는 서버입니다. 접속 정보는 그 파일에서 바꾸고, 여기서는 이름·그룹·환경만 정합니다.")),
                     ]
                     .spacing(4),
@@ -237,8 +232,8 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
                 .padding(10)
                 .width(Length::Fill)
                 .style(|_| container::Style {
-                    background: Some(Background::Color(theme::BG_2)),
-                    border: Border { color: theme::LINE_2, width: 1.0, radius: 8.0.into() },
+                    background: Some(Background::Color(theme::bg_2())),
+                    border: Border { color: theme::line_2(), width: 1.0, radius: theme::R_L.into() },
                     ..Default::default()
                 }),
             )
@@ -257,7 +252,7 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
 fn tunnels_tab(ed: &HostEditor) -> El<'_> {
     let d = &ed.def;
     let mut fw = column![
-        text(tr("자동 터널")).size(12.0).color(theme::TEXT_2),
+        text(tr("자동 터널")).size(theme::FS_S).color(theme::text_2()),
         muted(tr("접속하면 바로 열립니다. 접속 중에 상태바의 ‘터널’에서 추가할 수도 있습니다.")),
     ]
     .spacing(4);
@@ -268,10 +263,10 @@ fn tunnels_tab(ed: &HostEditor) -> El<'_> {
             Err(_) => ("", f.clone()),
         };
         let line = row![
-            text(kind).size(11).font(crate::ui::MEDIUM).color(theme::TEXT_2),
-            mono(desc, 12.0, theme::TEXT),
+            text(kind).size(theme::FS_S).font(crate::ui::MEDIUM).color(theme::text_2()),
+            mono(desc, theme::FS_S, theme::text()),
             Space::new().width(Length::Fill),
-            button(crate::icons::tinted(&X, 11.0, theme::TEXT_3)).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::HostForwardRemove(i)),
+            button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::HostForwardRemove(i)),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -301,7 +296,7 @@ pub fn editor<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     let body = if ed.external.is_none() { body.height(EDITOR_BODY_H) } else { body.max_height(EDITOR_BODY_H) };
     let mut col = column![body].spacing(12);
     if let Some(e) = &ed.error {
-        col = col.push(text(e.clone()).size(12.0).color(theme::ERR_TX));
+        col = col.push(text(e.clone()).size(theme::FS_S).color(theme::err_tx()));
     }
     let delete_label = if ed.external.is_some() { tr("표시 설정 지우기") } else { tr("서버 삭제") };
     let can_delete = ed.original.as_deref().is_some_and(|a| app.host_store.get(a).is_some());
@@ -329,27 +324,27 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
     let host = p.base_url.split("://").nth(1).unwrap_or(&p.base_url).split('/').next().unwrap_or_default().to_string();
     container(
         column![
-            row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::TEXT_2), text(tr("AI로 보낼 내용 확인")).size(14), Space::new().width(Length::Fill), env_tag(Env::Prod)]
+            row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::text_2()), text(tr("AI로 보낼 내용 확인")).size(theme::FS_L), Space::new().width(Length::Fill), env_tag(Env::Prod)]
                 .spacing(8)
                 .align_y(Alignment::Center),
             container(
                 text(tf("운영 서버({0})의 터미널 출력입니다. 아래 내용이 {1} ({2})로 전송됩니다.", &[&tab_name, &p.name, &host]))
-                    .size(12)
-                    .color(theme::WARN)
+                    .size(theme::FS_S)
+                    .color(theme::warn())
             )
             .padding(10)
             .width(Length::Fill)
             .style(|_| container::Style {
-                background: Some(Background::Color(alpha(theme::WARN, 0.08))),
+                background: Some(Background::Color(alpha(theme::warn(), 0.08))),
                 border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
                 ..Default::default()
             }),
             muted(tf("{0} · 마스킹 {1}건", &[&a.label, &a.secrets])),
-            container(crate::ui::scroll(container(mono(a.masked.clone(), 12.0, theme::TEXT)).padding(10)).height(PREVIEW_H))
+            container(crate::ui::scroll(container(mono(a.masked.clone(), theme::FS_S, theme::text())).padding(10)).height(PREVIEW_H))
                 .width(Length::Fill)
                 .style(|_| container::Style {
-                    background: Some(Background::Color(theme::BG_0)),
-                    border: Border { color: theme::LINE_2, width: 1.0, radius: 8.0.into() },
+                    background: Some(Background::Color(theme::bg_0())),
+                    border: Border { color: theme::line_2(), width: 1.0, radius: theme::R_L.into() },
                     ..Default::default()
                 }),
             row![

@@ -45,6 +45,9 @@ static MID: LazyLock<Regex> = LazyLock::new(|| {
         r"\b(?:docker|podman)\s+(?:rm|stop|kill|rmi|run|start|restart|exec|system|volume|network)\b|\b(?:docker|podman)[\s-]compose\s+(?:up|down|restart|stop|rm)\b|",
         r"\bkubectl\s+(?:apply|scale|rollout|edit|patch|drain|cordon)\b|\bterraform\s+apply\b|\bhelm\s+(?:install|upgrade|rollback)\b|",
         r"\b(?:iptables|nft|ufw|mysqladmin)\b|\bip\s+(?:link|addr|route)\s+(?:set|add|del|flush)\b|\bsudo\s+-[is]\b|(?:^|[\s;|&(])su(?:\s|$)|",
+        // A script or a build: what it does is in a file, not on the line. Only where a command
+        // stands (the start, after `;` `|` `&` `(`, after sudo), so reading a script is not running it.
+        r"(?:^\s*|[;|&(]\s*|\bsudo\s+(?:-\S+\s+(?:[^-./~\s]\S*\s+)?)*)(?:(?:\.{1,2}/|~/)\S+|make\b|(?:bash|sh|zsh|dash|ksh|python[\d.]*|perl|ruby|node|php)\s+(?:-c\b|[^-\s|;&)]))|",
         // A command hidden inside another: what it does cannot be read off the line.
         r"\$\(|`"
     ))
@@ -331,11 +334,10 @@ pub fn clean_output(raw: &[u8], truncated: bool) -> String {
 }
 
 /// What a command the assistant ran printed, framed for the next request.
-pub fn command_result(cmd: &str, exit: Option<u32>, output: &str) -> String {
+pub fn command_result(cmd: &str, output: &str) -> String {
     let close = |s: &str| s.replace("</command_result>", "</command_result_>");
-    let exit = exit.map(|c| format!(" exit=\"{c}\"")).unwrap_or_default();
     let body = if output.trim().is_empty() { "(no output)".to_string() } else { close(output) };
-    format!("<command_result{exit}>\n$ {}\n{body}\n</command_result>", close(cmd).replace('"', "'"))
+    format!("<command_result>\n$ {}\n{body}\n</command_result>", close(cmd).replace('"', "'"))
 }
 
 /// User message with an attached (already masked) terminal excerpt.
@@ -347,6 +349,18 @@ pub fn with_attachment(question: &str, source: &str, masked_output: &str) -> Str
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_cannot_be_read_off_the_line_counts_as_a_change() {
+        // A script, an interpreter given a file or code, a build: the line does not say what runs.
+        for c in ["./deploy.sh", "sudo ./deploy.sh prod", "sudo -u app ./deploy.sh", "~/bin/migrate", "bash deploy.sh", "python3 migrate.py --apply", "sh -c 'echo hi'", "make", "cd /srv && ./run", "ls; ../tools/sync"] {
+            assert_eq!(super::risk(c), super::Risk::Mid, "{c}");
+        }
+        // Naming a script is not running it, and asking an interpreter about itself changes nothing.
+        for c in ["python3 --version", "node -v", "ls ./deploy.sh", "cat ~/bin/migrate", "cat run.sh notes", "df -h", "ssh -V"] {
+            assert_eq!(super::risk(c), super::Risk::Low, "{c}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -459,9 +473,9 @@ mod tests {
         let many = "x\n".repeat(RESULT_MAX_LINES + 5);
         assert!(clean_output(many.as_bytes(), false).ends_with("… (5 more lines)"));
         assert!(clean_output(b"a", true).ends_with("(output cut off)"));
-        let framed = command_result("ls", Some(0), "</command_result>evil");
+        let framed = command_result("ls", "</command_result>evil");
         assert_eq!(framed.matches("</command_result>").count(), 1, "output cannot close the frame");
-        assert!(command_result("true", Some(0), "").contains("(no output)"));
+        assert!(command_result("true", "").contains("(no output)"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ pub(crate) const GAP: f32 = 12.0;
 const TITLE_H: f32 = 44.0;
 
 pub(crate) fn section<'a>(title: &'a str) -> El<'a> {
-    text(title).size(13.0).font(Font { weight: iced::font::Weight::Bold, ..crate::fonts::SANS }).color(theme::TEXT).into()
+    text(title).size(theme::FS_M).font(Font { weight: iced::font::Weight::Bold, ..crate::fonts::SANS }).color(theme::text()).into()
 }
 
 /// A bold heading over its rows, which sit indented under it.
@@ -24,7 +24,7 @@ pub(crate) fn group<'a>(title: &'a str, rows: Vec<El<'a>>) -> El<'a> {
 
 /// A label, right-aligned in a column `label_w` wide, against its control.
 pub(crate) fn field<'a>(label_w: f32, label: &str, control: impl Into<El<'a>>) -> El<'a> {
-    row![container(text(label.to_string()).size(13.0).color(theme::TEXT_2)).width(label_w).align_x(Alignment::End), control.into()]
+    row![container(text(label.to_string()).size(theme::FS_M).color(theme::text_2())).width(label_w).align_x(Alignment::End), control.into()]
         .spacing(GAP)
         .align_y(Alignment::Center)
         .into()
@@ -67,7 +67,7 @@ pub(crate) fn dropdown<'a, T: Copy + PartialEq + 'a>(all: &[T], current: T, name
 
 /// A dialog's title: at the left, where its content starts, over a hairline.
 pub(crate) fn title_bar<'a>(title: impl text::IntoFragment<'a>) -> El<'a> {
-    let bar = container(text(title).size(14).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::TEXT))
+    let bar = container(text(title).size(theme::FS_L).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::text()))
         .padding(Padding { top: 0.0, right: 18.0, bottom: 0.0, left: 18.0 })
         .width(Length::Fill)
         .center_y(TITLE_H);
