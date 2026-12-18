@@ -384,9 +384,9 @@ fn user_turn(t: &Turn) -> El<'_> {
     if let Some(a) = &t.attachment {
         col = col.push(chip(a.to_string()));
     }
-    col = col.push(plain(&t.text, crate::ui::MEDIUM, QUESTION_TEXT, (QUESTION_TEXT * 1.55).round(), theme::SLATE_100));
+    col = col.push(plain(&t.text, BOLD, QUESTION_TEXT, (QUESTION_TEXT * 1.55).round(), theme::SLATE_100));
     // A question: the `#` that asked it in the margin, the words in the interface's face.
-    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold)).color(theme::TEXT_3)).center_y((QUESTION_TEXT * 1.55).round());
+    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold)).color(theme::ACCENT_HI)).center_y((QUESTION_TEXT * 1.55).round());
     container(crate::ui::gutter_row(mark, Color::TRANSPARENT, col)).padding(Padding::ZERO.top(8.0)).into()
 }
 
@@ -395,9 +395,9 @@ const QUESTION_TEXT: f32 = 15.0;
 
 const BOLD: Font = Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS };
 
-/// Bold numbers, sizes and warnings stand out in amber (the design's rule).
+/// Reserve warning ink for explicit cautions, including in capacity reports.
 fn warn_bold(s: &str) -> bool {
-    s.contains('%') || s.contains("GB") || s.ends_with('G') || s.contains("G ") || ["경고", "주의", "위험"].iter().any(|w| s.contains(w))
+    ["경고", "주의", "위험"].iter().any(|w| s.contains(w))
 }
 
 /// One line of Markdown inline text: `code` and **bold**.
@@ -443,21 +443,12 @@ fn table<'a>(rows: Vec<Vec<String>>) -> El<'a> {
             let v = cells.get(c).cloned().unwrap_or_default();
             container(inline(&v, 12.0, head)).padding([5, 8]).width(Length::FillPortion(1)).into()
         }));
-        col = col.push(container(line).width(Length::Fill).style(move |_| container::Style {
-            background: head.then_some(Background::Color(theme::BG_2)),
-            border: Border { color: theme::LINE, width: if head { 0.0 } else { 0.5 }, radius: 0.0.into() },
-            ..Default::default()
-        }));
+        col = col.push(line);
+        if head {
+            col = col.push(crate::ui::rule(true));
+        }
     }
-    container(col)
-        .width(Length::Fill)
-        .clip(true)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::BG_0)),
-            border: Border { color: theme::LINE_2, width: 1.0, radius: crate::ui::R_CONTROL.into() },
-            ..Default::default()
-        })
-        .into()
+    col.width(Length::Fill).into()
 }
 
 /// The model's prose as light Markdown: headings, lists, tables, **bold**, `code`.
@@ -510,23 +501,22 @@ fn prose<'a>(s: &str) -> El<'a> {
 /// Card around a command (suggested or run).
 fn cmd_card_style(line: Color) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(Background::Color(alpha(theme::BG_0, 0.9))),
-        border: Border { color: line, width: 1.0, radius: crate::ui::R_CARD.into() },
+        background: Some(Background::Color(theme::CARD)),
+        border: Border { color: line, width: 1.0, radius: crate::ui::R_CONTROL.into() },
         ..Default::default()
     }
 }
 
-/// `>_ command` on one line, cut with … (the full text on hover).
+/// Keep the whole suggestion visible, including long paths and subsequent commands.
 fn cmd_line<'a>(cmd: &str) -> El<'a> {
-    let first = cmd.lines().next().unwrap_or("");
-    let shown = if cmd.lines().count() > 1 { format!("{first} …") } else { first.to_string() };
-    let line = row![
+    row![
         text("$").size(12).font(crate::fonts::MONO).color(theme::TEXT_3),
-        container(text(shown).size(12).font(crate::fonts::MONO).color(theme::TEXT).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
+        text(cmd.to_owned()).size(12).font(crate::fonts::MONO).color(theme::TEXT)
+            .width(Length::Fill).wrapping(text::Wrapping::WordOrGlyph),
     ]
     .spacing(6)
-    .align_y(Alignment::Center);
-    tip(container(line).width(Length::Fill), cmd.to_string(), iced::widget::tooltip::Position::Top)
+    .width(Length::Fill)
+    .into()
 }
 
 /// Small bordered button on a command card (해석, ✎).
@@ -542,8 +532,7 @@ fn card_btn<'a>(content: impl Into<El<'a>>, msg: Option<Message>) -> button::But
     })
 }
 
-/// A command that was run, as a step: `실행  cmd` with 해석 and its status, then a panel of
-/// what went in (IN) and what came out (OUT: the first lines, all of it on click).
+/// A saved run keeps the command in IN and its status in the heading.
 fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a> {
     let (color, status, done) = match &e.state {
         ExecState::Running => (theme::INFO, tr("실행 중…").to_string(), false),
@@ -554,10 +543,10 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     };
     let interpret = tf("방금 실행한 `{0}` 결과를 해석하고 다음 단계를 알려줘.", &[&e.cmd]);
     let mut head = row![
-        text(if e.manual { tr("실행") } else { tr("조회") }).size(13).font(SEMIBOLD).color(theme::TEXT),
-        container(text(e.cmd.lines().next().unwrap_or("").to_string()).size(13.0).color(theme::TEXT_2).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true),
+        container(text(status).size(12).font(crate::ui::MEDIUM).color(color)).center_y(22),
+        Space::new().width(Length::Fill),
     ]
-    .spacing(8)
+    .spacing(10)
     .align_y(Alignment::Center);
     if done {
         head = head.push(tip(
@@ -566,9 +555,8 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
             iced::widget::tooltip::Position::Top,
         ));
     }
-    head = head.push(text(status).size(11).font(crate::ui::MEDIUM).color(color));
     // What went in and what came out, each under a small grey label; both can be selected.
-    let label = |s: &'static str| container(text(s).size(11.0).font(crate::fonts::MONO).color(theme::TEXT_3)).width(IO_LABEL_W);
+    let label = |s: &'static str| container(text(s).size(11.0).font(crate::fonts::MONO).color(theme::TEXT_3)).width(crate::ui::IO_LABEL_W).center_y(17);
     let input = row![label("IN"), container(mono_sel(&e.cmd, 12.0, theme::TEXT)).width(Length::Fill)];
     let out_text = match &e.state {
         ExecState::Done { output, .. } if output.trim().is_empty() => tr("(출력 없음)").to_string(),
@@ -599,11 +587,12 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     if !matches!(e.state, ExecState::Running | ExecState::Typed) {
         col = col.push(output);
     }
-    crate::ui::gutter_row(Space::new(), alpha(theme::ACCENT, 0.8), col)
+    let (actor, ink) = if e.manual { (tr("수동"), theme::TEXT_2) } else { ("AI", theme::ACCENT_HI) };
+    let mark = container(text(actor).size(11).font(SEMIBOLD).color(ink)).center_y(22);
+    crate::ui::gutter_row(mark, alpha(theme::ACCENT, 0.8), col)
 }
 
-/// The IN / OUT labels' column, and how many lines of output show before it is opened.
-const IO_LABEL_W: f32 = 40.0;
+/// Lines of output shown before expansion.
 const OUT_PREVIEW: usize = 6;
 
 fn risk_badge<'a>(r: Risk) -> El<'a> {
@@ -612,7 +601,7 @@ fn risk_badge<'a>(r: Risk) -> El<'a> {
         Risk::Mid => (theme::WARN, tr("주의")),
         Risk::High => (theme::ERR_TX, tr("위험")),
     };
-    container(text(label).size(10).color(c))
+    container(text(label).size(11).font(crate::ui::MEDIUM).color(c))
         .padding([1, 6])
         .style(move |_| container::Style {
             background: Some(Background::Color(alpha(c, 0.15))),
@@ -653,11 +642,11 @@ fn command_card<'a>(tab: &'a Tab, index: usize, lang: String, code: String, clos
     let insert = shell && closed && live && !multiline_blocked;
     let mut col = column![].spacing(8);
     if let Some(desc) = desc {
-        col = col.push(container(text(desc).size(11).color(theme::TEXT_2).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true));
+        col = col.push(text(desc).size(12).color(theme::TEXT_2).wrapping(text::Wrapping::WordOrGlyph));
     }
     let mut actions = row![].spacing(4).align_y(Alignment::Center);
     if shell && r != Risk::Low {
-        actions = actions.push(container(risk_badge(r)).padding(Padding::ZERO.right(4.0)));
+        actions = actions.push(risk_badge(r)).push(Space::new().width(Length::Fill));
     }
     if confirming {
         actions = actions.push(
@@ -678,7 +667,12 @@ fn command_card<'a>(tab: &'a Tab, index: usize, lang: String, code: String, clos
             ));
     }
     actions = actions.push(run_button(tab, index, &cmd, can_run && !placeholder, multiline_blocked, placeholder, guard));
-    col = col.push(row![cmd_line(&cmd), actions].spacing(8).align_y(Alignment::Center));
+    // Give changes and multi-line scripts a full-width review area before the controls.
+    if confirming || (shell && r != Risk::Low) || cmd.contains('\n') {
+        col = col.push(cmd_line(&cmd)).push(container(actions).align_right(Length::Fill));
+    } else {
+        col = col.push(row![cmd_line(&cmd), actions].spacing(8).align_y(Alignment::Center));
+    }
     if confirming {
         let msg = if tab.env == crate::hosts::Env::Prod {
             tf("운영 서버({0})에 영향을 줄 수 있는 명령어입니다. 실행하시겠습니까?", &[&tab.display_name()])

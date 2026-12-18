@@ -23,8 +23,6 @@ const TEXT: f32 = 13.0;
 const R_DOCK: f32 = crate::ui::R_CONTROL;
 /// Output line height (the design's `leading-6`).
 const OUTPUT_LINE_H: f32 = 24.0;
-/// The IN / OUT labels' column on a command the assistant ran.
-const IO_LABEL_W: f32 = 40.0;
 const MONO_SEMIBOLD: Font = crate::fonts::weight(MONO, iced::font::Weight::Semibold);
 const MONO_MEDIUM: Font = crate::fonts::weight(MONO, iced::font::Weight::Medium);
 const MONO_BOLD: Font = crate::fonts::weight(MONO, iced::font::Weight::Bold);
@@ -242,7 +240,7 @@ fn block_row<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, ho
     let has_output = !b.output.iter().all(|l| l.text.trim().is_empty());
     if by_ai {
         // Each label sits on the first line of what it names; the command lines up with the output.
-        let label = |s: &'static str, line: f32| container(mono(s, 11.0, theme::TEXT_3)).width(IO_LABEL_W).center_y(line);
+        let label = |s: &'static str, line: f32| container(mono(s, 11.0, theme::TEXT_3)).width(crate::ui::IO_LABEL_W).center_y(line);
         col = col.push(row![label("IN", 18.0), container(cmd_text()).width(Length::Fill).padding(Padding::ZERO.left(4.0))]);
         if has_output {
             col = col.push(row![label("OUT", OUTPUT_LINE_H), container(output_text(&b.output, query, paint)).width(Length::Fill)]);

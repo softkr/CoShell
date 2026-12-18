@@ -196,6 +196,26 @@ fn risk_badges_and_labels_render() {
 }
 
 #[test]
+fn long_command_wraps_above_its_actions_in_a_narrow_window() {
+    let mut app = app();
+    let id = block_tab(&mut app, b"me@host:~ $ ");
+    let cmd = format!("sudo rm -rf /tmp/{}", "long-name-".repeat(10));
+    let tab = tab_mut(&mut app, id);
+    tab.chat.turns.push(turn(Role::User, "캐시 정리"));
+    tab.chat.turns.push(turn(Role::Assistant, &format!("```bash\n{cmd}\n```")));
+    load_fonts();
+    let settings = iced::Settings { default_font: crate::fonts::SANS, ..Default::default() };
+    let mut ui = iced_test::Simulator::with_size(settings, (840.0, 640.0), ui::view(&app));
+    let preview = ui.find(cmd.as_str()).expect("complete command").bounds();
+    let warning = ui.find("위험").expect("risk stays visible").bounds();
+    assert!(preview.height > 24.0, "long path should wrap: {preview:?}");
+    assert!(preview.y + preview.height <= warning.y, "actions below the last line");
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("command-narrow"));
+    }
+}
+
+#[test]
 fn settings_dialog_never_shows_stored_key() {
     let mut app = app_with("", HostStore::default(), None, ai_with("claude", &[("claude", "sk-ant-SECRET-VALUE")]));
     let _ = app.update(Message::AiSettingsOpen);
@@ -535,6 +555,13 @@ fn server_page_groups_cards_and_actions() {
     for t in ["Devora", "Softkr", "~/.ssh/config", "라즈베리파이", "ssh ubuntu@198.51.100.10:3022", "ssh ubuntu@203.0.113.25", "ssh admin@192.0.2.5"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
+    let address_x = |ui: &mut iced_test::Simulator<'_, Message>, address: &'static str| {
+        ui.find(address).unwrap().bounds().x
+    };
+    // Different name lengths, groups and missing environment tags keep the same address axis.
+    let x = address_x(&mut ui, "ssh ubuntu@198.51.100.10:3022");
+    assert_eq!(x, address_x(&mut ui, "ssh ubuntu@203.0.113.25"));
+    assert_eq!(x, address_x(&mut ui, "ssh admin@192.0.2.5"));
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
         let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("servers"));
     }

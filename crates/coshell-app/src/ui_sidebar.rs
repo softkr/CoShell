@@ -154,7 +154,7 @@ const SERVER_R: f32 = crate::ui::R_ROW;
 /// that is not connected, so a long list of them stays short.
 const ROW_GAP: f32 = 3.0;
 const ROW_PAD: f32 = 8.0;
-const ROW_PAD_IDLE: f32 = 5.0;
+const ROW_PAD_IDLE: f32 = 4.0;
 /// Size of a server's dot and the room round it for the arc that runs while it connects.
 const PULSE_BOX: f32 = 16.0;
 const PULSE_DOT: f32 = 8.0;
@@ -336,7 +336,7 @@ fn servers(app: &CoShell) -> El<'_> {
                 let names = column![
                     // A name is prose (often Korean): the interface's face. The address under it is data.
                     text(app.display_of(&alias)).size(13).font(crate::ui::MEDIUM).color(if idle { theme::SLATE_300 } else { theme::TEXT }).wrapping(text::Wrapping::None),
-                    text(e.host().to_string()).size(10).font(crate::fonts::MONO).color(if active || on { theme::TEXT_2 } else { theme::TEXT_3 }).wrapping(text::Wrapping::None),
+                    text(e.host().to_string()).size(11).font(crate::fonts::MONO).color(if active || on { theme::TEXT_2 } else { theme::TEXT_3 }).wrapping(text::Wrapping::None),
                 ]
                 .spacing(1);
                 // What it runs is only known (and only matters) once it is in use.
@@ -374,7 +374,7 @@ fn servers(app: &CoShell) -> El<'_> {
                     }
                     None => line.into(),
                 };
-                let row_btn = button(line).width(Length::Fill).padding([pad_y, 10.0]).on_press_maybe(msg).style(move |_, st| {
+                let row_btn = button(line).width(Length::Fill).padding(Padding { top: pad_y, bottom: pad_y, left: if idle { 22.0 } else { 8.0 }, right: 8.0 }).on_press_maybe(msg).style(move |_, st| {
                         let hover = hovered || menu_open || matches!(st, button::Status::Hovered | button::Status::Pressed);
                         button::Style {
                             // Lines of a list, not cards: the open server has a grey wash, one under

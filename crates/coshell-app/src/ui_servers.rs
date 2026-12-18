@@ -7,14 +7,12 @@ use iced::{Alignment, Background, Border, Font, Length, Padding};
 
 use crate::app::{CoShell, Message};
 use crate::hosts::Env;
-use crate::theme::{self, alpha};
+use crate::theme;
 use crate::icons::{MORE, PLUS};
 use crate::ui::{Btn, El, btn_style, icon_text_btn, input_style, mono, muted};
 
 /// Widest the list gets: a line stays readable on a wide window.
 const LIST_MAX_W: f32 = 880.0;
-/// The bar of its environment's colour at the start of a server's line.
-const ENV_BAR: (f32, f32) = (3.0, 16.0);
 /// Group for hosts that live only in ~/.ssh/config.
 const SSH_CONFIG_GROUP: &str = "~/.ssh/config";
 const NO_GROUP: &str = "그룹 없음";
@@ -66,30 +64,28 @@ pub(crate) fn cards(app: &CoShell) -> Vec<(String, Vec<Card>)> {
     groups
 }
 
-/// A server as a line of the list: a bar of its environment's colour, its name, how it is
-/// reached, then `trailing`. `size` is its name's.
+/// Reserve the same columns even when the environment or jump host is absent.
 fn line(c: Card, size: f32, on_press: Message, trailing: El<'static>) -> El<'static> {
-    let colour = crate::ui_hosts::env_color(c.env);
-    let bar = container(Space::new()).width(ENV_BAR.0).height(ENV_BAR.1).style(move |_| container::Style {
-        background: colour.map(Background::Color),
-        border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-        ..Default::default()
-    });
-    let mut content = row![bar, text(c.title).size(size).font(crate::ui::MEDIUM).color(theme::TEXT).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
-    if let Some(colour) = colour {
-        content = content.push(text(c.env.label()).size(11).color(colour));
-    }
-    content = content.push(mono(c.command, 12.0, theme::TEXT_3));
-    if let Some(v) = c.via {
-        content = content.push(text(format!("via {v}")).size(11).color(theme::TEXT_3).wrapping(text::Wrapping::None));
-    }
-    content = content.push(Space::new().width(Length::Fill)).push(trailing);
+    let env = crate::ui_hosts::env_color(c.env);
+    let content = row![
+        text(c.title).size(size).font(crate::ui::MEDIUM).color(theme::TEXT)
+            .width(Length::FillPortion(3)).wrapping(text::Wrapping::WordOrGlyph),
+        text(if env.is_some() { c.env.label() } else { "" }).size(11).font(crate::ui::MEDIUM)
+            .color(env.unwrap_or(theme::TEXT_3)).width(64),
+        text(c.command).size(12).font(crate::fonts::MONO).color(theme::SLATE_300)
+            .width(Length::FillPortion(6)).wrapping(text::Wrapping::WordOrGlyph),
+        text(c.via.map(|v| format!("via {v}")).unwrap_or_default()).size(11).color(theme::TEXT_2)
+            .width(Length::FillPortion(3)).wrapping(text::Wrapping::WordOrGlyph),
+        trailing,
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
     button(content)
         .width(Length::Fill)
-        .padding(Padding { top: 7.0, right: 8.0, bottom: 7.0, left: 0.0 })
+        .padding(Padding { top: 9.0, right: 8.0, bottom: 9.0, left: 8.0 })
         .on_press(on_press)
         .style(|_, status| button::Style {
-            background: matches!(status, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(alpha(iced::Color::WHITE, 0.06))),
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::HOVER)),
             text_color: theme::TEXT,
             border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
             ..Default::default()
@@ -112,14 +108,14 @@ fn heading<'a>(group: &str, count: usize, action: Option<El<'a>>) -> El<'a> {
 pub fn page(app: &CoShell) -> El<'_> {
     let total = app.hosts.len();
     let header = row![
-        text(tr("서버")).size(18),
+        text(tr("서버")).size(19).font(crate::ui::SEMIBOLD),
         muted(tf("{0}개", &[&total])),
-        Space::new().width(Length::Fill),
+        Space::new().width(Length::FillPortion(1)),
         text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
             .on_input(Message::HostFilter)
             .size(13.0)
             .padding([6, 10])
-            .width(260)
+            .width(Length::Fill)
             .style(input_style),
         icon_text_btn(&PLUS, tr("새 서버"), Btn::Primary, Some(Message::HostNewIn(None))),
     ]

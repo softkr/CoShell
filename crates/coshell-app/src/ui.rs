@@ -204,6 +204,8 @@ fn scroll_style(theme: &Theme, status: scrollable::Status, area: u64) -> scrolla
     scrollable::Style { vertical_rail: rail, horizontal_rail: rail, ..scrollable::default(theme, status) }
 }
 
+/// Shared by live and saved command output.
+pub(crate) const IO_LABEL_W: f32 = 32.0;
 /// The stream's left margin: when a command ran, `#` beside a question, the assistant's mark.
 pub(crate) const GUTTER_W: f32 = 62.0;
 /// The line down the margin's edge, and the space between it and what it marks.
