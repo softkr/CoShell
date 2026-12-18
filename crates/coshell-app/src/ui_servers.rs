@@ -68,13 +68,13 @@ pub(crate) fn cards(app: &CoShell) -> Vec<(String, Vec<Card>)> {
 fn line(c: Card, size: f32, on_press: Message, trailing: El<'static>) -> El<'static> {
     let env = crate::ui_hosts::env_color(c.env);
     let content = row![
-        text(c.title).size(size).font(crate::ui::MEDIUM).color(theme::TEXT)
+        text(c.title).size(size).font(crate::ui::MEDIUM).color(theme::text())
             .width(Length::FillPortion(3)).wrapping(text::Wrapping::WordOrGlyph),
-        text(if env.is_some() { c.env.label() } else { "" }).size(11).font(crate::ui::MEDIUM)
-            .color(env.unwrap_or(theme::TEXT_3)).width(64),
-        text(c.command).size(12).font(crate::fonts::MONO).color(theme::SLATE_300)
+        text(if env.is_some() { c.env.label() } else { "" }).size(theme::FS_XS).font(crate::ui::MEDIUM)
+            .color(env.unwrap_or(theme::text_3())).width(64),
+        text(c.command).size(theme::FS_S).font(crate::fonts::MONO).color(theme::slate_300())
             .width(Length::FillPortion(6)).wrapping(text::Wrapping::WordOrGlyph),
-        text(c.via.map(|v| format!("via {v}")).unwrap_or_default()).size(11).color(theme::TEXT_2)
+        text(c.via.map(|v| format!("via {v}")).unwrap_or_default()).size(theme::FS_XS).color(theme::text_2())
             .width(Length::FillPortion(3)).wrapping(text::Wrapping::WordOrGlyph),
         trailing,
     ]
@@ -85,8 +85,8 @@ fn line(c: Card, size: f32, on_press: Message, trailing: El<'static>) -> El<'sta
         .padding(Padding { top: 9.0, right: 8.0, bottom: 9.0, left: 8.0 })
         .on_press(on_press)
         .style(|_, status| button::Style {
-            background: matches!(status, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::HOVER)),
-            text_color: theme::TEXT,
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::hover())),
+            text_color: theme::text(),
             border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
             ..Default::default()
         })
@@ -95,7 +95,7 @@ fn line(c: Card, size: f32, on_press: Message, trailing: El<'static>) -> El<'sta
 
 /// A group's heading: its name and how many, over a hairline; `action` at the right.
 fn heading<'a>(group: &str, count: usize, action: Option<El<'a>>) -> El<'a> {
-    let mut head = row![text(tr(group).to_string()).size(12).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::TEXT_2), mono(count.to_string(), 11.0, theme::TEXT_3)]
+    let mut head = row![text(tr(group).to_string()).size(theme::FS_S).font(Font { weight: iced::font::Weight::Semibold, ..crate::fonts::SANS }).color(theme::text_2()), mono(count.to_string(), theme::FS_S, theme::text_3())]
         .spacing(8)
         .align_y(Alignment::Center)
         .height(26);
@@ -108,12 +108,12 @@ fn heading<'a>(group: &str, count: usize, action: Option<El<'a>>) -> El<'a> {
 pub fn page(app: &CoShell) -> El<'_> {
     let total = app.hosts.len();
     let header = row![
-        text(tr("서버")).size(19).font(crate::ui::SEMIBOLD),
+        text(tr("서버")).size(theme::FS_XL).font(crate::ui::SEMIBOLD),
         muted(tf("{0}개", &[&total])),
         Space::new().width(Length::FillPortion(1)),
         text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
             .on_input(Message::HostFilter)
-            .size(13.0)
+            .size(theme::FS_M)
             .padding([6, 10])
             .width(Length::Fill)
             .style(input_style),
@@ -122,13 +122,13 @@ pub fn page(app: &CoShell) -> El<'_> {
     .spacing(12)
     .align_y(Alignment::Center);
 
-    let mut col = column![header].spacing(22).max_width(LIST_MAX_W);
+    let mut col = column![header].spacing(24).max_width(LIST_MAX_W);
     let groups = cards(app);
     if groups.is_empty() {
         col = col.push(
             container(
                 column![
-                    text(if total == 0 { tr("저장된 서버가 없습니다") } else { tr("검색 결과가 없습니다") }).size(14),
+                    text(if total == 0 { tr("저장된 서버가 없습니다") } else { tr("검색 결과가 없습니다") }).size(theme::FS_L),
                     muted(tr("‘새 서버’를 눌러 추가하세요.")),
                 ]
                 .spacing(6)
@@ -145,7 +145,7 @@ pub fn page(app: &CoShell) -> El<'_> {
         let mut rows = column![heading(&group, list.len(), add)].spacing(2);
         for c in list {
             // The line connects; its mark at the end opens the editor.
-            let edit = button(crate::icons::tinted(&MORE, 14.0, theme::TEXT_3)).padding([2, 6]).style(btn_style(Btn::Ghost)).on_press(Message::HostEdit(c.alias.clone()));
+            let edit = button(crate::icons::tinted(&MORE, 14.0, theme::text_3())).padding([2, 6]).style(btn_style(Btn::Ghost)).on_press(Message::HostEdit(c.alias.clone()));
             let connect = Message::HostConnect(c.alias.clone());
             rows = rows.push(line(c, 13.5, connect, edit.into()));
         }
@@ -154,7 +154,7 @@ pub fn page(app: &CoShell) -> El<'_> {
     container(crate::ui::scroll(container(col).padding(Padding { top: 20.0, right: 24.0, bottom: 28.0, left: 24.0 })))
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style { background: Some(Background::Color(theme::BG_0)), ..Default::default() })
+        .style(|_| container::Style { background: Some(Background::Color(theme::bg_0())), ..Default::default() })
         .into()
 }
 
@@ -163,7 +163,7 @@ pub fn manage(app: &CoShell) -> El<'_> {
     let header = row![
         text_input(tr("이름, 주소, 그룹 검색"), &app.host_filter)
             .on_input(Message::HostFilter)
-            .size(13.0)
+            .size(theme::FS_M)
             .padding([6, 10])
             .width(Length::Fill)
             .style(input_style),
@@ -173,7 +173,7 @@ pub fn manage(app: &CoShell) -> El<'_> {
     .align_y(Alignment::Center);
 
     let groups = cards(app);
-    let mut list = column![].spacing(18);
+    let mut list = column![].spacing(16);
     if groups.is_empty() {
         list = list.push(
             container(muted(if app.hosts.is_empty() { tr("저장된 서버가 없습니다") } else { tr("검색 결과가 없습니다") }))
@@ -185,7 +185,7 @@ pub fn manage(app: &CoShell) -> El<'_> {
         let mut rows = column![heading(&group, cards.len(), None)].spacing(2);
         for c in cards {
             let edit = Message::HostEdit(c.alias.clone());
-            rows = rows.push(line(c, 13.0, edit, text(tr("편집")).size(12.0).color(theme::TEXT_2).into()));
+            rows = rows.push(line(c, 13.0, edit, text(tr("편집")).size(theme::FS_S).color(theme::text_2()).into()));
         }
         list = list.push(rows);
     }

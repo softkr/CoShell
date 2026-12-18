@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-ai"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "futures",
  "keyring",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-app"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "coshell-ai",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-ssh"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "coshell-term",
  "futures",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-term"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2580,6 +2580,8 @@ dependencies = [
 [[package]]
 name = "iced_wgpu"
 version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff144a999b0ca0f8a10257934500060240825c42e950ec0ebee9c8ae30561c13"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",

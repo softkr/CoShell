@@ -1,5 +1,9 @@
-//! Design tokens (dark appearance): macOS system colours on neutral graphite surfaces,
-//! hairline separators drawn as translucent white. Flat: no gradients, no coloured glows.
+//! Design tokens: neutral surfaces, hairline separators drawn as a translucent wash of the ink.
+//! Flat: no gradients, no coloured glows. Two appearances ([`DARK`], [`LIGHT`]) share the roles.
+//!
+//! Colour is kept for meaning. What is acted on is light on dark (the accent is the ink itself),
+//! so the only hues on screen say something: which environment a session is on ([`env`]), and
+//! whether something is fine, running, asking for care or broken.
 
 use iced::Color;
 
@@ -8,70 +12,234 @@ const fn hex(rgb: u32) -> Color {
 }
 
 const WHITE: Color = Color::WHITE;
+const BLACK: Color = Color::BLACK;
 
-// surfaces: terminal canvas / bars and panels / elevated controls / hover
-pub const BG_0: Color = hex(0x0C0C0D);
-pub const BG_1: Color = hex(0x131314);
-pub const BG_2: Color = hex(0x1C1C1E);
-pub const BG_3: Color = hex(0x262628);
-/// Cards on the canvas (command blocks, chat bubbles): a faint lift.
-pub const CARD: Color = alpha(WHITE, 0.035);
-/// Chips and quiet buttons inside cards.
-pub const CHIP: Color = alpha(WHITE, 0.07);
-/// The row that is current (a tab, a server, a file, a page of settings) and the row under
-/// the pointer: neutral washes, the same everywhere. The accent is for what is acted on.
-pub const SELECTED: Color = alpha(WHITE, 0.10);
-pub const HOVER: Color = alpha(WHITE, 0.06);
-/// Under anything that floats over the window: dialogs, menus, the toast.
-pub const SHADOW: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.4 };
-// hairline / stronger border
-pub const LINE: Color = alpha(WHITE, 0.085);
-pub const LINE_2: Color = alpha(WHITE, 0.15);
-// text: primary / secondary / tertiary labels
-pub const TEXT: Color = hex(0xF5F5F7);
-pub const TEXT_2: Color = hex(0xA1A1A6);
-pub const TEXT_3: Color = hex(0x8A8A8F);
-// brighter and dimmer neutrals
-pub const SLATE_100: Color = hex(0xFFFFFF);
-pub const SLATE_300: Color = hex(0xD1D1D6);
-pub const SLATE_600: Color = hex(0x545458);
-// macOS system colours (dark)
-pub const BLUE: Color = hex(0x0A84FF);
-pub const GREEN: Color = hex(0x30D158);
-pub const ORANGE: Color = hex(0xFF9F0A);
-pub const RED: Color = hex(0xFF453A);
-pub const PURPLE: Color = hex(0xBF5AF2);
-pub const TEAL: Color = hex(0x64D2FF);
-pub const AMBER_200: Color = hex(0xFFD08A);
-pub const AMBER_300: Color = ORANGE;
-// semantic
-pub const ACCENT: Color = BLUE;
-/// Accent as text on dark surfaces.
-pub const ACCENT_TX: Color = BLUE;
-/// Lighter accent: hovered links and labels.
-pub const ACCENT_HI: Color = hex(0x5EB0FF);
-pub const ON_ACCENT: Color = WHITE;
-pub const OK: Color = GREEN;
-pub const WARN: Color = ORANGE;
-pub const WARN_500: Color = ORANGE;
-pub const ERR: Color = RED;
-pub const ERR_TX: Color = hex(0xFF6961);
-/// Working directories and paths.
-pub const INFO: Color = BLUE;
-// environment: production orange, staging teal, development green
-pub const ENV_PROD: Color = ORANGE;
-pub const ENV_STAGE: Color = TEAL;
-pub const ENV_DEV: Color = GREEN;
-/// The sidebar: on macOS a tint over the blurred desktop behind the window (the window is
-/// transparent there, see `main.rs`); a plain panel elsewhere.
-/// Dense enough that a bright window or wallpaper behind it still leaves a dark panel:
-/// over white it comes out near #262627, so tertiary labels stay legible.
-pub const SIDEBAR: Color = if cfg!(target_os = "macos") { alpha(hex(0x131314), 0.92) } else { hex(0x111112) };
-pub const SCRIM: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.45 };
+macro_rules! palette {
+    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
+        /// Every colour the app's own surfaces are drawn with, for one appearance.
+        pub struct Palette { $(pub $name: Color,)* }
+        $($(#[$doc])* pub fn $name() -> Color { current().$name })*
+    };
+}
+
+palette! {
+    /// Surfaces: the terminal canvas.
+    bg_0,
+    /// Bars and panels.
+    bg_1,
+    /// Elevated controls.
+    bg_2,
+    /// Hovered controls.
+    bg_3,
+    /// Cards on the canvas (command blocks, chat bubbles): a faint lift.
+    card,
+    /// Chips and quiet buttons inside cards.
+    chip,
+    /// The row that is current (a tab, a server, a file, a page of settings): a neutral wash,
+    /// the same everywhere. The accent is for what is acted on.
+    selected,
+    /// The row under the pointer.
+    hover,
+    /// Under anything that floats over the window: dialogs, menus, the toast.
+    shadow,
+    /// Hairline.
+    line,
+    /// Stronger border.
+    line_2,
+    /// Text: primary.
+    text,
+    /// Secondary labels.
+    text_2,
+    /// Tertiary labels.
+    text_3,
+    /// The strongest neutral: white on dark, black on light.
+    slate_100,
+    slate_300,
+    /// A dim neutral: marks that are off.
+    slate_600,
+    blue,
+    green,
+    orange,
+    purple,
+    teal,
+    amber_200,
+    /// What is acted on: the ink itself, against the surface. No hue of its own, so it is
+    /// never mistaken for an environment or a state.
+    accent,
+    /// Accent as text.
+    accent_tx,
+    /// Stronger accent: hovered links and labels.
+    accent_hi,
+    /// Text and icons on an accent, warning or error ground.
+    on_accent,
+    ok,
+    /// Asking for care (a changing command, a missing key). Yellow, so it is not read as the
+    /// production environment's orange.
+    warn,
+    err,
+    err_tx,
+    /// Working directories and paths.
+    info,
+    /// Environment: production.
+    env_prod,
+    /// Staging.
+    env_stage,
+    /// Development.
+    env_dev,
+    /// Text selected in the stream (a reply, a question, IN / OUT), the terminal's own selection colour.
+    selection,
+    /// The sidebar: on macOS a tint over the blurred desktop behind the window (the window is
+    /// transparent there, see `main.rs`); a plain panel elsewhere. Dense enough that whatever
+    /// is behind it still leaves a panel its labels read on.
+    sidebar,
+    /// Over the window, under a dialog.
+    scrim,
+}
+
+/// Dark: neutral graphite, hues from the macOS dark system colours.
+pub const DARK: Palette = Palette {
+    bg_0: hex(0x0C0C0D),
+    bg_1: hex(0x131314),
+    bg_2: hex(0x1C1C1E),
+    bg_3: hex(0x262628),
+    card: alpha(WHITE, 0.035),
+    chip: alpha(WHITE, 0.07),
+    selected: alpha(WHITE, 0.10),
+    hover: alpha(WHITE, 0.06),
+    shadow: alpha(BLACK, 0.4),
+    line: alpha(WHITE, 0.085),
+    line_2: alpha(WHITE, 0.15),
+    text: hex(0xF5F5F7),
+    text_2: hex(0xA1A1A6),
+    text_3: hex(0x8A8A8F),
+    slate_100: hex(0xFFFFFF),
+    slate_300: hex(0xD1D1D6),
+    slate_600: hex(0x545458),
+    blue: hex(0x0A84FF),
+    green: hex(0x30D158),
+    orange: hex(0xFF9F0A),
+    purple: hex(0xBF5AF2),
+    teal: hex(0x64D2FF),
+    amber_200: hex(0xFFD08A),
+    accent: hex(0xF5F5F7),
+    accent_tx: hex(0xF5F5F7),
+    accent_hi: WHITE,
+    on_accent: hex(0x0C0C0D),
+    ok: hex(0x30D158),
+    warn: hex(0xFFD60A),
+    err: hex(0xFF453A),
+    err_tx: hex(0xFF6961),
+    info: hex(0x0A84FF),
+    env_prod: hex(0xFF9F0A),
+    env_stage: hex(0x64D2FF),
+    env_dev: hex(0x30D158),
+    selection: hex(0x1F3A5F),
+    sidebar: if cfg!(target_os = "macos") { alpha(hex(0x131314), 0.92) } else { hex(0x111112) },
+    scrim: alpha(BLACK, 0.45),
+};
+
+/// Light: the same roles on paper. Hues are darkened until they read as text on it.
+pub const LIGHT: Palette = Palette {
+    bg_0: hex(0xF7F8FA),
+    bg_1: hex(0xEEEFF2),
+    bg_2: hex(0xE4E5E9),
+    bg_3: hex(0xD9DBE0),
+    card: alpha(BLACK, 0.03),
+    chip: alpha(BLACK, 0.06),
+    selected: alpha(BLACK, 0.09),
+    hover: alpha(BLACK, 0.05),
+    shadow: alpha(BLACK, 0.18),
+    line: alpha(BLACK, 0.10),
+    line_2: alpha(BLACK, 0.20),
+    text: hex(0x1F2328),
+    text_2: hex(0x57606A),
+    text_3: hex(0x5E666E),
+    slate_100: hex(0x000000),
+    slate_300: hex(0x32383F),
+    slate_600: hex(0xAFB4BB),
+    blue: hex(0x0A5FCB),
+    green: hex(0x17702F),
+    orange: hex(0xA84400),
+    purple: hex(0x7340D6),
+    teal: hex(0x176F75),
+    amber_200: hex(0x7D4E00),
+    accent: hex(0x1F2328),
+    accent_tx: hex(0x1F2328),
+    accent_hi: BLACK,
+    on_accent: hex(0xF7F8FA),
+    ok: hex(0x17702F),
+    warn: hex(0x8A5A00),
+    err: hex(0xCF222E),
+    err_tx: hex(0xCF222E),
+    info: hex(0x0A5FCB),
+    env_prod: hex(0xA84400),
+    env_stage: hex(0x176F75),
+    env_dev: hex(0x17702F),
+    selection: hex(0xB6D7FF),
+    sidebar: if cfg!(target_os = "macos") { alpha(hex(0xEEEFF2), 0.92) } else { hex(0xECEDF0) },
+    scrim: alpha(BLACK, 0.25),
+};
+
+static LIGHT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The appearance the app is drawn in. Process-wide, like the language: every surface reads
+/// its colours through the functions above when it is drawn.
+pub fn set_light(on: bool) {
+    LIGHT_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_light() -> bool {
+    LIGHT_ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn current() -> &'static Palette {
+    if is_light() { &LIGHT } else { &DARK }
+}
+
+/// The ink at `a` opacity: a wash that lifts a surface (white on dark, black on light).
+pub fn wash(a: f32) -> Color {
+    alpha(if is_light() { BLACK } else { WHITE }, a)
+}
+
+/// The colour of a session's environment; none for a server that is not marked.
+pub fn env(e: crate::hosts::Env) -> Option<Color> {
+    use crate::hosts::Env;
+    match e {
+        Env::Prod => Some(env_prod()),
+        Env::Stage => Some(env_stage()),
+        Env::Dev => Some(env_dev()),
+        Env::None => None,
+    }
+}
+
+// type scale: the smallest is for figures and badges only; Hangul does not read below it.
+pub const FS_XS: f32 = 11.0;
+/// Secondary text: labels, hints, addresses.
+pub const FS_S: f32 = 12.0;
+/// Body text, controls, the terminal's stream.
+pub const FS_M: f32 = 13.0;
+/// A question, a dialog's lead line.
+pub const FS_L: f32 = 15.0;
+/// A page's title.
+pub const FS_XL: f32 = 20.0;
+
+// corner radius: small marks and chips / controls and rows / cards, dialogs, the dock
+pub const R_S: f32 = 4.0;
+pub const R_M: f32 = 6.0;
+pub const R_L: f32 = 8.0;
+/// Fully rounded: pills and counters.
+pub const R_PILL: f32 = 999.0;
+// spacing between things in a row or column comes from one scale: 2 4 6 8 10 12 16 20 24
+// (1 only between rows of a dense list).
 
 /// `c` at `alpha` opacity.
 pub const fn alpha(c: Color, a: f32) -> Color {
     Color { a, ..c }
+}
+
+/// The palette command output is drawn with on the app's own cards: the one that reads on them.
+pub fn card_palette() -> &'static TermPalette {
+    if is_light() { &TERM_LIGHT } else { &TERM_DARK }
 }
 
 /// Palette for a terminal colour scheme.
@@ -113,10 +281,10 @@ pub const TERM_DARK: TermPalette = TermPalette {
         hex(0xB3F0FF), // bright cyan
         hex(0xF0F6FC), // bright white
     ],
-    fg: TEXT,
-    bg: BG_0,
-    cursor: ACCENT_TX,
-    selection: hex(0x1F3A5F),
+    fg: DARK.text,
+    bg: DARK.bg_0,
+    cursor: DARK.accent_tx,
+    selection: DARK.selection,
 };
 
 pub const TERM_SOLARIZED_DARK: TermPalette = TermPalette {
@@ -168,3 +336,56 @@ pub const TERM_LIGHT: TermPalette = TermPalette {
     cursor: hex(0x1F2328),
     selection: hex(0xB6D7FF),
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(c: Color) -> f32 {
+        let lin = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn both_appearances_keep_text_and_meaning_readable() {
+        for (name, p) in [("dark", &DARK), ("light", &LIGHT)] {
+            // Everything that is written in a colour, on the canvas and on bars and panels.
+            let inks = [
+                ("text", p.text),
+                ("text_2", p.text_2),
+                ("text_3", p.text_3),
+                ("accent", p.accent_tx),
+                ("ok", p.ok),
+                ("warn", p.warn),
+                ("err_tx", p.err_tx),
+                ("info", p.info),
+                ("prod", p.env_prod),
+                ("stage", p.env_stage),
+                ("dev", p.env_dev),
+                ("purple", p.purple),
+            ];
+            for (ink, c) in inks {
+                for (ground, g) in [("bg_0", p.bg_0), ("bg_1", p.bg_1)] {
+                    assert!(contrast(c, g) >= 4.5, "{name}: {ink} on {ground} is {:.2}", contrast(c, g));
+                }
+            }
+            // A filled button: its label on the accent, the warning and the error.
+            for (ground, g) in [("accent", p.accent), ("warn", p.warn), ("err", p.err)] {
+                assert!(contrast(p.on_accent, g) >= 4.5, "{name}: label on {ground} is {:.2}", contrast(p.on_accent, g));
+            }
+            // The two that must never be confused: care (warn) and production.
+            assert_ne!(p.warn, p.env_prod, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_app_starts_dark() {
+        assert!(!is_light());
+        assert_eq!(text(), DARK.text);
+    }
+}

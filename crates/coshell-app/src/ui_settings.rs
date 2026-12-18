@@ -62,24 +62,24 @@ fn dropdown<'a, T: Copy + PartialEq + 'a>(all: &[T], current: T, name: fn(T) -> 
 /// A number with − and + joined to its right, the way GTK draws one.
 fn stepper<'a>(value: El<'a>, minus: Option<Message>, plus: Option<Message>) -> El<'a> {
     let step = |icon, msg: Option<Message>| -> El<'a> {
-        let color = if msg.is_some() { theme::TEXT } else { alpha(theme::TEXT, 0.3) };
+        let color = if msg.is_some() { theme::text() } else { alpha(theme::text(), 0.3) };
         button(container(crate::icons::tinted(icon, 11.0, color)).center(Length::Fill))
             .width(STEP_W)
             .height(CONTROL_H)
             .padding(0)
             .on_press_maybe(msg)
             .style(|_, st| button::Style {
-                background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::BG_3 } else { theme::BG_2 })),
+                background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::bg_3() } else { theme::bg_2() })),
                 ..Default::default()
             })
             .into()
     };
-    let seam = || container(Space::new()).width(1).height(CONTROL_H).style(crate::ui::fill(theme::LINE_2));
+    let seam = || container(Space::new()).width(1).height(CONTROL_H).style(crate::ui::fill(theme::line_2()));
     container(row![container(value).width(NUMBER_W).height(CONTROL_H).center_y(CONTROL_H).padding([0, 10]), seam(), step(&MINUS, minus), seam(), step(&PLUS, plus)])
         .clip(true)
         .style(|_| container::Style {
-            background: Some(Background::Color(theme::BG_0)),
-            border: Border { color: theme::LINE_2, width: 1.0, radius: crate::ui::R_CONTROL.into() },
+            background: Some(Background::Color(theme::bg_0())),
+            border: Border { color: theme::line_2(), width: 1.0, radius: crate::ui::R_CONTROL.into() },
             ..Default::default()
         })
         .into()
@@ -87,12 +87,12 @@ fn stepper<'a>(value: El<'a>, minus: Option<Message>, plus: Option<Message>) -> 
 
 /// A typed number with − / + beside it.
 fn number<'a>(value: &'a str, on_input: fn(String) -> Message, on_step: fn(i8) -> Message) -> El<'a> {
-    let input = text_input("", value).on_input(on_input).on_submit(Message::SettingsSave).font(crate::fonts::MONO).size(13.0).padding(0).style(crate::ui::bare_input_style);
+    let input = text_input("", value).on_input(on_input).on_submit(Message::SettingsSave).font(crate::fonts::MONO).size(theme::FS_M).padding(0).style(crate::ui::bare_input_style);
     stepper(input.into(), Some(on_step(-1)), Some(on_step(1)))
 }
 
 fn shortcuts<'a>() -> El<'a> {
-    let rows = SHORTCUTS.iter().map(|&(keys, what)| field(tr(what), mono(tr(keys), 12.0, theme::TEXT)));
+    let rows = SHORTCUTS.iter().map(|&(keys, what)| field(tr(what), mono(tr(keys), theme::FS_S, theme::text())));
     group(tr("단축키"), rows.collect())
 }
 
@@ -101,27 +101,27 @@ fn shortcuts<'a>() -> El<'a> {
 fn nav<'a>(current: SettingsTab) -> El<'a> {
     let item = |tab: SettingsTab, name: &'a str, icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>| -> El<'a> {
         let on = tab == current;
-        let label = text(name).size(13).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }).color(if on { theme::TEXT } else { theme::TEXT_2 });
-        button(row![crate::icons::tinted(icon, 14.0, if on { theme::TEXT } else { theme::TEXT_2 }), label].spacing(9).align_y(Alignment::Center))
+        let label = text(name).size(theme::FS_M).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }).color(if on { theme::text() } else { theme::text_2() });
+        button(row![crate::icons::tinted(icon, 14.0, if on { theme::text() } else { theme::text_2() }), label].spacing(8).align_y(Alignment::Center))
             .width(Length::Fill)
             .padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 10.0 })
             .on_press(Message::SettingsTab(tab))
             .style(move |_, status| button::Style {
                 background: Some(Background::Color(if on {
-                    theme::SELECTED
+                    theme::selected()
                 } else if matches!(status, button::Status::Hovered) {
-                    theme::HOVER
+                    theme::hover()
                 } else {
                     Color::TRANSPARENT
                 })),
-                text_color: theme::TEXT,
+                text_color: theme::text(),
                 border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
                 ..Default::default()
             })
             .into()
     };
     let heading = |name: &'a str| -> El<'a> {
-        container(text(name).size(11).font(crate::ui::SEMIBOLD).color(theme::TEXT_3)).padding(Padding { top: 10.0, right: 8.0, bottom: 3.0, left: 12.0 }).into()
+        container(text(name).size(theme::FS_S).font(crate::ui::SEMIBOLD).color(theme::text_3())).padding(Padding { top: 10.0, right: 8.0, bottom: 3.0, left: 12.0 }).into()
     };
     let list = column![
         heading(tr("전체")),
@@ -146,15 +146,15 @@ fn framed<'a>(content: impl Into<El<'a>>) -> El<'a> {
 fn tabs<'a>(current: TermTab) -> El<'a> {
     let tab = |t: TermTab, name: &'a str| -> El<'a> {
         let on = t == current;
-        let label = button(text(name).size(13.0).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }))
+        let label = button(text(name).size(theme::FS_M).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }))
             .padding([4, 2])
             .on_press(Message::SettingsTermTab(t))
             .style(move |_, st| button::Style {
-                text_color: if on || matches!(st, button::Status::Hovered) { theme::TEXT } else { theme::TEXT_2 },
+                text_color: if on || matches!(st, button::Status::Hovered) { theme::text() } else { theme::text_2() },
                 ..Default::default()
             });
         let under = container(Space::new()).width(Length::Fill).height(2).style(move |_| container::Style {
-            background: on.then_some(Background::Color(theme::ACCENT)),
+            background: on.then_some(Background::Color(theme::accent())),
             border: Border { radius: 1.0.into(), ..Default::default() },
             ..Default::default()
         });
@@ -184,7 +184,7 @@ pub fn dialog<'a>(app: &'a CoShell, d: &'a SettingsDraft) -> El<'a> {
     // The sidebar runs the dialog's whole height; the page and its buttons sit beside it.
     let mut side = column![container(page).width(Length::Fill).height(Length::Fill)].spacing(12);
     if let Some(e) = &d.error {
-        side = side.push(text(e.clone()).size(12.0).color(theme::ERR_TX));
+        side = side.push(text(e.clone()).size(theme::FS_S).color(theme::err_tx()));
     }
     side = side.push(
         row![
@@ -194,7 +194,7 @@ pub fn dialog<'a>(app: &'a CoShell, d: &'a SettingsDraft) -> El<'a> {
         ]
         .spacing(8),
     );
-    let body = row![nav(d.tab), container(Space::new()).width(1).height(Length::Fill).style(crate::ui::fill(theme::LINE)), container(side).padding(Padding { top: 4.0, right: 14.0, bottom: 14.0, left: 0.0 }).width(Length::Fill)].height(PAGE_H + 68.0);
+    let body = row![nav(d.tab), container(Space::new()).width(1).height(Length::Fill).style(crate::ui::fill(theme::line())), container(side).padding(Padding { top: 4.0, right: 14.0, bottom: 14.0, left: 0.0 }).width(Length::Fill)].height(PAGE_H + 68.0);
     let card = column![crate::form::title_bar(tr("설정")), body];
     container(card).padding(1).width(DIALOG_W).style(card_style()).into()
 }
@@ -214,12 +214,12 @@ fn general(d: &SettingsDraft) -> El<'_> {
         group(
             tr("업데이트"),
             vec![
-                checkbox(s.update_check).label(tr("업데이트 자동 확인 (10분마다)")).on_toggle(Message::SettingsUpdateCheck).size(14).style(crate::ui::check_style).text_size(13.0).into(),
+                checkbox(s.update_check).label(tr("업데이트 자동 확인 (10분마다)")).on_toggle(Message::SettingsUpdateCheck).size(theme::FS_L).style(crate::ui::check_style).text_size(13.0).into(),
                 muted(tr("GitHub에서 새 버전이 있는지만 확인합니다. 설치는 상태바에서 직접 고릅니다.")),
             ]
         ),
     ]
-    .spacing(22)
+    .spacing(24)
     .into()
 }
 
@@ -229,14 +229,14 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
     match d.term_tab {
         TermTab::Text => {
             let size = stepper(
-                mono(format!("{}", s.font_size), 13.0, theme::TEXT),
+                mono(format!("{}", s.font_size), theme::FS_M, theme::text()),
                 (s.font_size > settings::FONT_SIZE_MIN).then_some(Message::SettingsFontSize(-1)),
                 (s.font_size < settings::FONT_SIZE_MAX).then_some(Message::SettingsFontSize(1)),
             );
             let family = text_input(tr("시스템 고정폭 글꼴"), &s.font_family)
                 .on_input(Message::SettingsFontFamily)
                 .on_submit(Message::SettingsSave)
-                .size(13.0)
+                .size(theme::FS_M)
                 .padding([6, 10])
                 .width(FIELD_W)
                 .style(input_style);
@@ -251,12 +251,12 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
                 ),
                 group(tr("커서"), vec![field(tr("커서 모양"), dropdown(&CursorKind::ALL, s.cursor, CursorKind::label, Message::SettingsCursor))]),
             ]
-            .spacing(22)
+            .spacing(24)
             .into()
         }
         TermTab::Colors => group(
             tr("색 구성"),
-            vec![field(tr("색 구성"), dropdown(&Scheme::ALL, s.scheme, Scheme::label, Message::SettingsScheme)), hint(tr("터미널 영역에만 적용됩니다."))],
+            vec![field(tr("색 구성"), dropdown(&Scheme::ALL, s.scheme, Scheme::label, Message::SettingsScheme)), hint(tr("밝은 색 구성은 앱 전체를 밝게 바꿉니다. 나머지는 터미널 영역에만 적용됩니다."))],
         ),
         TermTab::Scrolling => group(
             tr("스크롤"),
@@ -268,7 +268,7 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
         TermTab::Compatibility => group(
             tr("키보드"),
             vec![
-                checkbox(s.option_as_meta).label(tr("Option 키를 Meta로 사용 (셸에서 단어 단위 이동)")).on_toggle(Message::SettingsOptionMeta).size(14).style(crate::ui::check_style).text_size(13.0).into(),
+                checkbox(s.option_as_meta).label(tr("Option 키를 Meta로 사용 (셸에서 단어 단위 이동)")).on_toggle(Message::SettingsOptionMeta).size(theme::FS_L).style(crate::ui::check_style).text_size(13.0).into(),
                 muted(tr("끄면 Option 조합으로 특수 문자를 입력합니다.")),
             ],
         ),

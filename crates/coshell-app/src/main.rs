@@ -37,7 +37,6 @@ mod ui_keys;
 mod ui_servers;
 mod ui_settings;
 mod ui_sidebar;
-mod ui_status;
 mod ui_term;
 mod ui_tunnel;
 mod update;
@@ -117,12 +116,12 @@ fn main() -> iced::Result {
     .default_font(fonts::SANS)
     // Smooth edges for canvas shapes (the chat's folding status mark).
     .antialiasing(true)
-    .theme(|_: &CoShell| iced::Theme::Dark)
+    .theme(|_: &CoShell| if theme::is_light() { iced::Theme::Light } else { iced::Theme::Dark })
     // The window background and default text colour. Clear on macOS, where the sidebar is
     // see-through; ours rather than the stock grey elsewhere.
     .style(|_: &CoShell, _: &iced::Theme| iced::theme::Style {
-        background_color: if cfg!(target_os = "macos") { iced::Color::TRANSPARENT } else { theme::BG_1 },
-        text_color: theme::TEXT,
+        background_color: if cfg!(target_os = "macos") { iced::Color::TRANSPARENT } else { theme::bg_1() },
+        text_color: theme::text(),
     })
     .run()
 }

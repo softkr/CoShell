@@ -44,15 +44,6 @@ const TAB_NAME_MAX_CHARS: usize = 40;
 const NOTICE_TTL: Duration = Duration::from_secs(10);
 /// Terminal width kept when the AI panel is dragged wider.
 const TERMINAL_MIN_W: f32 = 320.0;
-/// The assistant stops waiting for a command after this (the command itself keeps running):
-/// installs and builds take their time.
-const AGENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-/// A command that is not on screen while the shell sits at a prompt is given this long to show up.
-const AGENT_LOST: std::time::Duration = std::time::Duration::from_secs(2);
-/// How often the terminal is checked while a command runs.
-const AGENT_POLL: std::time::Duration = std::time::Duration::from_millis(150);
-/// Terminal rows searched for the command and its output.
-const AGENT_WATCH_ROWS: usize = 600;
 /// Remembered state (window size, zoom, panel) is written this long after it last changed.
 const PERSIST_DELAY: Duration = Duration::from_secs(2);
 /// How often running block commands are checked for being done.
@@ -82,6 +73,15 @@ const PROMPT_WAIT: Duration = Duration::from_secs(5);
 const LINK_ARC_TICK: Duration = Duration::from_millis(33);
 /// How often to look again while waiting for it (so the raw terminal comes on time).
 const PROMPT_WAIT_TICK: Duration = Duration::from_millis(250);
+
+mod assistant;
+mod host_editor;
+mod prefs;
+mod tunnels;
+
+pub use assistant::ScreenRun;
+#[cfg(test)]
+pub(crate) use assistant::watch_screen;
 
 pub fn prompt_input_id(i: usize) -> String {
     format!("prompt-{i}")
@@ -392,6 +392,24 @@ pub struct Search {
     pub found: Option<bool>,
 }
 
+/// Something floating over the window; see [`CoShell::overlay`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlay {
+    Update,
+    About,
+    Palette,
+    FilesConfirm,
+    FullAllow,
+    DeleteHost,
+    CloseTab,
+    Prompt,
+    Attach,
+    Editor,
+    KeyImport,
+    Settings,
+    Tunnels,
+}
+
 pub struct CoShell {
     pub tabs: Vec<Tab>,
     pub active: Option<TabId>,
@@ -462,8 +480,8 @@ pub struct CoShell {
     /// Tab being renamed and the text typed so far.
     pub rename: Option<(TabId, String)>,
     last_tab_click: Option<(TabId, std::time::Instant)>,
-    /// The divider being dragged (left sidebar or AI panel).
-    resizing: Option<Divider>,
+    /// The sidebar's divider is being dragged.
+    resizing: bool,
     /// Left sidebar: servers or files.
     pub sidebar_tab: SidebarTab,
     /// Collapsed server groups in the sidebar.
@@ -476,7 +494,6 @@ pub struct CoShell {
     panel_seen: Option<(SidebarTab, String)>,
     /// A server group folding open (true) or shut, and since when.
     pub group_fold: Option<(String, bool, std::time::Instant)>,
-    /// Since when the pointer has been on the server row it is on (its lit edge turns from then).
     /// Files are being dragged over the window (the file panel shows where they would go).
     pub file_drag: bool,
     /// A `#` question being typed at a block-view prompt (tab, text with its `#`). Typed
@@ -490,19 +507,13 @@ pub struct CoShell {
     /// Production safety lock: changing commands on a production server need a second click.
     /// Destructive commands always do. Session only; starts on.
     pub prod_guard: bool,
-    /// Seconds into the chat's fold cycle ([`crate::ui_status`]), and when it began / last moved.
+    /// Seconds into the chat's fold cycle ([`crate::ui_ai::CYCLE_SECS`]), and when it began / last moved.
     pub fold: f32,
     /// When the shell was last typed to: the prompt dock's caret stays lit for a moment after.
     pub typed_at: std::time::Instant,
     fold_clock: Option<(std::time::Instant, std::time::Instant)>,
     /// When a scroll area last moved, while its scrollbar is showing.
     scrolled_at: Option<std::time::Instant>,
-}
-
-/// A draggable divider between panes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Divider {
-    Sidebar,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -521,7 +532,6 @@ pub struct HostEditor {
     pub port: String,
     /// Auto-tunnel being put together (same form as the tunnel popover).
     pub tunnel: TunnelForm,
-    /// "ssh -p 41 root@host" pasted by the user.
     /// Optional section shown under the connection fields.
     pub tab: HostTab,
     /// Jump chain being edited, first hop first; "" is a hop not picked yet.
@@ -606,10 +616,10 @@ pub enum Message {
     TabRenameCommit,
     TabRenameCancel,
     NoticeDismiss,
-    SidebarResizeStart,
-    /// Cursor x while dragging a divider.
-    AiResizeTo(f32),
-    AiResizeEnd,
+    DividerDragStart,
+    /// Cursor x while dragging the sidebar's divider.
+    DividerDragTo(f32),
+    DividerDragEnd,
     /// Show / hide the left sidebar.
     SidebarToggle,
     /// A panel's button on the dock.
@@ -626,7 +636,6 @@ pub enum Message {
     DockServer(TabId),
     /// Clear the active terminal screen (Ctrl+L).
     TermClear,
-    /// Save the active session (screen text + AI chat) as Markdown.
     /// Ask the AI for a quick health check of the active session.
     AiDiagnose,
     /// Turn the production safety lock on / off.
@@ -772,7 +781,8 @@ pub enum Message {
     HostDeleteConfirmed(String),
     HostDeleteCancel,
     HostForgetPassword,
-    AiToggle,
+    /// Open the `#` question dock on the active tab, or put it away (⌘L).
+    AskToggle,
     About,
     AiProfile(String),
     /// A status bar picker's drop-down menu opened (`Some`) or dismissed.
@@ -785,10 +795,8 @@ pub enum Message {
     AiRetry(TabId),
     AiSuggest(TabId, String),
     AiCopy(String),
-    /// Type the command and press Enter (risky ones need a second click).
-    /// ▶ on a command card: (tab, turn index, command).
+    /// ▶ on a command card: type the command and press Enter (risky ones need a second click): (tab, turn index, command).
     AiRun(TabId, usize, String),
-    /// Switch between running read-only commands automatically and only on ▶.
     /// Pick how much the assistant may do by itself (full allow asks first, and is this tab's only).
     AiMode(TabId, assist::Agent),
     FullAllowConfirm,
@@ -835,7 +843,8 @@ pub enum Shortcut {
     NewLocal,
     CloseTab,
     Nth(usize),
-    AiPanel,
+    /// The `#` question dock (⌘L).
+    Ask,
     Sidebar,
     StatusBar,
     Servers,
@@ -970,7 +979,7 @@ impl CoShell {
             delete_confirm: None,
             rename: None,
             last_tab_click: None,
-            resizing: None,
+            resizing: false,
             sidebar_tab: SidebarTab::Servers,
             collapsed_groups: Vec::new(),
             prod_guard: true,
@@ -1120,21 +1129,51 @@ impl CoShell {
         id
     }
 
-    /// Terminal accepts keys only with no overlay on top.
+    /// What floats over the window, the top one first: the same order `ui::view` stacks them in.
+    /// One place says which dialog is in front, so Escape closes that one and the terminal
+    /// behind it gets no keys.
+    pub fn overlay(&self) -> Option<Overlay> {
+        let tab = self.active_tab();
+        if self.update_confirm && self.update.is_some() {
+            Some(Overlay::Update)
+        } else if self.about {
+            Some(Overlay::About)
+        } else if self.palette.is_some() {
+            Some(Overlay::Palette)
+        } else if tab.is_some_and(|t| t.files.confirm.is_some()) {
+            Some(Overlay::FilesConfirm)
+        } else if self.full_confirm.is_some() {
+            Some(Overlay::FullAllow)
+        } else if self.delete_confirm.is_some() {
+            Some(Overlay::DeleteHost)
+        } else if self.close_confirm.is_some() {
+            Some(Overlay::CloseTab)
+        } else if tab.is_some_and(|t| t.prompt.is_some()) {
+            Some(Overlay::Prompt)
+        } else if self.attach_confirm.is_some() {
+            Some(Overlay::Attach)
+        } else if self.editor.is_some() {
+            Some(Overlay::Editor)
+        } else if self.key_import.is_some() {
+            Some(Overlay::KeyImport)
+        } else if self.settings_draft.is_some() {
+            Some(Overlay::Settings)
+        } else if self.tunnel_panel {
+            Some(Overlay::Tunnels)
+        } else {
+            None
+        }
+    }
+
+    /// Terminal accepts keys only with no overlay on top, and nothing else holding the keyboard
+    /// (the server page, the search field, a tab being renamed).
     pub fn terminal_active(&self, tab: &Tab) -> bool {
-        self.palette.is_none()
+        self.overlay().is_none()
             && tab.prompt.is_none()
             && self.ai.settings.is_none()
-            && !self.tunnel_panel
-            && self.editor.is_none()
-            && self.attach_confirm.is_none()
-            && !self.host_view
-            && !self.about
             && !self.update_confirm
+            && !self.host_view
             && self.search.is_none()
-            && self.close_confirm.is_none()
-            && self.full_confirm.is_none()
-            && self.settings_draft.is_none()
             && self.rename.is_none()
     }
 
@@ -1149,228 +1188,6 @@ impl CoShell {
 
     fn active_index(&self) -> Option<usize> {
         self.tabs.iter().position(|t| Some(t.id) == self.active)
-    }
-
-    /// Push the current settings into the font and every open session.
-    fn apply_settings(&mut self) {
-        // The language is process-wide; tests run in parallel and stay on the source language.
-        #[cfg(not(test))]
-        crate::i18n::set(crate::i18n::resolve(self.settings.language));
-        if self.settings.font_family != self.term_font_name {
-            self.term_font_name = self.settings.font_family.clone();
-            self.term_font = if self.term_font_name.is_empty() {
-                crate::fonts::MONO
-            } else {
-                // iced wants a 'static family name; this leaks one short string per font change.
-                iced::Font::with_name(Box::leak(self.term_font_name.clone().into_boxed_str()))
-            };
-        }
-        for tab in &self.tabs {
-            if let Phase::Live(s) = &tab.phase {
-                self.configure_session(s);
-            }
-        }
-    }
-
-    fn configure_session(&self, s: &Session) {
-        s.configure(self.settings.scrollback, cursor_shape(self.settings.cursor));
-    }
-
-    fn persist_settings(&mut self) {
-        self.state_dirty = false;
-        if let Some(p) = &self.settings_path
-            && let Err(e) = self.settings.save(p)
-        {
-            self.notice = Some(tf("설정 저장 실패: {0}", &[&e]));
-        }
-    }
-
-    fn open_settings(&mut self, tab: SettingsTab) {
-        self.palette = None;
-        self.ai.settings = None;
-        self.settings_draft = Some(SettingsDraft {
-            tab: SettingsTab::General,
-            term_tab: TermTab::default(),
-            s: self.settings.clone(),
-            scrollback: self.settings.scrollback.to_string(),
-            attach_lines: self.settings.ai_attach_lines.to_string(),
-            error: None,
-        });
-        self.settings_tab(tab);
-    }
-
-    /// The AI page edits its own draft; it is loaded the first time the page is shown.
-    fn settings_tab(&mut self, tab: SettingsTab) {
-        let Some(d) = &mut self.settings_draft else { return };
-        d.tab = tab;
-        if tab == SettingsTab::Keys {
-            self.refresh_keys();
-        }
-        if tab == SettingsTab::Ai && self.ai.settings.is_none() {
-            self.ai.open_settings();
-        }
-    }
-
-    fn close_settings(&mut self) {
-        self.settings_draft = None;
-        self.ai.settings = None;
-        self.key_import = None;
-        self.key_delete = None;
-    }
-
-    /// Imported keys live next to hosts.toml.
-    fn keys_dir(&self) -> Option<PathBuf> {
-        self.hosts_path.as_deref().and_then(Path::parent).map(|d| d.join("keys"))
-    }
-
-    pub(crate) fn refresh_keys(&mut self) {
-        self.keys = crate::keys::discover(&self.home, self.keys_dir().as_deref());
-    }
-
-    pub(crate) fn home(&self) -> &Path {
-        &self.home
-    }
-
-    fn update_key_import(&mut self, m: Message) -> Task<Message> {
-        let Some(k) = &mut self.key_import else { return Task::none() };
-        k.error = None;
-        match m {
-            Message::KeyImportName(v) => k.name = v,
-            Message::KeyImportPassphrase(v) => k.passphrase = Zeroizing::new(v),
-            Message::KeyImportNote(v) => k.note = v,
-            Message::KeyImportPrivate(a) => {
-                k.private.perform(a);
-                let text = k.private.text();
-                k.info = (!text.trim().is_empty()).then(|| coshell_ssh::keys::inspect(&text));
-            }
-            Message::KeyImportBrowse => {
-                let start = self.home.join(".ssh");
-                return Task::perform(
-                    async move {
-                        let f = rfd::AsyncFileDialog::new().set_directory(start).pick_file().await?;
-                        let text = std::fs::read_to_string(f.path()).ok()?;
-                        Some((f.file_name(), text))
-                    },
-                    Message::KeyImportLoaded,
-                );
-            }
-            Message::KeyImportLoaded(Some((file, text))) => {
-                if k.name.trim().is_empty() {
-                    k.name = file;
-                }
-                k.private = text_editor::Content::with_text(text.trim());
-                k.info = Some(coshell_ssh::keys::inspect(&text));
-            }
-            Message::KeyImportSave => self.save_key_import(),
-            _ => {}
-        }
-        Task::none()
-    }
-
-    fn save_key_import(&mut self) {
-        let dir = self.keys_dir();
-        let Some(k) = &mut self.key_import else { return };
-        let text = k.private.text();
-        let info = match coshell_ssh::keys::inspect(&text) {
-            Ok(i) => i,
-            Err(e) => {
-                k.error = Some(e);
-                return;
-            }
-        };
-        if !k.passphrase.is_empty()
-            && let Err(e) = coshell_ssh::keys::check_passphrase(&text, &k.passphrase)
-        {
-            k.error = Some(e);
-            return;
-        }
-        let Some(dir) = dir else {
-            k.error = Some(tr("HOME 폴더를 찾을 수 없어 키를 저장하지 못했습니다").into());
-            return;
-        };
-        let path = match crate::keys::save(&dir, &k.name, &text, info.public.as_deref(), &k.note) {
-            Ok(p) => p,
-            Err(e) => {
-                k.error = Some(e);
-                return;
-            }
-        };
-        if !k.passphrase.is_empty()
-            && let Err(e) = self.passwords.set(&conn::passphrase_key(&path), &k.passphrase)
-        {
-            self.notice = Some(tf("키 암호를 키체인에 저장하지 못했습니다: {0}", &[&e]));
-        }
-        self.key_import = None;
-        self.refresh_keys();
-    }
-
-    fn save_settings(&mut self) {
-        let ai_check = self.ai.check_settings();
-        let Some(d) = &mut self.settings_draft else { return };
-        if let Err(e) = ai_check {
-            d.error = Some(e);
-            d.tab = SettingsTab::Ai;
-            return;
-        }
-        // A bad number: shown with the page (and tab) it is on.
-        let scrollback = match number_in(tr("스크롤백 줄 수"), &d.scrollback, settings::SCROLLBACK_MIN, settings::SCROLLBACK_MAX) {
-            Ok(n) => n,
-            Err(e) => {
-                d.error = Some(e);
-                (d.tab, d.term_tab) = (SettingsTab::Terminal, TermTab::Scrolling);
-                return;
-            }
-        };
-        let attach_lines = match number_in(tr("AI 첨부 줄 수"), &d.attach_lines, settings::ATTACH_LINES_MIN, settings::ATTACH_LINES_MAX) {
-            Ok(n) => n,
-            Err(e) => {
-                d.error = Some(e);
-                d.tab = SettingsTab::General;
-                return;
-            }
-        };
-        // Remembered state is not edited in the dialog; keep what is current.
-        let next = Settings {
-            scrollback,
-            ai_attach_lines: attach_lines,
-            window: self.settings.window,
-            ai_auto: self.settings.ai_auto,
-            ..d.s.clone()
-        };
-        self.settings = next.sanitize();
-        self.settings_draft = None;
-        self.apply_settings();
-        self.persist_settings();
-        if let Err(e) = self.ai.save_settings() {
-            self.notice = Some(tf("AI 설정 저장 실패: {0}", &[&e]));
-        }
-    }
-
-    fn update_settings(&mut self, m: Message) {
-        let Some(d) = &mut self.settings_draft else { return };
-        d.error = None;
-        match m {
-            Message::SettingsFontSize(step) => {
-                d.s.font_size = (d.s.font_size + f32::from(step)).clamp(settings::FONT_SIZE_MIN, settings::FONT_SIZE_MAX)
-            }
-            Message::SettingsLanguage(v) => d.s.language = v,
-            Message::SettingsFontFamily(v) => d.s.font_family = v,
-            Message::SettingsScheme(v) => d.s.scheme = v,
-            Message::SettingsCursor(v) => d.s.cursor = v,
-            Message::SettingsScrollback(v) => d.scrollback = v,
-            Message::SettingsAttachLines(v) => d.attach_lines = v,
-            Message::SettingsScrollbackStep(dir) => {
-                d.scrollback = step_number(&d.scrollback, dir, settings::SCROLLBACK_STEP, settings::SCROLLBACK_MIN, settings::SCROLLBACK_MAX, settings::SCROLLBACK_DEFAULT)
-            }
-            Message::SettingsAttachLinesStep(dir) => {
-                d.attach_lines =
-                    step_number(&d.attach_lines, dir, settings::ATTACH_LINES_STEP, settings::ATTACH_LINES_MIN, settings::ATTACH_LINES_MAX, settings::ATTACH_LINES_DEFAULT)
-            }
-            Message::SettingsTermTab(t) => d.term_tab = t,
-            Message::SettingsOptionMeta(v) => d.s.option_as_meta = v,
-            Message::SettingsUpdateCheck(v) => d.s.update_check = v,
-            _ => {}
-        }
     }
 
     /// The active tab while its session is running.
@@ -2135,27 +1952,24 @@ impl CoShell {
                 self.notice = None;
                 Task::none()
             }
-            Message::SidebarResizeStart => {
-                self.resizing = Some(Divider::Sidebar);
+            Message::DividerDragStart => {
+                self.resizing = true;
                 Task::none()
             }
-            Message::AiResizeTo(x) => {
-                let w = self.settings.window.width;
-                match self.resizing {
-                    Some(Divider::Sidebar) => {
-                        // The panel starts where the dock ends.
-                        let dock = crate::ui_sidebar::DOCK_W;
-                        let room = (w - dock - TERMINAL_MIN_W).max(settings::SIDEBAR_W_MIN);
-                        let max = settings::SIDEBAR_W_MAX.min(room);
-                        self.settings.sidebar_width = (x - dock).clamp(settings::SIDEBAR_W_MIN, max);
-                    }
-                    None => return Task::none(),
+            Message::DividerDragTo(x) => {
+                if !self.resizing {
+                    return Task::none();
                 }
+                // The panel starts where the dock ends.
+                let dock = crate::ui_sidebar::DOCK_W;
+                let room = (self.settings.window.width - dock - TERMINAL_MIN_W).max(settings::SIDEBAR_W_MIN);
+                let max = settings::SIDEBAR_W_MAX.min(room);
+                self.settings.sidebar_width = (x - dock).clamp(settings::SIDEBAR_W_MIN, max);
                 self.state_dirty = true;
                 Task::none()
             }
-            Message::AiResizeEnd => {
-                self.resizing = None;
+            Message::DividerDragEnd => {
+                self.resizing = false;
                 Task::none()
             }
             Message::SidebarToggle => {
@@ -2299,7 +2113,7 @@ impl CoShell {
                     _ => now,
                 };
                 self.fold_clock = Some((start, now));
-                self.fold = now.duration_since(start).as_secs_f32() % crate::ui_status::CYCLE_SECS;
+                self.fold = now.duration_since(start).as_secs_f32() % crate::ui_ai::CYCLE_SECS;
                 Task::none()
             }
             Message::BlockHover(h) => {
@@ -2345,7 +2159,7 @@ impl CoShell {
                 let q = text.trim_start().trim_start_matches('#').trim().to_string();
                 // Nothing to send (no question, no attached output), or a reply is still coming: what is typed waits.
                 let Some(chat) = self.tabs.iter().find(|t| t.id == id).map(|t| &t.chat) else { return Task::none() };
-                if (q.is_empty() && chat.attachment.is_none()) || chat.is_streaming() {
+                if (q.is_empty() && chat.attachment.is_none()) || chat.is_working() {
                     return Task::none();
                 }
                 // Sent: the field stays open for the next question, like a chat.
@@ -2779,428 +2593,46 @@ impl CoShell {
             | Message::HostForgetPassword
             | Message::HostDeleteAsk
             | Message::HostDelete) => self.update_editor(m),
-            m => self.update_ai(m),
+            // Named one by one, so a new message cannot fall through to the assistant unnoticed.
+            m @ (Message::AskToggle
+            | Message::AiProfile(_)
+            | Message::AiPickMenu(_)
+            | Message::AiStop(_)
+            | Message::AiEvent(..)
+            | Message::AiAttach(_)
+            | Message::AiDetach(_)
+            | Message::AiNewChat(_)
+            | Message::AiRetry(_)
+            | Message::AiSuggest(..)
+            | Message::AttachConfirm
+            | Message::AttachCancel
+            | Message::AiCopy(_)
+            | Message::AgentDone(..)
+            | Message::AgentToggle(..)
+            | Message::AiMode(..)
+            | Message::FullAllowConfirm
+            | Message::FullAllowCancel
+            | Message::AiRun(..)
+            | Message::AiSettingsOpen
+            | Message::AiSettingsSaveKey
+            | Message::AiSettingsDeleteKey
+            | Message::AiSettingsAdd
+            | Message::AiSettingsRemove
+            | Message::AiSettingsFetch(_)
+            | Message::AiSettingsSelect(_)
+            | Message::AiSettingsName(_)
+            | Message::AiSettingsFormat(_)
+            | Message::AiSettingsBase(_)
+            | Message::AiSettingsModel(_)
+            | Message::AiSettingsKey(_)
+            | Message::AiSettingsUse
+            | Message::AiSettingsAdvanced
+            | Message::AiSettingsAdv(..)
+            | Message::AiSettingsAuth(_)
+            | Message::AiSettingsHeaders(_)
+            | Message::AiSettingsExtra(_)
+            | Message::AiModels(..)) => self.update_ai(m),
         }
-    }
-
-    fn open_editor(&mut self, alias: Option<String>) -> Task<Message> {
-        self.palette = None;
-        self.refresh_keys();
-        let external = alias.as_deref().and_then(|a| self.user_config_entry(a));
-        let def = match &alias {
-            Some(a) => self.host_store.get(a).cloned().unwrap_or(HostDef { alias: a.clone(), ..HostDef::default() }),
-            None => HostDef::default(),
-        };
-        let port = def.port.map(|p| p.to_string()).unwrap_or_default();
-        let jumps = split_jumps(def.proxy_jump.as_deref());
-        let saved_password =
-            alias.as_deref().and_then(|a| self.password_key_of(a)).filter(|k| self.passwords.get(k).is_some());
-        self.editor = Some(HostEditor {
-            original: alias,
-            def,
-            external,
-            port,
-            tunnel: TunnelForm::default(),
-            tab: HostTab::default(),
-            jumps,
-            error: None,
-            password: Zeroizing::default(),
-            saved_password,
-            forget_password: false,
-            confirm_delete: false,
-        });
-        Task::none()
-    }
-
-    fn update_editor(&mut self, m: Message) -> Task<Message> {
-        let Some(ed) = &mut self.editor else { return Task::none() };
-        let opt = |v: String| (!v.trim().is_empty()).then(|| v.trim().to_string());
-        match m {
-            Message::HostEditorClose => self.editor = None,
-            Message::HostEnv(e) => ed.def.env = e,
-            Message::HostField(f, v) => match f {
-                HostField::Name => ed.def.name = (!v.trim().is_empty()).then_some(v),
-                HostField::Group => ed.def.group = (!v.trim().is_empty()).then_some(v),
-                HostField::HostName => ed.def.hostname = opt(v),
-                HostField::User => ed.def.user = opt(v),
-                HostField::Port => ed.port = v,
-                HostField::Identity => ed.def.identity_file = opt(v),
-                HostField::Password => ed.password = Zeroizing::new(v),
-            },
-            Message::HostForgetPassword => {
-                ed.forget_password = true;
-                ed.password = Zeroizing::default();
-            }
-            Message::HostGroupPick(g) => ed.def.group = Some(g),
-            Message::HostTab(t) => ed.tab = t,
-            Message::HostForwardRemove(i) if i < ed.def.forwards.len() => {
-                ed.def.forwards.remove(i);
-            }
-            Message::HostJumpPick(i, alias) if i <= ed.jumps.len() => {
-                if i == ed.jumps.len() {
-                    ed.jumps.push(alias);
-                } else {
-                    ed.jumps[i] = alias;
-                }
-                ed.sync_jumps();
-            }
-            Message::HostJumpAdd(i) if i < ed.jumps.len() => ed.jumps.insert(i + 1, String::new()),
-            Message::HostJumpRemove(i) if i < ed.jumps.len() => {
-                ed.jumps.remove(i);
-                ed.sync_jumps();
-            }
-            Message::HostDeleteAsk => ed.confirm_delete = true,
-            Message::HostDelete => {
-                if let Some(a) = ed.original.clone() {
-                    self.editor = None;
-                    return self.delete_host(&a);
-                }
-            }
-            Message::HostSave(connect) => return self.save_editor(connect),
-            _ => {}
-        }
-        Task::none()
-    }
-
-    /// Removes a saved server, and its password once no other server uses it.
-    fn delete_host(&mut self, alias: &str) -> Task<Message> {
-        let key = self.password_key_of(alias);
-        self.host_store.remove(alias);
-        let task = self.persist_hosts(None);
-        if let Some(k) = key {
-            self.drop_password_if_unused(&k);
-        }
-        task
-    }
-
-    fn save_editor(&mut self, connect: bool) -> Task<Message> {
-        let Some(mut ed) = self.editor.take() else { return Task::none() };
-        match self.validated_def(&mut ed) {
-            Ok(def) => {
-                let alias = def.alias.clone();
-                self.host_store.upsert(ed.original.as_deref(), def);
-                // Before persist_hosts: "save and connect" must see the new password.
-                self.rebuild_config();
-                self.store_password(&ed, &alias);
-                // Retag open tabs of this host.
-                let env = self.host_store.env_of(&alias);
-                let display = self.display_of(&alias);
-                for t in self.tabs.iter_mut().filter(|t| t.name == alias || t.name == display) {
-                    t.env = env;
-                }
-                self.persist_hosts(connect.then_some(alias))
-            }
-            Err(e) => {
-                ed.error = Some(e);
-                self.editor = Some(ed);
-                Task::none()
-            }
-        }
-    }
-
-    /// Keychain account of the password for `alias` (its target server).
-    fn password_key_of(&self, alias: &str) -> Option<String> {
-        self.config.resolve(alias, &self.user).ok()?.last().map(conn::password_key)
-    }
-
-    /// Apply the editor's password changes for the (already saved) `alias`.
-    /// A changed address/user/port moves the saved password along.
-    fn store_password(&mut self, ed: &HostEditor, alias: &str) {
-        let new_key = self.password_key_of(alias);
-        let old_key = ed.saved_password.as_deref();
-        let result = match (&new_key, old_key) {
-            _ if ed.forget_password && ed.password.is_empty() => old_key.map_or(Ok(()), |k| self.passwords.delete(k)),
-            (Some(new), _) if !ed.password.is_empty() => self.passwords.set(new, &ed.password),
-            (Some(new), Some(old)) if new != old => match self.passwords.get(old) {
-                Some(pw) => self.passwords.set(new, &pw),
-                None => Ok(()),
-            },
-            (None, _) if !ed.password.is_empty() => Err(tr("서버 주소를 확인할 수 없습니다").into()),
-            _ => Ok(()),
-        };
-        match result {
-            Ok(()) => {
-                if let Some(old) = old_key
-                    && Some(old) != new_key.as_deref()
-                {
-                    self.drop_password_if_unused(old);
-                }
-            }
-            Err(e) => self.notice = Some(tf("비밀번호를 키체인에 저장하지 못했습니다: {0}", &[&e])),
-        }
-    }
-
-    /// Delete a saved password no remaining server points to.
-    fn drop_password_if_unused(&mut self, key: &str) {
-        let in_use = self.hosts.iter().any(|h| self.password_key_of(&h.alias).as_deref() == Some(key));
-        if !in_use && let Err(e) = self.passwords.delete(key) {
-            self.notice = Some(tf("키체인에서 비밀번호를 지우지 못했습니다: {0}", &[&e]));
-        }
-    }
-
-    fn validated_def(&self, ed: &mut HostEditor) -> Result<HostDef, String> {
-        let mut def = ed.def.clone();
-        def.name = def.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-        def.group = def.group.map(|g| g.trim().to_string()).filter(|g| !g.is_empty());
-        if ed.external.is_some() {
-            // ~/.ssh/config host: only the tag, name and group are ours.
-            def = HostDef { alias: def.alias, env: def.env, name: def.name, group: def.group, ..HostDef::default() };
-        } else {
-            if def.alias.is_empty() {
-                def.alias = self.unique_alias(def.name.as_deref().or(def.hostname.as_deref()).unwrap_or(""), ed.original.as_deref());
-            }
-            def.port = match ed.port.trim() {
-                "" => None,
-                p => Some(p.parse::<u16>().map_err(|_| tr("포트는 1–65535 사이의 숫자로 입력하세요").to_string())?),
-            };
-            if def.hostname.is_none() {
-                return Err(tr("주소를 입력하세요").into());
-            }
-        }
-        def.validate()?;
-        Ok(def)
-    }
-
-    /// Slug of `base`, made unique among known aliases (`name`, `name-2`, …).
-    fn unique_alias(&self, base: &str, original: Option<&str>) -> String {
-        let slug = slugify(base);
-        let slug = if slug.is_empty() { "host".to_string() } else { slug };
-        let taken = |a: &str| Some(a) != original && (self.config.aliases().iter().any(|x| x == a) || self.host_store.get(a).is_some());
-        (1..).map(|n| if n == 1 { slug.clone() } else { format!("{slug}-{n}") }).find(|a| !taken(a)).expect("unbounded")
-    }
-
-    fn persist_hosts(&mut self, connect: Option<String>) -> Task<Message> {
-        match &self.hosts_path {
-            Some(p) => {
-                if let Err(e) = self.host_store.save(p) {
-                    self.notice = Some(tf("hosts.toml 저장 실패: {0}", &[&e]));
-                }
-            }
-            None => self.notice = Some(tr("HOME 폴더를 찾을 수 없어 서버를 저장하지 못했습니다").into()),
-        }
-        self.rebuild_config();
-        match connect {
-            Some(a) => self.connect_alias(&a),
-            None => Task::none(),
-        }
-    }
-
-    fn tunnel_mut(&mut self, tab: TabId, entry: u64) -> Option<&mut TunnelEntry> {
-        self.tabs.iter_mut().find(|t| t.id == tab)?.tunnels.iter_mut().find(|e| e.id == entry)
-    }
-
-    /// Add a tunnel entry and start it.
-    fn start_tunnel(&mut self, id: TabId, spec: ForwardSpec, auto_port: bool) -> Task<Message> {
-        self.tunnel_seq += 1;
-        let entry = self.tunnel_seq;
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-        tab.tunnels.push(TunnelEntry { id: entry, spec, auto_port, state: TunnelState::Stopped });
-        self.launch_tunnel(id, entry)
-    }
-
-    /// (Re)start an existing entry; a busy auto port falls back to a free one.
-    fn launch_tunnel(&mut self, id: TabId, entry: u64) -> Task<Message> {
-        let Some(conn) = self.tabs.iter().find(|t| t.id == id).and_then(|t| t.conn.clone()) else { return Task::none() };
-        let Some(e) = self.tunnel_mut(id, entry) else { return Task::none() };
-        if matches!(e.state, TunnelState::Running(_) | TunnelState::Starting) {
-            return Task::none();
-        }
-        e.state = TunnelState::Starting;
-        let (spec, auto) = (e.spec.clone(), e.auto_port);
-        Task::perform(
-            async move {
-                let r = if auto { conn.start_forward_auto(spec).await } else { conn.start_forward(spec).await };
-                r.map_err(|e| e.to_string())
-            },
-            move |r| Message::TunnelStarted(id, entry, Once::new(r)),
-        )
-    }
-
-    /// Whether the active tab's host can store tunnels (CoShell-defined hosts only).
-    pub fn can_persist_tunnels(&self) -> bool {
-        self.active_tab()
-            .and_then(|t| t.alias.as_deref())
-            .and_then(|a| self.host_store.get(a))
-            .is_some_and(HostDef::is_definition)
-    }
-
-    /// The server editor (a modal) has its own tunnel form; otherwise it is the popover's.
-    fn tunnel_form_mut(&mut self) -> &mut TunnelForm {
-        match &mut self.editor {
-            Some(ed) => &mut ed.tunnel,
-            None => &mut self.tunnel_form,
-        }
-    }
-
-    /// Adds the editor's tunnel form to the host's auto-tunnels.
-    fn add_editor_tunnel(&mut self) {
-        let Some(ed) = &mut self.editor else { return };
-        match form_spec(&ed.tunnel) {
-            Ok((spec, _)) => {
-                let f = forward_string(&spec);
-                if !ed.def.forwards.contains(&f) {
-                    ed.def.forwards.push(f);
-                }
-                ed.tunnel = TunnelForm { kind: ed.tunnel.kind, ..TunnelForm::default() };
-            }
-            Err(e) => ed.tunnel.error = Some(e),
-        }
-    }
-
-    /// Auto and full allow: the reply that just ended asked for a command the mode lets through.
-    /// Run it in the user's terminal (they watch it) and read the result off the screen for the model.
-    /// No step limit: it goes on until the model answers without a command or the user stops it.
-    fn agent_step(&mut self, id: TabId) -> Task<Message> {
-        let mode = self.mode_of(id);
-        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return Task::none() };
-        let guarded = tab.env == Env::Prod && self.prod_guard;
-        if mode == assist::Agent::Manual {
-            return Task::none();
-        }
-        let Some((index, turn)) = tab.chat.turns.iter().enumerate().next_back().filter(|(_, t)| t.role == Role::Assistant && !t.stopped) else {
-            return Task::none();
-        };
-        let first = assist::segments(&turn.text).into_iter().find_map(|seg| match seg {
-            assist::Segment::Code { lang, code, closed: true } if assist::runs_itself(&lang) => Some(assist::command_text(&code)),
-            _ => None,
-        });
-        match first.filter(|c| assist::auto_runnable(c, mode, guarded)) {
-            Some(cmd) => {
-                let run = self.run_in_terminal(id, index, cmd, false);
-                Task::batch([run, self.agent_focus(id)])
-            }
-            None => Task::none(),
-        }
-    }
-
-    /// Type `cmd` into the tab's terminal and watch it until the prompt is back. The command
-    /// is recorded on turn `index`, where it replaces its ▶ card with a progress line.
-    fn run_in_terminal(&mut self, id: TabId, index: usize, cmd: String, manual: bool) -> Task<Message> {
-        let timeout = AGENT_TIMEOUT;
-        let Some(Tab { phase: Phase::Live(s), exited: false, chat, metas, next_seq, .. }) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return Task::none();
-        };
-        if chat.is_streaming() || index >= chat.turns.len() {
-            return Task::none(); // one at a time: the terminal is busy
-        }
-        let term = s.term().clone();
-        let prompt = coshell_term::logical_lines(&term, 4).pop().unwrap_or_default();
-        let bracketed = term.lock().mode().contains(coshell_term::alacritty_terminal::term::TermMode::BRACKETED_PASTE);
-        let Some(bytes) = assist::run_bytes(&cmd, bracketed) else { return Task::none() };
-        let execs = &mut chat.turns[index].execs;
-        let exec = |state, sent, seq| Exec { cmd: cmd.clone(), state, sent, open: false, manual, seq };
-        let mut note = || {
-            metas.push(crate::blocks::Meta { seq: *next_seq, ..crate::blocks::Meta::new(&cmd, crate::blocks::Source::Ai) });
-            *next_seq += 1;
-            Some(*next_seq - 1)
-        };
-        if !assist::looks_like_prompt(&prompt) {
-            if manual {
-                // The user asked for it: type it, even if this prompt is not one we can read.
-                s.write(&bytes);
-                execs.push(exec(ExecState::Typed, true, note()));
-            } else {
-                // Never type into a running program or over a half-typed line on its own.
-                execs.push(Exec { open: true, ..exec(ExecState::Failed(tr("터미널이 다른 작업 중이라 실행하지 못했어요").into()), true, None) });
-            }
-            return Task::none();
-        }
-        s.write(&bytes);
-        execs.push(exec(ExecState::Running, false, note()));
-        let (task, handle) = Task::perform(watch_screen(term, prompt, cmd, timeout), move |r| Message::AgentDone(id, r)).abortable();
-        chat.streaming = Some(handle);
-        task
-    }
-
-    /// Result is in: show it and pass it on, in every mode (in manual mode the ▶ press was the OK).
-    fn agent_done(&mut self, id: TabId, r: Result<ScreenRun, String>) -> Task<Message> {
-        let waited = AGENT_TIMEOUT;
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-        tab.chat.streaming = None;
-        let Some(exec) = tab.chat.turns.iter_mut().rev().flat_map(|t| t.execs.iter_mut().rev()).find(|e| e.state == ExecState::Running) else {
-            return Task::none();
-        };
-        exec.state = match r {
-            Ok(run) => {
-                let mut text = assist::clean_output(run.text.as_bytes(), false);
-                if !run.finished {
-                    text.push_str(&tf("\n… ({0}초가 지나도 아직 실행 중)", &[&waited.as_secs()]));
-                }
-                let (output, secrets) = coshell_ai::redact::mask(&text);
-                ExecState::Done { output, exit: None, secrets }
-            }
-            Err(e) => ExecState::Failed(e),
-        };
-        self.agent_send(id)
-    }
-
-    /// Feed the last command result to the model and let it continue.
-    fn agent_send(&mut self, id: TabId) -> Task<Message> {
-        let agent = self.mode_of(id);
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-        let target = crate::ui_ai::target_label(tab);
-        let anchor = tab.next_seq;
-        let chat = &mut tab.chat;
-        if chat.is_streaming() {
-            return Task::none();
-        }
-        let Some(exec) = chat
-            .turns
-            .iter_mut()
-            .rev()
-            .flat_map(|t| t.execs.iter_mut().rev())
-            .find(|e| !e.sent && matches!(e.state, ExecState::Done { .. } | ExecState::Failed(_)))
-        else {
-            return Task::none();
-        };
-        exec.sent = true;
-        let sent = match &exec.state {
-            ExecState::Done { output, exit, .. } => assist::command_result(&exec.cmd, *exit, output),
-            // It was typed (one that could not be typed never gets here): saying it did not run
-            // would have a changing command run twice.
-            ExecState::Failed(e) => assist::command_result(&exec.cmd, None, &format!("[ran, but its output could not be read ({e}). Do not run it again; check its effect with a read-only command.]")),
-            ExecState::Running | ExecState::Typed => unreachable!("filtered above"),
-        };
-        chat.turns.push(Turn {
-            role: Role::User,
-            text: String::new(),
-            sent,
-            attachment: None,
-            stopped: false,
-            execs: Vec::new(),
-            hidden: true,
-            anchor,
-        });
-        self.ai.retry(id, chat, &target, agent, anchor)
-    }
-
-    fn add_tunnel(&mut self) -> Task<Message> {
-        let Some(id) = self.active.filter(|_| self.active_tab().is_some_and(|t| t.conn.is_some())) else {
-            self.tunnel_form.error = Some(tr("연결된 SSH 세션이 없습니다").into());
-            return Task::none();
-        };
-        let (spec, auto) = match form_spec(&self.tunnel_form) {
-            Ok(x) => x,
-            Err(e) => {
-                self.tunnel_form.error = Some(e);
-                return Task::none();
-            }
-        };
-        let persist = self.tunnel_form.persist && self.can_persist_tunnels();
-        self.tunnel_form = TunnelForm { kind: self.tunnel_form.kind, persist: self.tunnel_form.persist, ..TunnelForm::default() };
-        let mut tasks = vec![self.start_tunnel(id, spec.clone(), auto)];
-        if persist
-            && let Some(alias) = self.active_tab().and_then(|t| t.alias.clone())
-            && let Some(mut def) = self.host_store.get(&alias).cloned()
-        {
-            let f = forward_string(&spec);
-            if !def.forwards.contains(&f) {
-                def.forwards.push(f);
-                self.host_store.upsert(Some(&alias), def);
-                tasks.push(self.persist_hosts(None));
-            }
-        }
-        Task::batch(tasks)
     }
 
     fn on_shortcut(&mut self, s: Shortcut) -> Task<Message> {
@@ -3264,28 +2696,37 @@ impl CoShell {
             },
             Shortcut::Escape if self.pick_menu.is_some() => self.update(Message::AiPickMenu(None)),
             Shortcut::Escape if self.host_menu.is_some() => self.update(Message::HostMenu(None)),
-            Shortcut::Escape if self.delete_confirm.is_some() => self.update(Message::HostDeleteCancel),
-            Shortcut::Escape if self.update_confirm => self.update(Message::UpdateCancel),
-            Shortcut::Escape if self.key_import.is_some() => self.update(Message::KeyImportClose),
-            Shortcut::Escape if self.editor.is_some() => self.update(Message::HostEditorClose),
-            Shortcut::Escape if self.settings_draft.is_some() => self.update(Message::SettingsClose),
-            Shortcut::Escape if self.close_confirm.is_some() => self.update(Message::CloseCancel),
-            Shortcut::Escape if self.full_confirm.is_some() => self.update(Message::FullAllowCancel),
+            // Escape closes what is in front, whatever is open under it.
+            Shortcut::Escape if self.overlay().is_some() => {
+                let close = match (self.overlay(), self.active) {
+                    (Some(Overlay::Update), _) => Message::UpdateCancel,
+                    (Some(Overlay::About), _) => Message::About,
+                    (Some(Overlay::Palette), _) => Message::ClosePalette,
+                    (Some(Overlay::FilesConfirm), Some(id)) => Message::Files(id, FilesMsg::Dismiss),
+                    (Some(Overlay::FullAllow), _) => Message::FullAllowCancel,
+                    (Some(Overlay::DeleteHost), _) => Message::HostDeleteCancel,
+                    (Some(Overlay::CloseTab), _) => Message::CloseCancel,
+                    (Some(Overlay::Prompt), Some(id)) => Message::PromptCancel(id),
+                    (Some(Overlay::Attach), _) => Message::AttachCancel,
+                    (Some(Overlay::Editor), _) => Message::HostEditorClose,
+                    (Some(Overlay::KeyImport), _) => Message::KeyImportClose,
+                    (Some(Overlay::Settings), _) => Message::SettingsClose,
+                    (Some(Overlay::Tunnels), _) => Message::TunnelPanel,
+                    _ => return Task::none(),
+                };
+                self.update(close)
+            }
             Shortcut::Nth(n) => match self.tabs.get(n).map(|t| t.id) {
                 Some(id) => self.update(Message::Activate(id)),
                 None => Task::none(),
             },
-            Shortcut::AiPanel => self.update(Message::AiToggle),
+            Shortcut::Ask => self.update(Message::AskToggle),
             Shortcut::Sidebar => self.update(Message::SidebarToggle),
             Shortcut::StatusBar => self.update(Message::StatusBarToggle),
             Shortcut::Servers => self.update(Message::HostView),
             Shortcut::Escape if self.host_view && !self.tabs.is_empty() && self.editor.is_none() && self.palette.is_none() => {
                 self.update(Message::HostView)
             }
-            Shortcut::Escape if self.about => self.update(Message::About),
-            Shortcut::Escape if self.palette.is_some() => self.update(Message::ClosePalette),
-            Shortcut::Escape if self.tunnel_panel => self.update(Message::TunnelPanel),
-            Shortcut::Escape if self.attach_confirm.is_some() => self.update(Message::AttachCancel),
             Shortcut::Escape if self.search.is_some() && self.active_tab().is_none_or(|t| t.prompt.is_none()) => {
                 self.update(Message::SearchClose)
             }
@@ -3404,273 +2845,6 @@ impl CoShell {
         }
     }
 
-    fn chat_mut(&mut self, id: TabId) -> Option<&mut Chat> {
-        self.tabs.iter_mut().find(|t| t.id == id).map(|t| &mut t.chat)
-    }
-
-    fn update_ai(&mut self, message: Message) -> Task<Message> {
-        match message {
-            // ⌘L: the conversation over the active tab's terminal, opened or closed.
-            Message::AiToggle => {
-                let Some(id) = self.active else { return Task::none() };
-                if self.ask.as_ref().is_some_and(|(t, _)| *t == id) { self.update(Message::AskCancel) } else { self.open_chat(id) }
-            }
-            Message::AiProfile(pid) => {
-                self.pick_menu = None;
-                if let Some(e) = self.ai.set_active(&pid) {
-                    self.notice = Some(e);
-                }
-                // Picked in the status bar: the keyboard goes back where it was.
-                self.focus_terminal()
-            }
-            Message::AiPickMenu(which) => {
-                self.pick_menu = which;
-                Task::none()
-            }
-            Message::AiStop(id) => {
-                if let Some(tab) = self.tab_mut(id) {
-                    // A command the assistant typed is still going: stopping means stopping it too.
-                    // A shell back at its prompt is left alone: what is typed there now is the user's.
-                    if tab.chat.running_exec()
-                        && !tab.exited
-                        && let Phase::Live(s) = &tab.phase
-                        && !coshell_term::logical_lines(s.term(), 1).pop().is_some_and(|l| assist::looks_like_prompt(&l))
-                    {
-                        s.write(b"\x03");
-                    }
-                    tab.chat.stop();
-                }
-                if self.active == Some(id) { self.focus_terminal() } else { Task::none() }
-            }
-            Message::AiEvent(id, item) => {
-                let mut finished = false;
-                if let Some(c) = self.chat_mut(id) {
-                    match item {
-                        Ok(StreamEvent::Delta(t)) => {
-                            if let Some(turn) = c.turns.last_mut().filter(|t| t.role == Role::Assistant) {
-                                turn.text.push_str(&t);
-                            }
-                        }
-                        Ok(StreamEvent::Done { stop_reason }) => {
-                            c.streaming = None;
-                            let cut = matches!(stop_reason.as_deref(), Some("max_tokens" | "length"));
-                            if cut {
-                                c.error = Some(tr("응답이 길이 제한에서 잘렸습니다").into());
-                            }
-                            finished = !cut;
-                        }
-                        Err(e) => {
-                            c.streaming = None;
-                            if c.turns.last().is_some_and(|t| t.role == Role::Assistant && t.text.is_empty()) {
-                                c.turns.pop();
-                            }
-                            c.error = Some(e.to_string());
-                        }
-                    }
-                }
-                if finished { self.agent_step(id) } else { Task::none() }
-            }
-            Message::AiAttach(id) => {
-                self.attach_output(id);
-                self.open_chat(id)
-            }
-            Message::AiDetach(id) => {
-                if let Some(c) = self.chat_mut(id) {
-                    c.attachment = None;
-                }
-                Task::none()
-            }
-            Message::AiNewChat(id) => {
-                if let Some(c) = self.chat_mut(id) {
-                    c.stop();
-                    *c = Chat::default();
-                }
-                self.open_chat(id)
-            }
-            Message::AiRetry(id) => {
-                let mode = self.mode_of(id);
-                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-                let target = crate::ui_ai::target_label(tab);
-                self.ai.retry(id, &mut tab.chat, &target, mode, tab.next_seq)
-            }
-            Message::AiSuggest(id, text) => {
-                if let Some(c) = self.chat_mut(id) {
-                    c.draft = text_editor::Content::with_text(&text);
-                }
-                if self.attach_confirm.is_some() {
-                    // Waiting for a look at the output first: the question waits in the chat's field.
-                    self.ask = Some((id, format!("#{text}")));
-                    self.ask_joined = false;
-                    return Task::none();
-                }
-                self.ai_send(id)
-            }
-            Message::AttachConfirm => {
-                let Some((id, a)) = self.attach_confirm.take() else { return Task::none() };
-                if let Some(c) = self.chat_mut(id) {
-                    c.attachment = Some(a);
-                }
-                self.open_chat(id)
-            }
-            Message::AttachCancel => {
-                self.attach_confirm = None;
-                Task::none()
-            }
-            Message::AiCopy(text) => iced::clipboard::write(text),
-            Message::AgentDone(id, r) => {
-                let next = self.agent_done(id, r);
-                // The dock is the question dock again, if that is what was open.
-                let focus = if self.ask.as_ref().is_some_and(|(t, _)| *t == id) { self.agent_focus(id) } else { Task::none() };
-                Task::batch([next, focus])
-            }
-            Message::AgentToggle(id, i, j) => {
-                if let Some(e) = self.chat_mut(id).and_then(|c| c.turns.get_mut(i)).and_then(|t| t.execs.get_mut(j)) {
-                    e.open = !e.open;
-                }
-                Task::none()
-            }
-            Message::AiMode(id, mode) => {
-                self.pick_menu = None;
-                match mode {
-                    assist::Agent::Manual => {
-                        // Manual is for the whole app: no tab keeps a full allow that would come back
-                        // unseen when auto is switched on again.
-                        self.settings.ai_auto = false;
-                        self.tabs.iter_mut().for_each(|t| t.full_allow = false);
-                    }
-                    assist::Agent::Auto => {
-                        self.settings.ai_auto = true;
-                        if let Some(t) = self.tab_mut(id) {
-                            t.full_allow = false;
-                        }
-                    }
-                    // Only after the risks were read.
-                    assist::Agent::Full => {
-                        if self.tabs.iter().any(|t| t.id == id && !t.full_allow) {
-                            self.full_confirm = Some(id);
-                        }
-                        return Task::none();
-                    }
-                }
-                self.state_dirty = true;
-                // Picked in the status bar: the keyboard goes back where it was.
-                self.focus_terminal()
-            }
-            Message::FullAllowConfirm => {
-                if let Some(t) = self.full_confirm.take().and_then(|id| self.tab_mut(id)) {
-                    t.full_allow = true;
-                    self.settings.ai_auto = true;
-                    self.state_dirty = true;
-                }
-                self.focus_terminal()
-            }
-            Message::FullAllowCancel => {
-                self.full_confirm = None;
-                self.focus_terminal()
-            }
-            Message::AiRun(id, index, cmd) => {
-                let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-                if assist::run_needs_confirm(&cmd, tab.env == Env::Prod && self.prod_guard) && tab.chat.run_confirm.as_deref() != Some(cmd.as_str()) {
-                    tab.chat.run_confirm = Some(cmd);
-                    return Task::none();
-                }
-                tab.chat.run_confirm = None;
-                let run = self.run_in_terminal(id, index, cmd, true);
-                Task::batch([run, self.focus_terminal()])
-            }
-            Message::AiSettingsOpen => {
-                self.open_settings(SettingsTab::Ai);
-                Task::none()
-            }
-            Message::AiSettingsSaveKey => {
-                self.ai.save_key();
-                Task::none()
-            }
-            Message::AiSettingsDeleteKey => {
-                self.ai.delete_key();
-                Task::none()
-            }
-            Message::AiSettingsAdd => {
-                self.ai.add_profile();
-                Task::none()
-            }
-            Message::AiSettingsRemove => {
-                self.ai.remove_profile();
-                Task::none()
-            }
-            Message::AiSettingsFetch(test_only) => self.ai.fetch_models(test_only),
-            m => {
-                // A save error is about the old input; editing clears it.
-                if let Some(d) = &mut self.settings_draft {
-                    d.error = None;
-                }
-                if let Some(s) = &mut self.ai.settings {
-                    match m {
-                        Message::AiSettingsSelect(i) if i < s.draft.profiles.len() => {
-                            s.selected = i;
-                            s.models.clear();
-                            s.status = None;
-                            s.key_input = zeroize::Zeroizing::new(String::new());
-                            s.reload_adv();
-                        }
-                        Message::AiSettingsAdvanced => s.advanced_open = !s.advanced_open,
-                        Message::AiSettingsAuth(a) => {
-                            s.profile_mut().advanced.auth = a;
-                            s.apply_adv();
-                        }
-                        Message::AiSettingsAdv(f, v) => {
-                            let a = &mut s.profile_mut().advanced;
-                            match f {
-                                AdvField::ChatPath => a.chat_path = v,
-                                AdvField::ModelsPath => a.models_path = v,
-                                AdvField::AuthHeader => a.auth_header = v,
-                                AdvField::AnthropicVersion => a.anthropic_version = v,
-                                AdvField::MaxTokens => s.adv.max_tokens = v,
-                                AdvField::Temperature => s.adv.temperature = v,
-                            }
-                            s.apply_adv();
-                        }
-                        Message::AiSettingsHeaders(act) => {
-                            s.adv.headers.perform(act);
-                            s.apply_adv();
-                        }
-                        Message::AiSettingsExtra(act) => {
-                            s.adv.extra.perform(act);
-                            s.apply_adv();
-                        }
-                        Message::AiSettingsName(v) => s.profile_mut().name = v,
-                        Message::AiSettingsBase(v) => s.profile_mut().base_url = v,
-                        Message::AiSettingsModel(v) => s.profile_mut().model = v,
-                        Message::AiSettingsKey(v) => s.key_input = zeroize::Zeroizing::new(v),
-                        Message::AiSettingsUse => s.draft.active = s.profile().id.clone(),
-                        Message::AiSettingsFormat(f) => {
-                            let p = s.profile_mut();
-                            if p.base_url.trim().is_empty() || p.base_url == p.format.default_base() {
-                                p.base_url = f.default_base().into();
-                            }
-                            p.format = f;
-                            s.models.clear();
-                        }
-                        Message::AiModels(test_only, r) => {
-                            s.busy = false;
-                            s.status = Some(match r {
-                                Ok(ids) if test_only => Ok(tf("연결됨 · 모델 {0}개", &[&ids.len()])),
-                                Ok(ids) => {
-                                    let n = ids.len();
-                                    s.models = ids;
-                                    Ok(tf("모델 {0}개를 불러왔습니다", &[&n]))
-                                }
-                                Err(e) => Err(e),
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-                Task::none()
-            }
-        }
-    }
-
     pub fn subscription(&self) -> Subscription<Message> {
         let live_stats = self.tunnel_panel
             && self.active_tab().is_some_and(|t| t.tunnels.iter().any(|e| matches!(e.state, TunnelState::Running(_))));
@@ -3689,7 +2863,7 @@ impl CoShell {
         } else {
             Subscription::none()
         };
-        let resize = if self.resizing.is_some() { event::listen_with(on_divider_drag) } else { Subscription::none() };
+        let resize = if self.resizing { event::listen_with(on_divider_drag) } else { Subscription::none() };
         #[cfg(target_os = "macos")]
         let menu = Subscription::run(crate::menu::events);
         #[cfg(not(target_os = "macos"))]
@@ -3716,7 +2890,7 @@ impl CoShell {
             Subscription::none()
         };
         // The dots after "working" count up in the stream, whether or not the question dock is open.
-        let fold = if self.active_tab().is_some_and(|t| t.chat.is_streaming()) {
+        let fold = if self.active_tab().is_some_and(|t| t.chat.is_working()) {
             iced::time::every(FOLD_TICK).map(|_| Message::FoldTick)
         } else {
             Subscription::none()
@@ -3772,11 +2946,11 @@ fn live(id: TabId, mut session: Session) -> (Phase, Task<Message>) {
     (Phase::Live(session), Task::run(events, move |e| Message::Term(id, e)))
 }
 
-/// Mouse events while the AI panel divider is held.
+/// Mouse events while the sidebar's divider is held.
 fn on_divider_drag(ev: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match ev {
-        Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Message::AiResizeTo(position.x)),
-        Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Message::AiResizeEnd),
+        Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Message::DividerDragTo(position.x)),
+        Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Message::DividerDragEnd),
         _ => None,
     }
 }
@@ -3802,7 +2976,7 @@ fn on_event(ev: Event, _status: event::Status, _window: window::Id) -> Option<Me
             'k' => Shortcut::Palette,
             't' => Shortcut::NewLocal,
             'w' => Shortcut::CloseTab,
-            'l' => Shortcut::AiPanel,
+            'l' => Shortcut::Ask,
             'b' => Shortcut::Sidebar,
             'j' => Shortcut::StatusBar,
             'o' => Shortcut::Servers,
@@ -3841,36 +3015,4 @@ fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut cmd = std::process::Command::new("xdg-open");
     cmd.arg(url).spawn().map(|_| ())
-}
-
-/// A command the assistant typed into the user's terminal, as it appeared on screen.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScreenRun {
-    pub text: String,
-    /// The shell came back to a prompt (otherwise it was still running at the time limit).
-    pub finished: bool,
-}
-
-/// Watch the terminal until `cmd` (typed at `prompt`) is done: its output has stopped
-/// changing and a prompt is back. Gives up at `timeout` with what is on screen so far.
-pub(crate) async fn watch_screen(term: coshell_term::SharedTerm, prompt: String, cmd: String, timeout: Duration) -> Result<ScreenRun, String> {
-    let start = std::time::Instant::now();
-    let mut last: Option<String> = None;
-    loop {
-        tokio::time::sleep(AGENT_POLL).await;
-        let lines = coshell_term::logical_lines(&term, AGENT_WATCH_ROWS);
-        match assist::screen_output(&lines, &prompt, &cmd) {
-            // Same result twice in a row: it is not still printing.
-            Some((text, true)) if last.as_deref() == Some(text.as_str()) => return Ok(ScreenRun { text, finished: true }),
-            Some((text, true)) => last = Some(text),
-            Some((text, false)) if start.elapsed() >= timeout => return Ok(ScreenRun { text, finished: false }),
-            None if start.elapsed() >= timeout => return Err(tr("터미널에서 명령을 찾지 못했습니다").into()),
-            // Its echo is nowhere (it cleared the screen, or printed more than is watched) and the
-            // shell is waiting again: it is over, and nothing more will be read of it.
-            None if start.elapsed() >= AGENT_LOST && lines.last().is_some_and(|l| assist::looks_like_prompt(l)) => {
-                return Err(tr("터미널에서 명령을 찾지 못했습니다").into());
-            }
-            _ => last = None,
-        }
-    }
 }

@@ -158,7 +158,7 @@ fn ui_run_button_sends_command_and_risky_ones_ask_twice() {
     tab.chat.turns.push(Turn { attachment: Some("최근 출력 12줄".into()), ..turn(Role::User, "nginx가 왜 안 뜨지?") });
     tab.chat.turns.push(turn(Role::Assistant, ANSWER));
     // The conversation shows on the chat sheet (⌘L).
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
 
     let mut ui = simulator(ui::view(&app));
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
@@ -188,7 +188,7 @@ fn risk_badges_and_labels_render() {
     tab.chat.turns.push(turn(Role::User, "q"));
     tab.chat.turns.push(turn(Role::Assistant, ANSWER));
     // The conversation shows on the chat sheet (⌘L).
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     let mut ui = simulator(ui::view(&app));
     // Read-only commands get no tag; destructive ones are marked.
     assert!(ui.find("조회").is_err());
@@ -300,13 +300,11 @@ fn plain_ssh_does_not_talk_about_jumps() {
     ui.find("web에 연결 중").expect("connect card");
     ui.find("ubuntu@203.0.113.9").expect("target shown");
     assert!(ui.find("경유 서버 1곳을 거쳐 연결합니다").is_err());
-    assert!(ui.find("경유 1").is_err());
 
     let mut jumped = app();
     jumped.open_fake_ssh("db", &["ec2-user@bastion", "postgres@10.0.0.5"], &[]);
     let mut ui = simulator(ui::view(&jumped));
     ui.find("경유 서버 1곳을 거쳐 연결합니다").expect("jumps explained only when present");
-    ui.find("경유 1").expect("status bar hint");
 }
 
 #[test]
@@ -1227,6 +1225,8 @@ fn host_right_click_menu_edits_and_deletes() {
     let mut store = HostStore::default();
     store.upsert(None, HostDef { alias: "web".into(), name: Some("웹 서버".into()), hostname: Some("10.0.0.1".into()), ..HostDef::default() });
     let mut app = app_with("", store, None, ai_with("ollama", &[]));
+    // With a session in front the side panel lists the servers (the server page lists them itself).
+    app.open_local();
 
     // Right click on the row opens its menu; a left click would connect instead.
     let mut ui = simulator(ui::view(&app));
@@ -1264,7 +1264,10 @@ fn host_right_click_menu_edits_and_deletes() {
     let _ = app.update(Message::HostMenuDelete("web".into()));
     assert!(app.host_menu.is_none() && app.delete_confirm.as_deref() == Some("web"));
     simulator(ui::view(&app)).find("웹 서버 서버를 삭제할까요?").expect("confirm dialog");
+    // The question owns the keyboard: Enter must not land in the shell behind it.
+    assert!(!app.terminal_active(app.active_tab().unwrap()));
     let _ = app.update(Message::HostDeleteCancel);
+    assert!(app.terminal_active(app.active_tab().unwrap()));
     assert!(app.host_store.get("web").is_some());
 
     let _ = app.update(Message::HostMenuDelete("web".into()));
@@ -1273,8 +1276,28 @@ fn host_right_click_menu_edits_and_deletes() {
 }
 
 #[test]
+fn escape_closes_the_dialog_in_front_first() {
+    use crate::app::Shortcut;
+    let mut app = app_with("", HostStore::default(), None, ai_with("ollama", &[]));
+    app.open_local();
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::About);
+    assert_eq!(app.overlay(), Some(crate::app::Overlay::About));
+    assert!(!app.terminal_active(app.active_tab().unwrap()));
+
+    // About is drawn over the settings: it goes first, the settings stay.
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert!(!app.about && app.settings_draft.is_some());
+    assert_eq!(app.overlay(), Some(crate::app::Overlay::Settings));
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert_eq!(app.overlay(), None);
+    assert!(app.terminal_active(app.active_tab().unwrap()));
+}
+
+#[test]
 fn ssh_config_hosts_cannot_be_deleted_from_the_menu() {
     let mut app = app_with("Host bastion\n  HostName 10.0.0.9\n", HostStore::default(), None, ai_with("ollama", &[]));
+    app.open_local();
     let _ = app.update(Message::HostMenu(Some("bastion".into())));
     let mut ui = simulator(ui::view(&app));
     ui.click("삭제").expect("delete item");
@@ -1416,7 +1439,7 @@ fn chat_greets_with_the_server_name_not_the_terminal_title() {
     let tab = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
     tab.name = "console".into();
     tab.title = "ubuntu@console: ~".into();
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     simulator(ui::view(&app)).find("console에 대해서 물어보세요").expect("server name");
     // A name the user typed for the tab wins.
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().custom_name = Some("운영 콘솔".into());
@@ -1428,17 +1451,17 @@ fn sidebar_width_follows_its_divider_within_limits() {
     use crate::settings::{SIDEBAR_W_MAX, SIDEBAR_W_MIN};
     let mut app = app();
     let _ = app.update(Message::WindowResized(iced::Size::new(1400.0, 800.0)));
-    let _ = app.update(Message::SidebarResizeStart);
+    let _ = app.update(Message::DividerDragStart);
     // The panel starts where the dock ends.
-    let _ = app.update(Message::AiResizeTo(crate::ui_sidebar::DOCK_W + 300.0));
+    let _ = app.update(Message::DividerDragTo(crate::ui_sidebar::DOCK_W + 300.0));
     assert_eq!(app.settings.sidebar_width, 300.0);
-    let _ = app.update(Message::AiResizeTo(10.0));
+    let _ = app.update(Message::DividerDragTo(10.0));
     assert_eq!(app.settings.sidebar_width, SIDEBAR_W_MIN);
-    let _ = app.update(Message::AiResizeTo(900.0));
+    let _ = app.update(Message::DividerDragTo(900.0));
     assert_eq!(app.settings.sidebar_width, SIDEBAR_W_MAX);
-    let _ = app.update(Message::AiResizeEnd);
+    let _ = app.update(Message::DividerDragEnd);
     // Moving the mouse after release changes nothing.
-    let _ = app.update(Message::AiResizeTo(250.0));
+    let _ = app.update(Message::DividerDragTo(250.0));
     assert_eq!(app.settings.sidebar_width, SIDEBAR_W_MAX);
 }
 
@@ -1588,13 +1611,13 @@ fn chat_opens_and_closes_with_its_shortcut_and_tabs_stay_compact() {
     assert!(ui.find("터미널 출력은 직접 첨부할 때만 전송됩니다").is_err(), "chat hidden");
     drop(ui);
     // ⌘L: the conversation rises over the terminal, with its tools; again, and it is gone.
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     assert_eq!(app.ask, Some((id, "#".to_string())));
     {
         let mut ui = simulator(ui::view(&app));
         ui.find("터미널 출력은 직접 첨부할 때만 전송됩니다").expect("chat shown");
     }
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     assert!(app.ask.is_none());
     assert!(simulator(ui::view(&app)).find("터미널 출력은 직접 첨부할 때만 전송됩니다").is_err());
 }
@@ -1775,7 +1798,7 @@ fn agent_runs_a_read_only_command_reads_it_and_carries_on() {
     let chat = chat_of(&app, id);
     let exec = chat.turns.last().unwrap().execs.last().expect("command started");
     assert_eq!((exec.cmd.as_str(), &exec.state), ("ls -al", &ExecState::Running));
-    assert!(chat.is_streaming(), "busy while it runs: send is blocked, stop cancels");
+    assert!(chat.is_working(), "busy while it runs: send is blocked, stop cancels");
 
     // Result comes back: shown on the command, fed to the model as a hidden turn, next answer streams.
     let Message::AgentDone(_, r) = ran("devora-ai\ndevora-gateway\napi_key=sk-live-0123456789abcdef\n", 0) else { unreachable!() };
@@ -1785,13 +1808,13 @@ fn agent_runs_a_read_only_command_reads_it_and_carries_on() {
     assert_eq!(n, 4, "user, assistant(command), hidden result, new assistant");
     let exec = &chat.turns[1].execs[0];
     assert!(exec.sent);
-    let ExecState::Done { output, exit, secrets } = &exec.state else { panic!("{:?}", exec.state) };
-    assert_eq!((*exit, *secrets), (None, 1), "read off the screen: no exit code");
+    let ExecState::Done { output, secrets } = &exec.state else { panic!("{:?}", exec.state) };
+    assert_eq!(*secrets, 1);
     assert!(!output.contains("sk-live"), "secrets masked before anything leaves");
     let hidden = &chat.turns[2];
     assert!(hidden.hidden && hidden.role == Role::User);
     assert!(hidden.sent.starts_with("<command_result>\n$ ls -al\ndevora-ai"), "{}", hidden.sent);
-    assert!(chat.is_streaming() && chat.turns[3].role == Role::Assistant);
+    assert!(chat.is_working() && chat.turns[3].role == Role::Assistant);
 
     // The chat shows one compact line for the command, never the hidden turn; output opens on click.
     app.ask = Some((id, "#".into()));
@@ -1993,10 +2016,16 @@ fn readme_screenshots() {
     let Ok(dir) = std::env::var("COSHELL_README_DIR") else { return };
     let dir = Path::new(&dir).to_path_buf();
     let shot = |app: &CoShell, name: &str| {
-        // Twice: the first frame finds out whether frosted glass can be drawn here.
-        let _ = simulator(ui::view(app)).snapshot(&iced::Theme::Dark);
         let mut ui = simulator(ui::view(app));
         let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(dir.join(name));
+        // The same screen in the light appearance, for looking at (COSHELL_LIGHT=1). The appearance
+        // is process-wide: this test runs by itself, and puts it back.
+        if std::env::var_os("COSHELL_LIGHT").is_some() {
+            crate::theme::set_light(true);
+            let mut ui = simulator(ui::view(app));
+            let _ = ui.snapshot(&iced::Theme::Light).unwrap().matches_image(dir.join(format!("{name}-light")));
+            crate::theme::set_light(false);
+        }
     };
     let def = |alias: &str, name: &str, group: &str, env: Env, host: &str, user: &str, jump: Option<&str>| HostDef {
         alias: alias.into(),
@@ -2063,7 +2092,6 @@ fn readme_screenshots() {
                 cmd: "sudo ss -tlnp | grep :80".into(),
                 state: ExecState::Done {
                     output: "LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:((\"apache2\",pid=912,fd=4))".into(),
-                    exit: None,
                     secrets: 0,
                 },
                 sent: true,
@@ -2080,7 +2108,7 @@ fn readme_screenshots() {
         ));
     }
     // The conversation shows on the chat sheet (⌘L).
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     shot(&app, "hero");
 
     // 2. Server board: groups, environments, jump hosts.
@@ -2135,7 +2163,7 @@ fn readme_screenshots() {
 fn korean_being_composed_is_drawn_inline() {
     let mut app = app();
     let _ = quiet_tab(&mut app);
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     fn compose(app: &CoShell) -> iced_test::Simulator<'_, Message> {
         use iced::advanced::input_method;
         let mut ui = simulator(ui::view(app));
@@ -2169,7 +2197,7 @@ fn run_button_waits_for_the_reply_and_turns_into_progress_once_pressed() {
     let mut app = app();
     let id = quiet_tab(&mut app);
     // The conversation shows on the chat sheet (⌘L).
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     assert!(!app.settings.ai_auto, "manual: nothing runs by itself");
     let cmd = "sudo systemctl restart nginx";
     let answer = format!("재시작할게요.\n```bash\n{cmd}\n```");
@@ -2181,7 +2209,7 @@ fn run_button_waits_for_the_reply_and_turns_into_progress_once_pressed() {
         tab.chat.turns.push(turn(Role::User, "nginx 재시작"));
         tab.chat.turns.push(turn(Role::Assistant, &answer));
         let (_task, handle) = iced::Task::<Message>::none().abortable();
-        tab.chat.streaming = Some(handle);
+        tab.chat.working = Some(handle);
     }
     assert!(!has_run_button(&app), "no ▶ before the reply is complete");
     let _ = app.update(Message::AiEvent(id, Ok(StreamEvent::Done { stop_reason: None })));
@@ -2323,7 +2351,7 @@ fn input_method_lets_go_of_a_syllable_the_app_committed() {
     use iced::keyboard::key::Named;
     let mut app = app();
     let _id = quiet_tab(&mut app);
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let probe = ImeProbe { content: ui::view(&app), seen: seen.clone() };
     let mut ui = simulator(iced::Element::new(probe));
@@ -2349,7 +2377,7 @@ fn enter_sends_the_composing_syllable_once() {
     use iced::keyboard::key::Named;
     let mut app = app();
     let id = quiet_tab(&mut app);
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     let mut ui = simulator(ui::view(&app));
     ui.click(iced::widget::Id::new(crate::app::ASK_INPUT)).expect("chat field");
     // macOS on Enter while "응" is composing: it commits the syllable, then delivers the Enter, in one go.
@@ -2404,14 +2432,14 @@ fn design_sample_screen() {
     {
         let t = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
         t.sig = Some(Sig::UserHost("ops@app-01".into()));
-        let meta = |cmd: &str, source, time: &str, ms| Meta { time: time.into(), took: Some(std::time::Duration::from_millis(ms)), exit: Some(0), ..Meta::new(cmd, source) };
+        let meta = |cmd: &str, source, time: &str, ms| Meta { time: time.into(), took: Some(std::time::Duration::from_millis(ms)), ..Meta::new(cmd, source) };
         t.metas = vec![meta("df -h /var", Source::User, "06:34:12", 18), meta("du -h -d 1 /var/log", Source::Ai, "06:34:19", 142)];
         t.stats = Some(crate::metrics::Stats { cpu: 34, mem: 62, disk: 91, disk_mount: "/var".into(), os: Some("Ubuntu 22.04 LTS".into()), latency_ms: Some(22) });
         t.chat.turns.push(turn(Role::User, "디스크 사용량이 높은 이유를 확인해줘."));
         t.chat.turns.push(Turn {
             execs: vec![Exec {
                 cmd: "du -h -d 1 /var/log".into(),
-                state: ExecState::Done { output: "56G /var/log/nginx\n12G /var/log/app".into(), exit: Some(0), secrets: 0 },
+                state: ExecState::Done { output: "56G /var/log/nginx\n12G /var/log/app".into(), secrets: 0 },
                 sent: true,
                 open: false,
                 manual: false,
@@ -2542,16 +2570,16 @@ fn tab_dot_shows_the_session_state() {
     let mut app = app();
     let id = app.open_local();
     let color = |app: &CoShell| ui::tab_color(app.tabs.iter().find(|t| t.id == id).unwrap());
-    assert_eq!(color(&app), crate::theme::OK, "connected");
+    assert_eq!(color(&app), crate::theme::ok(), "connected");
     let t = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
     t.env = crate::hosts::Env::Prod;
     t.metas.push(crate::blocks::Meta::new("sudo apt upgrade -y", crate::blocks::Source::User));
-    assert_eq!(color(&app), crate::theme::INFO, "a command is running");
+    assert_eq!(color(&app), crate::theme::info(), "a command is running");
     let t = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
     t.metas.last_mut().unwrap().took = Some(std::time::Duration::from_secs(3));
-    assert_eq!(color(&app), crate::theme::OK, "done: back to green, even on production");
+    assert_eq!(color(&app), crate::theme::ok(), "done: back to green, even on production");
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().exited = true;
-    assert_eq!(color(&app), crate::theme::ERR_TX, "disconnected");
+    assert_eq!(color(&app), crate::theme::err_tx(), "disconnected");
 }
 
 #[test]
@@ -2769,7 +2797,7 @@ fn dock_opens_panels_and_closes_the_one_showing() {
     let _ = app.update(Message::DockTab(SidebarTab::Servers));
     assert!(app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Servers);
     // The conversation has a button there too.
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     assert_eq!(app.ask, Some((id, "#".to_string())));
     // (The app knows its window's size from the window; here it is told the simulator's.)
     let _ = app.update(Message::WindowResized(iced::Size::new(1024.0, 768.0)));
@@ -3052,7 +3080,7 @@ fn closing_the_question_dock_keeps_the_talk_and_takes_its_tools_away() {
     let tab = tab_mut(&mut app, id);
     tab.chat.turns.push(turn(Role::User, "q"));
     tab.chat.turns.push(turn(Role::Assistant, "하나 있어요."));
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("the question dock");
     let _ = app.update(Message::AskCancel);
     let mut ui = simulator(ui::view(&app));
@@ -3060,7 +3088,7 @@ fn closing_the_question_dock_keeps_the_talk_and_takes_its_tools_away() {
     ui.find("하나 있어요.").expect("the talk is part of the stream");
     drop(ui);
     // The tab closes with its conversation open: nothing is left to draw, and nothing breaks.
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     let _ = app.update(Message::CloseConfirmed(id));
     let _ = simulator(ui::view(&app));
 }
@@ -3103,7 +3131,7 @@ fn stop_interrupts_a_command_the_assistant_typed_but_not_a_reply() {
     let tab = tab_mut(&mut app, id);
     tab.chat.turns.push(turn(Role::User, "q"));
     tab.chat.turns.push(turn(Role::Assistant, ""));
-    tab.chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
+    tab.chat.working = Some(iced::Task::<Message>::none().abortable().1);
     let _ = app.update(Message::AiStop(id));
     assert!(!typed.lock().unwrap().contains(&0x03));
     // The assistant typed a command and it is running: stop means Ctrl+C.
@@ -3133,10 +3161,10 @@ fn the_stop_button_stays_when_the_question_dock_is_closed() {
     let mut app = app();
     app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
     let _ = app.update(Message::AskCancel);
-    assert!(app.ask.is_none() && chat_of(&app, id).is_streaming(), "Esc closes the dock, the assistant goes on");
+    assert!(app.ask.is_none() && chat_of(&app, id).is_working(), "Esc closes the dock, the assistant goes on");
     // Its command runs: the program dock's one stop button stops the assistant too, and the
     // strip does not say it a second time.
     let mut ui = simulator(ui::view(&app));
@@ -3151,7 +3179,7 @@ fn the_stop_button_stays_when_the_question_dock_is_closed() {
     let _ = app.update(Message::AiStop(id));
     let tab = tab_mut(&mut app, id);
     tab.chat.turns.push(turn(Role::Assistant, ""));
-    tab.chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
+    tab.chat.working = Some(iced::Task::<Message>::none().abortable().1);
     let mut ui = simulator(ui::view(&app));
     ui.click(iced::widget::Id::new(crate::ui_term::AI_STOP)).expect("stop is within reach");
     assert!(ui.into_messages().any(|m| matches!(m, Message::AiStop(t) if t == id)));
@@ -3165,7 +3193,7 @@ fn the_dock_takes_program_input_while_an_ai_command_runs() {
     let mut app = app();
     app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("asking");
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
     {
@@ -3198,17 +3226,22 @@ fn full_allow_needs_a_confirmation_and_stays_on_its_tab() {
     assert!(!tab_mut(&mut app, c).full_allow, "a new tab starts without it");
     // It is not a setting: nothing of it is written to the settings file.
     assert!(!toml::to_string_pretty(&app.settings).unwrap().contains("full"));
-    // On, the status bar's mode picker says so. With the status bar hidden, a warning shows
-    // over the dock while the assistant works, even with the question dock closed.
+    // On, the mode picker under the dock says so, and a warning shows over the dock while the
+    // assistant works, even with the question dock closed.
     let _ = app.update(Message::Activate(a));
     assert!(app.ask.is_none());
-    simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode, in the status bar");
+    simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode, under the dock");
     app.settings.statusbar_open = false;
-    assert!(simulator(ui::view(&app)).find("완전 허용").is_err(), "nothing to warn of while the assistant is idle");
+    // With the status bar hidden, the picker under the dock has the same text as the warning.
+    let warning = || iced::widget::Id::new("full-allow-warning");
+    simulator(ui::view(&app)).find("완전 허용").expect("the picker still shows the active mode");
+    assert!(simulator(ui::view(&app)).find(warning()).is_err(), "no warning while idle");
     let tab = tab_mut(&mut app, a);
     tab.chat.turns.push(turn(Role::Assistant, ""));
-    tab.chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
-    simulator(ui::view(&app)).find("완전 허용").expect("the warning while it works");
+    tab.chat.working = Some(iced::Task::<Message>::none().abortable().1);
+    let mut ui = simulator(ui::view(&app));
+    ui.click(warning()).expect("the warning while it works");
+    assert!(ui.into_messages().any(|m| matches!(m, Message::AiMode(id, Agent::Auto) if id == a)));
 }
 
 #[test]
@@ -3307,10 +3340,12 @@ fn the_mode_picker_is_in_the_status_bar_with_all_three_modes() {
     let mut app = app();
     let _id = quiet_tab(&mut app);
     simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode picker, without asking");
-    // No status bar: it is under the question dock.
+    // In the status bar, so the dock stays bare; with the bar hidden it moves under the dock.
+    assert!(crate::ui_ai::dock_tools(&app, app.active_tab().unwrap()).is_none(), "nothing under the dock");
     app.settings.statusbar_open = false;
-    assert!(simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).is_err());
-    let _ = app.update(Message::AiToggle);
+    assert!(crate::ui_ai::dock_tools(&app, app.active_tab().unwrap()).is_some());
+    simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("still under the dock");
+    let _ = app.update(Message::AskToggle);
     simulator(ui::view(&app)).find(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode picker");
     assert_eq!(crate::ui_ai::agent_choices(), [Agent::Manual, Agent::Auto, Agent::Full]);
 }
@@ -3319,7 +3354,11 @@ fn the_mode_picker_is_in_the_status_bar_with_all_three_modes() {
 fn the_mode_menu_spells_out_each_mode_and_closes_on_pick() {
     let mut app = app();
     let id = quiet_tab(&mut app);
-    let _ = app.update(Message::AiPickMenu(Some(crate::app::AiPick::Mode)));
+    let mut ui = simulator(ui::view(&app));
+    ui.click(iced::widget::Id::new(crate::ui_ai::MODE_PICK)).expect("the mode picker");
+    for message in ui.into_messages().collect::<Vec<_>>() {
+        let _ = app.update(message);
+    }
     {
         let mut ui = simulator(ui::view(&app));
         // Every choice and what it means: the menu does not leave the modes to memory.
@@ -3379,7 +3418,7 @@ fn the_stream_looks() {
     };
     let mut app = app();
     let id = block_tab(&mut app, b"me@host:~ $ ");
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     shot(&app, "stream-welcome");
     feed(&app, id, b"git status\r\nOn branch main\r\nnothing to commit, working tree clean\r\nme@host:~ $ du -sh target vendor\r\n1.2G\ttarget\r\n310M\tvendor\r\nme@host:~ $ ");
     let tab = tab_mut(&mut app, id);
@@ -3388,18 +3427,18 @@ fn the_stream_looks() {
     let seq = tab.push_meta("du -sh target vendor", Source::Ai);
     tab.chat.turns.push(Turn {
         anchor: 1,
-        execs: vec![Exec { cmd: "du -sh target vendor".into(), state: ExecState::Done { output: "1.2G\ttarget\n310M\tvendor".into(), exit: None, secrets: 0 }, sent: true, open: false, manual: false, seq: Some(seq) }],
+        execs: vec![Exec { cmd: "du -sh target vendor".into(), state: ExecState::Done { output: "1.2G\ttarget\n310M\tvendor".into(), secrets: 0 }, sent: true, open: false, manual: false, seq: Some(seq) }],
         ..turn(Role::Assistant, "큰 폴더부터 볼게요.\n```bash\ndu -sh target vendor\n```")
     });
     tab.chat.turns.push(Turn { anchor: 2, ..turn(Role::Assistant, "`target`이 **1.2G**로 가장 큽니다. 빌드 캐시라 지워도 다시 만들어져요.\n```bash\ncargo clean\n```\n통째로 지우려면:\n```bash\nrm -rf target\n```") });
     shot(&app, "stream-talk");
     let _ = app.update(Message::AskCancel);
     shot(&app, "stream-dock-closed");
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     let _ = app.update(Message::AiMode(id, Agent::Full));
     shot(&app, "stream-full-confirm");
     let _ = app.update(Message::FullAllowConfirm);
-    tab_mut(&mut app, id).chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
+    tab_mut(&mut app, id).chat.working = Some(iced::Task::<Message>::none().abortable().1);
     shot(&app, "stream-full-working");
 }
 
@@ -3408,7 +3447,7 @@ fn a_question_being_typed_keeps_the_dock_when_a_command_starts() {
     let mut app = app();
     app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
-    let _ = app.update(Message::AiToggle);
+    let _ = app.update(Message::AskToggle);
     let _ = app.update(Message::AskInput("#그리고 용량도".into()));
     let focus = app.term_focus;
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
@@ -3461,8 +3500,8 @@ fn a_server_marked_production_keeps_full_allow() {
     tab_mut(&mut app, id).env = Env::Prod;
     app.settings.statusbar_open = false;
     tab_mut(&mut app, id).chat.turns.push(turn(Role::Assistant, ""));
-    tab_mut(&mut app, id).chat.streaming = Some(iced::Task::<Message>::none().abortable().1);
-    simulator(ui::view(&app)).find("완전 허용").expect("the warning while it works");
+    tab_mut(&mut app, id).chat.working = Some(iced::Task::<Message>::none().abortable().1);
+    simulator(ui::view(&app)).find(iced::widget::Id::new("full-allow-warning")).expect("the warning while it works");
     let tab = app.tabs.iter().find(|t| t.id == id).unwrap();
     assert_eq!(app.agent_mode(tab), Agent::Full);
 }
