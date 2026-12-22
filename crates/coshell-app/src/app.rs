@@ -826,6 +826,8 @@ pub enum Message {
     AiSettingsFormat(Format),
     AiSettingsBase(String),
     AiSettingsModel(String),
+    /// Back from the loaded list to a field the model id is typed in.
+    AiSettingsTypeModel,
     AiSettingsKey(String),
     AiSettingsSaveKey,
     AiSettingsDeleteKey,
@@ -2685,6 +2687,7 @@ impl CoShell {
             | Message::AiSettingsFormat(_)
             | Message::AiSettingsBase(_)
             | Message::AiSettingsModel(_)
+            | Message::AiSettingsTypeModel
             | Message::AiSettingsKey(_)
             | Message::AiSettingsUse
             | Message::AiSettingsAdvanced

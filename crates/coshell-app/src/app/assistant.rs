@@ -378,6 +378,10 @@ impl CoShell {
                         Message::AiSettingsName(v) => s.profile_mut().name = v,
                         Message::AiSettingsBase(v) => s.profile_mut().base_url = v,
                         Message::AiSettingsModel(v) => s.profile_mut().model = v,
+                        Message::AiSettingsTypeModel => {
+                            s.models.clear();
+                            s.status = None;
+                        }
                         Message::AiSettingsKey(v) => s.key_input = zeroize::Zeroizing::new(v),
                         Message::AiSettingsUse => s.draft.active = s.profile().id.clone(),
                         Message::AiSettingsFormat(f) => {

@@ -828,6 +828,42 @@ fn note<'a>(content: El<'a>) -> El<'a> {
     crate::form::under(AI_LABEL_W, content)
 }
 
+/// A row of the model drop-down.
+#[derive(Clone, PartialEq)]
+enum ModelChoice {
+    Type,
+    Id(String),
+}
+impl std::fmt::Display for ModelChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Type => tr("직접 입력…"),
+            Self::Id(id) => id,
+        })
+    }
+}
+
+pub(crate) const MODEL_FIELD: &str = "ai-model-field";
+pub(crate) const MODEL_PICKER: &str = "ai-model-picker";
+
+/// The model id: typed until a list is loaded, then picked from it. Only one of the two is
+/// shown, and it takes all the room the row has.
+fn model_control(s: &Settings) -> El<'_> {
+    let model = &s.profile().model;
+    if s.models.is_empty() {
+        return code_field("model id", model).id(MODEL_FIELD).on_input(Message::AiSettingsModel).into();
+    }
+    // First, as a list can run to hundreds; then an id in use that the server does not list.
+    let unlisted = (!model.is_empty() && !s.models.contains(model)).then_some(model);
+    let choices = std::iter::once(ModelChoice::Type).chain(unlisted.into_iter().chain(&s.models).cloned().map(ModelChoice::Id)).collect();
+    let selected = (!model.is_empty()).then(|| ModelChoice::Id(model.clone()));
+    let picker = picker(choices, selected, |c| match c {
+        ModelChoice::Type => Message::AiSettingsTypeModel,
+        ModelChoice::Id(id) => Message::AiSettingsModel(id),
+    });
+    container(picker.placeholder(tr("모델 선택")).width(Length::Fill)).id(MODEL_PICKER).width(Length::Fill).into()
+}
+
 pub fn settings_page(s: &Settings) -> El<'_> {
     let p = s.profile();
     let list = s.draft.profiles.iter().enumerate().fold(column![muted(tr("AI 프로필"))].spacing(4), |col, (i, prof)| {
@@ -851,15 +887,11 @@ pub fn settings_page(s: &Settings) -> El<'_> {
 
     let (key_text, key_color) = key_status_text(s);
     let formats = [FormatChoice(Format::Anthropic), FormatChoice(Format::OpenAi)];
-    let mut model_row = row![
-        code_field("model id", &p.model).on_input(Message::AiSettingsModel),
+    let model_row = row![
+        model_control(s),
         btn(if s.busy { tr("불러오는 중…") } else { tr("목록 불러오기") }, Btn::Plain, (!s.busy).then_some(Message::AiSettingsFetch(false))),
     ]
     .spacing(8);
-    if !s.models.is_empty() {
-        let sel = s.models.iter().find(|m| **m == p.model).cloned();
-        model_row = model_row.push(picker(s.models.clone(), sel, Message::AiSettingsModel));
-    }
     let status: El<'_> = match &s.status {
         Some(Ok(m)) => row![crate::icons::tinted(&CHECK, 12.0, theme::ok()), text(m.clone()).size(theme::FS_S).color(theme::ok())].spacing(6).align_y(Alignment::Center).into(),
         Some(Err(e)) => row![crate::icons::tinted(&X, 12.0, theme::err_tx()), text(e.clone()).size(theme::FS_S).color(theme::err_tx())].spacing(6).align_y(Alignment::Center).into(),

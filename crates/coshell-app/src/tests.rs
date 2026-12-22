@@ -3841,3 +3841,53 @@ fn the_model_is_told_what_it_said_before() {
     let said: Vec<&str> = req.messages.iter().map(|m| m.content.as_str()).collect();
     assert_eq!(said, ["디스크 봐줘", "`/var`가 91%예요.", "어디가 커?"]);
 }
+
+#[test]
+fn a_loaded_model_list_takes_the_place_of_the_typed_id() {
+    let mut app = app_with("", HostStore::default(), None, ai_with("claude", &[]));
+    let _ = app.update(Message::AiSettingsOpen);
+    let _ = app.update(Message::AiSettingsSelect(0));
+    let _ = app.update(Message::AiSettingsModel("my-proxy-model".into()));
+    let long = "anthropic/claude-sonnet-with-a-very-long-dated-name-20261201";
+    let _ = app.update(Message::AiModels(false, Ok(vec!["claude-sonnet-5-6".into(), long.into()])));
+    let snap = |ui: &mut iced_test::Simulator<'_, Message>, name: &str| {
+        if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+            let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join(name));
+        }
+    };
+
+    // One control, as wide as the row leaves it, whatever the ids' lengths; an id that is
+    // not in the list is still shown and kept.
+    let msgs: Vec<Message> = {
+        let mut ui = simulator(ui::view(&app));
+        let picker = ui.find(iced::widget::Id::new(crate::ui_ai::MODEL_PICKER)).expect("drop-down").bounds();
+        let load = ui.find("목록 불러오기").expect("load button").bounds();
+        assert!(picker.width > 150.0 && picker.x + picker.width <= load.x, "{picker:?} {load:?}");
+        assert!(ui.find(iced::widget::Id::new(crate::ui_ai::MODEL_FIELD)).is_err(), "no field squeezed beside it");
+        snap(&mut ui, "ai-models-picker");
+        ui.click(iced::widget::Id::new(crate::ui_ai::MODEL_PICKER)).expect("opens");
+        snap(&mut ui, "ai-models-open");
+        // The menu opens upwards here: typing by hand, the id in use, the two of the list.
+        let first = iced::Point::new(picker.center_x(), picker.y - 3.5 * picker.height);
+        ui.point_at(first);
+        let _ = ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: first })]);
+        let _ = ui.simulate(iced_test::simulator::click());
+        ui.into_messages().collect()
+    };
+    assert_eq!(app.ai.settings.as_ref().unwrap().profile().model, "my-proxy-model");
+    assert!(msgs.iter().any(|m| matches!(m, Message::AiSettingsTypeModel)), "{msgs:?}");
+
+    let _ = app.update(Message::AiSettingsModel(long.into()));
+    snap(&mut simulator(ui::view(&app)), "ai-models-long");
+    let _ = app.update(Message::AiSettingsModel("my-proxy-model".into()));
+
+    // Typing it by hand brings the field back, with the id as it was.
+    for m in msgs {
+        let _ = app.update(m);
+    }
+    let mut ui = simulator(ui::view(&app));
+    assert!(ui.find(iced::widget::Id::new(crate::ui_ai::MODEL_FIELD)).is_ok());
+    assert!(ui.find(iced::widget::Id::new(crate::ui_ai::MODEL_PICKER)).is_err());
+    assert_eq!(app.ai.settings.as_ref().unwrap().profile().model, "my-proxy-model");
+    snap(&mut ui, "ai-models-field");
+}

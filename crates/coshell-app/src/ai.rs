@@ -444,6 +444,8 @@ impl Ai {
         if s.draft.active == removed.id {
             s.draft.active = s.draft.profiles[0].id.clone();
         }
+        s.models.clear();
+        s.status = None;
         s.reload_adv();
     }
 

@@ -382,6 +382,8 @@ pub fn en(s: &str) -> Option<&'static str> {
         "키 저장" => "Save Key",
         "키 삭제" => "Delete Key",
         "모델" => "Model",
+        "모델 선택" => "Choose a model",
+        "직접 입력…" => "Enter manually…",
         "연결 테스트" => "Test Connection",
         "이 프로필 사용" => "Use This Profile",
         "프로필 삭제" => "Delete Profile",
