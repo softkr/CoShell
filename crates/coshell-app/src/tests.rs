@@ -2110,6 +2110,7 @@ fn ai_profiles_take_custom_paths_auth_headers_and_parameters() {
 
 /// Product screenshots for the README (demo data only).
 /// `COSHELL_README_DIR=docs/images cargo test -p coshell-app readme_screenshots -- --ignored`
+/// In English with `COSHELL_README_LANG=en`; the language is process-wide, so it runs by itself.
 #[test]
 #[ignore = "writes README images"]
 fn readme_screenshots() {
@@ -2117,6 +2118,11 @@ fn readme_screenshots() {
     use crate::app::SettingsTab;
     let Ok(dir) = std::env::var("COSHELL_README_DIR") else { return };
     let dir = Path::new(&dir).to_path_buf();
+    let en = std::env::var("COSHELL_README_LANG").is_ok_and(|l| l == "en");
+    if en {
+        crate::i18n::set(crate::i18n::Lang::En);
+    }
+    let l = |ko: &'static str, english: &'static str| if en { english } else { ko };
     let shot = |app: &CoShell, name: &str| {
         let mut ui = simulator(ui::view(app));
         let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(dir.join(name));
@@ -2141,12 +2147,12 @@ fn readme_screenshots() {
     };
     let mut store = HostStore::default();
     for d in [
-        def("web-01", "웹 서버 1", "서비스", Env::Prod, "10.0.1.21", "deploy", Some("bastion")),
-        def("web-02", "웹 서버 2", "서비스", Env::Prod, "10.0.1.22", "deploy", Some("bastion")),
-        def("db-01", "주 DB", "서비스", Env::Prod, "10.0.2.10", "dba", Some("bastion")),
-        def("stage", "스테이징", "서비스", Env::Stage, "10.0.9.5", "deploy", Some("bastion")),
-        def("pi", "라즈베리파이", "홈랩", Env::Dev, "192.0.2.36", "pi", None),
-        def("nas", "NAS", "홈랩", Env::None, "192.0.2.40", "admin", None),
+        def("web-01", l("웹 서버 1", "Web server 1"), l("서비스", "Services"), Env::Prod, "10.0.1.21", "deploy", Some("bastion")),
+        def("web-02", l("웹 서버 2", "Web server 2"), l("서비스", "Services"), Env::Prod, "10.0.1.22", "deploy", Some("bastion")),
+        def("db-01", l("주 DB", "Main DB"), l("서비스", "Services"), Env::Prod, "10.0.2.10", "dba", Some("bastion")),
+        def("stage", l("스테이징", "Staging"), l("서비스", "Services"), Env::Stage, "10.0.9.5", "deploy", Some("bastion")),
+        def("pi", l("라즈베리파이", "Raspberry Pi"), l("홈랩", "Homelab"), Env::Dev, "192.0.2.36", "pi", None),
+        def("nas", "NAS", l("홈랩", "Homelab"), Env::None, "192.0.2.40", "admin", None),
     ] {
         store.upsert(None, d);
     }
@@ -2188,7 +2194,7 @@ fn readme_screenshots() {
     {
         let t = turn;
         let chat = &mut app.tabs.iter_mut().find(|t| t.id == id).unwrap().chat;
-        chat.turns.push(t(Role::User, "nginx가 왜 안 떠?"));
+        chat.turns.push(t(Role::User, l("nginx가 왜 안 떠?", "Why won't nginx start?")));
         chat.turns.push(Turn {
             execs: vec![Exec {
                 cmd: "sudo ss -tlnp | grep :80".into(),
@@ -2201,12 +2207,15 @@ fn readme_screenshots() {
                 manual: false,
                 seq: None,
             }],
-            ..t(Role::Assistant, "80번 포트를 누가 쓰고 있는지부터 볼게요.\n```bash\nsudo ss -tlnp | grep :80\n```")
+            ..t(Role::Assistant, l("80번 포트를 누가 쓰고 있는지부터 볼게요.\n```bash\nsudo ss -tlnp | grep :80\n```", "Let me see what is using port 80 first.\n```bash\nsudo ss -tlnp | grep :80\n```"))
         });
         chat.turns.push(Turn { hidden: true, ..t(Role::User, "") });
         chat.turns.push(t(
             Role::Assistant,
-            "**apache2**가 80번 포트를 잡고 있어서 nginx가 시작을 못 하고 있어요.\n\n| 포트 | 프로세스 | PID |\n|---|---|---|\n| 80 | apache2 | 912 |\n\napache2를 멈추고 nginx를 다시 올리면 됩니다. 운영 서버라 실행은 직접 눌러 주세요.\n```bash\nsudo systemctl stop apache2 && sudo systemctl restart nginx\n```",
+            l(
+                "**apache2**가 80번 포트를 잡고 있어서 nginx가 시작을 못 하고 있어요.\n\n| 포트 | 프로세스 | PID |\n|---|---|---|\n| 80 | apache2 | 912 |\n\napache2를 멈추고 nginx를 다시 올리면 됩니다. 운영 서버라 실행은 직접 눌러 주세요.\n```bash\nsudo systemctl stop apache2 && sudo systemctl restart nginx\n```",
+                "**apache2** is holding port 80, so nginx can't start.\n\n| Port | Process | PID |\n|---|---|---|\n| 80 | apache2 | 912 |\n\nStop apache2 and start nginx again. This is a production server, so press Run yourself.\n```bash\nsudo systemctl stop apache2 && sudo systemctl restart nginx\n```",
+            ),
         ));
     }
     // The conversation shows on the chat sheet (⌘L).
@@ -2238,7 +2247,7 @@ fn readme_screenshots() {
         None,
         Arc::new(MemSecrets::default()),
     );
-    for (name, key, note) in [("work-deploy", TEST_KEY, "운영 배포용"), ("homelab", TEST_KEY_ENCRYPTED, "")] {
+    for (name, key, note) in [("work-deploy", TEST_KEY, l("운영 배포용", "Production deploys")), ("homelab", TEST_KEY_ENCRYPTED, "")] {
         let _ = app.update(Message::SettingsOpen);
         let _ = app.update(Message::KeyImportOpen);
         let _ = app.update(Message::KeyImportName(name.into()));

@@ -4,10 +4,12 @@
 
 # CoShell
 
-**AI와 같이 쓰는 SSH 터미널**
+**The SSH terminal you share with an AI**
 
-서버 접속, 포트 터널, SSH 키, 그리고 옆자리 동료처럼 같이 보고 설명해 주는 AI를
-터미널 하나에 담았습니다.
+Server connections, port tunnels, SSH keys, and an AI that looks at the screen with you
+and explains it like a colleague at the next desk. All in one terminal.
+
+**English** · [한국어](README.ko.md)
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange)
@@ -15,279 +17,280 @@
 
 </div>
 
-![CoShell: 운영 서버에서 AI가 직접 확인하고 원인을 설명하는 화면](docs/images/hero.png)
+![CoShell: the AI checks a production server itself and explains the cause](docs/images/en/hero.png)
 
-> "nginx가 왜 안 떠?" 하고 물으면 AI가 **보고 있는 그 터미널**에 확인 명령을 입력하고,
-> 화면에 나온 결과를 읽은 뒤 원인과 해결 방법을 알려 줍니다. AI가 어디까지 스스로 실행할지는 하단 상태 표시줄에서 고릅니다.
+> Ask "why won't nginx start?" and the AI types the commands to check it into **the terminal you are looking at**,
+> reads what comes back, then tells you the cause and the fix. You choose how much it may run by itself in the status bar.
 
 ---
 
-## 왜 CoShell인가요
+## Why CoShell
 
-터미널 작업은 대부분 **확인 → 해석 → 조치**의 반복입니다. 그동안은 명령을 검색해서 붙여 넣고,
-출력을 복사해 AI 채팅에 다시 붙여 넣어야 했습니다. CoShell은 그 왕복을 없앴습니다.
+Most terminal work is a loop of **check → interpret → act**. Until now that meant searching for a command, pasting it in,
+then copying the output back into an AI chat. CoShell removes the round trip.
 
-- **같이 보는 AI.** AI가 확인 명령을 직접 실행합니다. 실행은 내 터미널 화면에서 그대로 보입니다.
-- **터미널과 대화가 한 흐름.** 빈 프롬프트에서 `#`을 누르면 입력창이 채팅이 되고, 질문과 답은 터미널의 명령 블록 사이에 일어난 순서대로 쌓입니다. 따로 열어 둘 채팅 창이 없습니다.
-- **말로 하는 서버 관리.** "목록 보여줘", "용량", "nginx 상태" 정도면 충분합니다. 되묻지 않고 알아서 합니다.
-- **사고를 막는 기본값.** 운영 서버, 위험한 명령, 비밀 값이 각각 따로 보호됩니다.
-- **흩어진 도구를 한곳에.** 서버 목록, 경유 서버, 포트 터널, SSH 키를 앱 안에서 관리합니다.
+- **An AI that sees what you see.** It runs the checks itself, in your terminal, where you can watch.
+- **Terminal and conversation in one flow.** Press `#` at an empty prompt and the input becomes a chat. Questions and answers stack up between the terminal's command blocks in the order they happened. There is no separate chat window to keep open.
+- **Manage servers in plain words.** "show the files", "disk space" or "nginx status" is enough. It gets on with it instead of asking back.
+- **Defaults that prevent accidents.** Production servers, dangerous commands and secrets each have their own protection.
+- **Scattered tools in one place.** Server list, jump hosts, port tunnels and SSH keys are all managed in the app.
 
-## 주요 기능
+## Features
 
-### <img src="crates/coshell-app/assets/features/ai-spark.svg" width="20"> 같이 일하는 AI 도우미
+### <img src="crates/coshell-app/assets/features/ai-spark.svg" width="20"> An AI that works alongside you
 
-- **직접 확인하고 설명합니다.** 하단 상태 표시줄의 **AI 실행**에서 AI가 어디까지 스스로 실행할지 고릅니다.
-  **수동**(기본)이면 명령을 제안만 하고 ▶를 눌러야 실행됩니다. **자동**이면 조회와 변경 명령을 AI가 터미널에 입력하고 결과를 읽습니다.
-  **완전 허용**이면 위험한 명령까지 스스로 실행합니다(아래 [완전 허용 모드](#완전-허용-모드)).
-- **한 흐름에 쌓이는 대화.** 내가 친 명령, 내 질문, AI의 말, AI가 실행한 명령이 터미널 화면 하나에 시간순으로 이어집니다.
-  AI가 실행한 명령은 **AI** 표시와 **IN**(명령)·**OUT**(출력) 라벨이 붙은 터미널 블록으로 한 번만 보입니다.
-  질문 모드를 닫아도 대화는 흐름에 남고, 스크롤백에서 밀려 나가거나 화면을 지우면 그 앞의 대화도 함께 내려갑니다.
-- **실행 전 확인.** 긴 명령은 줄을 바꿔 끝까지 보여 줍니다. 주의·위험 표시와 실행 버튼은 명령 아래에 놓여 있습니다.
-- **고르고 복사.** AI의 답, 질문, IN/OUT도 터미널 출력처럼 끌어서 고르고(두 번 클릭은 단어, 세 번 클릭은 줄) ⌘C로 복사합니다.
-- **대화하듯 답합니다.** 결과를 요약하고, 필요하면 표로 정리한 뒤 다음 할 일을 제안합니다.
-- **명령은 하나씩.** 대안을 줄줄이 늘어놓지 않고, 사용자가 말한 이름을 그대로 써서 바로 실행할 수 있는 명령 하나를 줍니다.
-- **위험한 명령은 사람이 실행합니다.** 자동에서도 삭제·종료 같은 위험 명령과, 안전 잠금이 켜진 운영 서버를 바꾸는 명령은 위험도 배지와 함께 ▶ 버튼으로만 실행됩니다.
-  명령 카드는 명령 전체를 줄바꿈해서 보여 주므로, 누르기 전에 끝까지 읽을 수 있습니다.
-- **한 번에 점검.** ⌘K의 **AI 진단**은 지금 서버의 디스크·메모리·부하를 바로 진단하고,
-  새 대화의 추천 질문은 자주 하는 질문을 한 번에 보냅니다.
-- **어떤 모델이든.** Anthropic(Claude) 형식과 OpenAI 형식을 모두 지원합니다.
-  OpenAI, Ollama, vLLM, LiteLLM, OpenRouter, Azure, DeepSeek 같은 호환 서버도 연결할 수 있습니다.
+- **It checks, then explains.** Choose how much the AI may run by itself with the AI mode in the status bar.
+  In **Manual** (the default) it only suggests commands, and they run when you press ▶. In **Auto** it types read-only and changing commands into the terminal and reads the results.
+  In **Full allow** it runs even dangerous commands by itself (see [Full allow mode](#full-allow-mode)).
+- **One conversation, one flow.** The commands you type, your questions, the AI's words and the commands it runs follow each other in time order on one terminal screen.
+  A command the AI ran appears once, as a terminal block marked **AI** with **IN** (command) and **OUT** (output) labels.
+  Leaving question mode keeps the conversation in the flow. When the scrollback drops old lines or you clear the screen, the conversation before that point goes with them.
+- **See it before it runs.** Long commands wrap so you can read them to the end. The caution or danger mark and the run button sit below the command.
+- **Select and copy.** Answers, questions and IN/OUT can be selected by dragging, just like terminal output (double-click for a word, triple-click for a line), and copied with ⌘C.
+- **Answers like a conversation.** It summarizes the result, puts it in a table when that helps, and suggests what to do next.
+- **One command at a time.** Instead of listing alternatives, it gives a single command that is ready to run, using the names you used.
+- **Dangerous commands are run by people.** Even in Auto, dangerous commands such as deleting or killing, and commands that change a production server while its lock is on, only run from the ▶ button, next to a risk badge.
+- **A checkup in one step.** **AI check** in ⌘K looks at the current server's disk, memory and load right away,
+  and the suggestions in a new conversation send common questions with one click.
+- **Any model.** Both the Anthropic (Claude) and the OpenAI API formats are supported,
+  so compatible servers such as OpenAI, Ollama, vLLM, LiteLLM, OpenRouter, Azure and DeepSeek work too.
 
-#### 완전 허용 모드
+#### Full allow mode
 
-하단 상태 표시줄의 **AI 실행**에서 **완전 허용**을 고르면 AI가 변경·삭제 명령까지 묻지 않고 실행합니다.
-설치·설정 변경처럼 여러 단계를 맡기고 지켜보고 싶을 때 씁니다.
+Choose **Full allow** as the AI mode in the status bar and the AI runs changing and deleting commands without asking.
+Use it to hand over a job with many steps, such as an installation or a configuration change, and watch.
 
-- 켜기 전에 확인 창이 뜹니다. 명령 출력에 섞인 글이 AI를 속여 명령을 실행시킬 수 있다는 점도 함께 알려 줍니다.
-- **이 탭에만** 적용되고 저장되지 않습니다. 새 탭, 다시 연결한 탭, 앱을 다시 켠 뒤에는 꺼져 있습니다.
-  어느 탭에서든 **수동**을 고르면 모든 탭의 완전 허용이 꺼집니다.
-- **운영 서버에서도 켤 수 있지만**, 확인 창이 운영 서버라는 점을 따로 경고합니다.
-- 켜져 있는 동안 상태 표시줄의 AI 실행이 경고색 **완전 허용**으로 보입니다. AI가 일하는 동안에는 입력창 위에도 같은 표시가 나오고, 누르면 자동으로 돌아갑니다.
-- 단계 수 제한은 없습니다. AI가 명령 없이 답하거나 사용자가 멈출 때까지 이어지고, 명령 하나는 120초까지 기다립니다.
-  대화형 명령과 `<빈칸>`이 남은 명령은 이 모드에서도 실행하지 않습니다.
-- AI가 일하는 동안 **중지** 버튼(입력창 위, AI가 입력한 명령이 실행 중일 때는 입력창의 빨간 버튼)은 답변을 멈추고, AI가 입력한 명령이 실행 중이면 Ctrl+C를 보냅니다.
+- A confirmation appears before it turns on. It also explains that text mixed into command output can trick the AI into running commands.
+- It applies to **this tab only** and is never saved. It is off in new tabs, reconnected tabs and after restarting the app.
+  Choosing **Manual** in any tab turns Full allow off in all of them.
+- **It can be turned on for production servers**, but the confirmation warns separately that this is one.
+- While it is on, the AI mode in the status bar shows **Full allow** in a warning color. While the AI is working, the same mark appears above the input; click it to go back to Auto.
+- There is no limit on the number of steps. It continues until the AI answers without a command or you stop it, and waits up to 120 seconds for each command.
+  Interactive commands and commands with a `<placeholder>` left in them are not run in this mode either.
+- While the AI is working, the **Stop** button (above the input, or the red button in the input while a command the AI typed is running) stops the answer and sends Ctrl+C to the command the AI typed if one is running.
 
-### 블록 터미널
+### Block terminal
 
-명령과 출력이 **카드 한 장**으로 묶여 보입니다. 키 입력은 그대로 셸로 가고, 화면은 실제 터미널에서 다시 읽어 그립니다.
+A command and its output are shown together as **one card**. Your keys go straight to the shell, and the screen is drawn from what the real terminal holds.
 
-- 카드마다 누가 실행했는지(사용자 / AI), 실행 시각, 걸린 시간이 붙습니다. 종료 코드는 읽지 않으므로, 성공 여부는 출력으로 판단합니다.
-- 카드에 마우스를 올리면 **AI 분석**(결과 해석 요청)과 복사 버튼이 나타납니다.
-- 입력 중에는 이 세션의 기록과 자주 쓰는 명령에서 이어질 내용을 흐리게 보여 주고, Tab이나 →로 받습니다.
-- 빈 프롬프트에서 `#`을 누르면 입력창이 AI 질문 입력으로 바뀝니다. 입력창에는 입력 말고 아무것도 두지 않습니다. 환경(운영이면 안전 잠금), 경유 서버 수(올려 두면 `내 PC → bastion → web-01` 경로), AI 실행 모드, 모델은 하단 상태 표시줄에 있고, 상태 표시줄을 숨기면 입력창 아래로 옮겨 옵니다.
-  Enter로 보내고, 답이 오는 동안에는 전송 버튼이 중지 버튼이 됩니다. Esc는 입력창을 셸 입력으로 되돌릴 뿐, 대화는 흐름에 남습니다.
-- vim, top처럼 입력창이 없는 화면에서도 ⌘L로 질문할 수 있습니다. 이때는 대화가 원본 터미널 위를 덮고,
-  AI가 입력한 명령이 실행되는 동안에는 걷혀서 터미널이 보입니다.
-- 입력창 앞에는 시스템 아이콘(macOS, Windows, Linux. 올려 두면 정확한 이름), 지금 폴더, 그 폴더의 git 브랜치가 칸으로 표시됩니다. 브랜치는 `.git/HEAD`를 읽기만 하고, 폴더 안의 어떤 것도 실행하지 않습니다.
-- vim, top, tmux처럼 화면 전체를 쓰는 프로그램은 원래 터미널 화면으로 보입니다.
-- 명령이 실행 중일 때도 입력창이 남아 있습니다. 여기에 친 내용은 Enter로 실행 중인 프로그램에 보내고(`[Y/n]` 응답 등),
-  `#`으로 시작하면 AI에게 묻습니다. 비밀번호를 묻는 줄에서는 입력이 가려지고, 오른쪽 버튼은 입력이 비어 있으면 ■(Ctrl+C로 중단), 입력이 있으면 ↑(전송)입니다.
-  AI가 입력한 명령이 실행 중일 때도 입력창은 프로그램 입력으로 바뀌어, `sudo` 비밀번호나 `[Y/n]`에 바로 답할 수 있습니다.
-- 창 맨 위 한 줄에 탭, 출력 검색, 화면 지우기, ⌘K가 모여 있습니다.
+- Each card shows who ran it (you or the AI), when, and how long it took. Exit codes are not read, so judge success by the output.
+- Hover over a card for **Ask AI** (have the result explained) and a copy button.
+- As you type, a dimmed completion is offered from this session's history and common commands. Accept it with Tab or →.
+- Press `#` at an empty prompt to turn the input into a question for the AI. The input holds nothing but what you type. The environment (the production lock on production servers), the number of jump hosts (hover for the path, such as `this PC → bastion → web-01`), the AI mode and the model are in the status bar, and move below the input when the status bar is hidden.
+  Enter sends. While an answer is arriving, the send button becomes a stop button. Esc only returns the input to the shell; the conversation stays in the flow.
+- On screens without an input, such as vim or top, ⌘L still lets you ask. The conversation then covers the raw terminal,
+  and steps aside to show it while a command the AI typed is running.
+- In front of the input are chips for the system (macOS, Windows or Linux; hover for the exact name), the current folder and that folder's git branch. The branch is only read from `.git/HEAD`; nothing in the folder is ever run.
+- Programs that use the whole screen, such as vim, top and tmux, appear as a regular terminal.
+- The input stays while a command is running. What you type is sent to the running program with Enter (to answer `[Y/n]`, for example),
+  and starts a question to the AI if it begins with `#`. At a password prompt your typing is hidden. The button on the right is ■ (interrupt with Ctrl+C) when the input is empty and ↑ (send) when it is not.
+  The input also goes to the program while a command the AI typed is running, so you can answer a `sudo` password or `[Y/n]` right away.
+- Tabs, output search, clear screen and ⌘K share the single row at the top of the window.
 
-### <img src="crates/coshell-app/assets/features/safe-guard.svg" width="20"> 운영 서버를 위한 안전장치
+### <img src="crates/coshell-app/assets/features/safe-guard.svg" width="20"> Safeguards for production servers
 
-| 상황 | CoShell의 동작 |
+| Situation | What CoShell does |
 |---|---|
-| 조회 명령 (`df -h`, `ss -tlnp`) | 자동이면 AI가 바로 실행 (수동이면 제안만) |
-| 변경 명령 (`systemctl restart`, `apt upgrade`) | 자동이면 AI가 실행. **운영 서버에서는 ▶를 누르고 한 번 더 확인** (운영 안전 잠금) |
-| 내용을 알 수 없는 실행 (`./deploy.sh`, `bash x.sh`, `python3 x.py`, `make`) | 변경 명령으로 취급 |
-| 위험 명령 (`rm -rf`, `kill -9`, `DROP TABLE`) | 어디서든 두 번 눌러야 실행. 완전 허용 탭에서만 AI가 직접 실행 |
-| 끝나지 않는 명령 (`top`, `tail -f`, `watch`) | AI가 자동으로 실행하지 않음 |
-| 입력 중이거나 다른 프로그램 실행 중 | AI가 끼어들지 않음 |
-| 출력에 섞인 API 키·비밀번호 | `••••••••`로 가린 뒤 AI에 전송 |
-| 운영 서버의 터미널 출력 | AI에 보내기 전에 한 번 더 확인 |
+| Read-only commands (`df -h`, `ss -tlnp`) | In Auto, the AI runs them right away (in Manual, it only suggests them) |
+| Changing commands (`systemctl restart`, `apt upgrade`) | In Auto, the AI runs them. **On production servers you press ▶ and confirm once more** (production lock) |
+| Running something whose content is unknown (`./deploy.sh`, `bash x.sh`, `python3 x.py`, `make`) | Treated as a changing command |
+| Dangerous commands (`rm -rf`, `kill -9`, `DROP TABLE`) | Need two clicks everywhere. The AI runs them itself only in a Full allow tab |
+| Commands that never end (`top`, `tail -f`, `watch`) | Never run automatically by the AI |
+| You are typing, or another program is running | The AI does not step in |
+| API keys and passwords in the output | Replaced with `••••••••` before anything is sent to the AI |
+| Terminal output from a production server | Confirmed once more before it is sent to the AI |
 
-위험도는 명령 줄의 글자를 보고 판단합니다. 목록에 없는 명령은 조회로 취급되므로, 낯선 명령은 실행 전에 직접 읽어 보세요.
-AI가 입력한 명령은 120초까지 기다리고, 그 뒤에는 결과 없이 넘어갑니다.
+Risk is judged from the text of the command line. A command that is not on the list counts as read-only, so read unfamiliar commands yourself before running them.
+CoShell waits up to 120 seconds for a command the AI typed, then moves on without its result.
 
-운영 서버 탭은 탭과 입력창 테두리가 주황색이고, 상태 표시줄에 **운영 안전 잠금** 버튼이 나타납니다. 기본은 켜져 있고, 끄면 위험 명령만 한 번 더 확인합니다.
+A production server's tab and input have an orange outline, and a **Production lock** button appears in the status bar. It is on by default. With it off, only dangerous commands ask twice.
 
-### 서버 관리
+### Managing servers
 
-![그룹과 환경 태그로 정리된 서버 목록](docs/images/servers.png)
+![Server list organized by group and environment](docs/images/en/servers.png)
 
-- 서버를 **그룹**(서비스, 홈랩 등)과 **환경**(운영 / 스테이징 / 개발)으로 묶습니다. 서버마다 이름, 환경, 주소, 경유 서버가 적힌 카드로 보이고, 접속한 서버는 맨 위 **연결됨**에 모여 CPU·MEM·DISK와 응답 시간을 보여 줍니다. 운영 환경은 주황색으로 표시합니다.
-- ⌘F로 이름, 주소, 그룹을 검색합니다. `ㄹㅈ`처럼 초성만 쳐도 찾고, ↑↓로 골라 Enter로 접속합니다.
-- **경유 서버(ProxyJump)** 를 고르기만 하면 여러 단계 접속이 됩니다.
-- `~/.ssh/config`의 서버도 함께 보입니다. 이 파일은 읽기만 하고 수정하지 않습니다.
-- ⌘K 한 번으로 서버를 검색하고 바로 접속합니다.
+- Organize servers by **group** (services, homelab and so on) and **environment** (production, staging, development). Each server is a card with its name, environment, address and jump hosts. Connected servers gather at the top under **Connected**, showing CPU, MEM, DISK and response time. Production is marked in orange.
+- ⌘F searches names, addresses and groups. Korean names can be found by their initial consonants alone, such as `ㄹㅈ`. Pick with ↑↓ and connect with Enter.
+- Just pick a **jump host (ProxyJump)** to connect through several hops.
+- Servers in `~/.ssh/config` are listed too. The file is only read, never changed.
+- One ⌘K finds a server and connects to it.
 
-### 사이드바와 상태 표시줄
+### Sidebar and status bar
 
-- 사이드바 위쪽에는 서버, AI 대화(⌘L), 터널, SSH 키가, 맨 아래에는 설정이 있습니다.
-  서버에 접속해 있으면 그 아래에서 **서버**와 **파일** 패널을 오갑니다.
-- **서버** 패널: 환경(운영 / 스테이징 / 개발 / 기타)별 묶음과 이름·IP 검색. 묶음은 접어 둘 수 있습니다.
-  쓰지 않는 서버는 이름과 주소만 있는 조용한 줄이고, 접속한 서버는 카드가 되어 초록 점, CPU·MEM·DISK 링, 응답 지연시간을 보여 줍니다.
-  각 서버 오른쪽의 플러그 아이콘은 마우스를 올리면 연결 / 연결 해제 버튼으로 바뀌어, 서버 이름을 잘못 눌러 접속되는 일이 없습니다.
-  오른쪽 클릭으로 **편집 / 삭제** 메뉴를 엽니다.
-- **파일** 패널: 서버의 파일을 종류별 아이콘과 색으로 보여 주고, 위쪽 경로를 눌러 상위 폴더로 바로 갑니다.
-  파일이나 폴더를 끌어다 놓으면 올라갑니다. 서버에 새로 접속하면 사이드바가 그 서버의 파일로 바뀝니다.
-- 탭의 점 색은 세션 상태입니다: 초록(연결됨), 파랑(접속 중이거나 명령 실행 중), 빨강(연결 끊김).
-- ⌘B로 숨기거나 보이고, 경계선을 끌어 너비를 바꿉니다. macOS에서는 사이드바, 탭 줄, 상태 표시줄에 창 뒤가 은은하게 비치는 시스템 유리 효과가 적용됩니다.
-- 하단 상태 표시줄(⌘J)에는 지금 상태(연결 시간, 실행 중인 명령의 경과 시간, 서버의 무응답 시간), 환경과 경유 서버 수, AI 실행 모드와 모델, 응답 지연시간, 지금 세션의 CPU·MEM·DISK 사용률이 나옵니다. 지연시간과 사용률은 사이드바의 서버 목록에 이미 보이는 동안에는 생략됩니다.
-  서버는 1초마다, 로컬 셸은 2초마다 갱신됩니다. macOS 로컬 셸은 활동 상태 보기·Finder와 같은 기준으로 계산합니다.
+- At the top of the sidebar are Servers, AI conversation (⌘L), Tunnels and SSH Keys, with Settings at the bottom.
+  While you are connected to a server, you can switch between the **Servers** and **Files** panels below them.
+- **Servers** panel: grouped by environment (Production, Staging, Development, Other), with search by name or IP. Groups can be collapsed.
+  Servers not in use are quiet lines with a name and address. Connected ones become cards with a green dot, CPU, MEM and DISK rings, and latency.
+  The plug icon on the right turns into a connect or disconnect button when you hover over it, so clicking a server's name by mistake never connects to it.
+  Right-click for the **Edit / Delete** menu.
+- **Files** panel: the server's files, with an icon and color for each type. Click the path at the top to jump to a parent folder.
+  Drop files or folders to upload them. When you connect to a server, the sidebar switches to its files.
+- The dot on a tab is the session's state: green (connected), blue (connecting or running a command), red (disconnected).
+- ⌘B hides or shows the sidebar, and dragging its edge changes the width. On macOS the sidebar, tab strip and status bar use the system's glass effect, with a hint of what is behind the window.
+- The status bar (⌘J) shows what is happening now (time connected, time the current command has been running, how long the server has been silent), the environment and number of jump hosts, the AI mode and model, latency, and the session's CPU, MEM and DISK use. Latency and usage are left out while the sidebar's server list already shows them.
+  Servers update every second and local shells every two. Local shells on macOS are measured the same way as in Activity Monitor and Finder.
 
-### <img src="crates/coshell-app/assets/features/port-forwarding.svg" width="20"> 블록처럼 맞추는 포트 터널
+### <img src="crates/coshell-app/assets/features/port-forwarding.svg" width="20"> Port tunnels that fit together like blocks
 
-![서버 편집: 경유 서버, SSH 키, 자동 터널](docs/images/server-editor.png)
+![Server editor: jump host, SSH key, automatic tunnels](docs/images/en/server-editor.png)
 
-`L:3306:localhost:3306` 같은 문법은 몰라도 됩니다.
+You don't need to know syntax like `L:3306:localhost:3306`.
 
-1. **목적을 고릅니다.** 서버 포트 열기 / 내 PC 포트 공유 / SOCKS 프록시
-2. **서비스를 고릅니다.** MySQL, PostgreSQL, Redis 같은 칩을 누르면 포트가 채워집니다.
-3. **확인합니다.** "이 PC에서 localhost:3306으로 접속하면 서버의 3306으로 연결됩니다"처럼 풀어서 보여 줍니다.
+1. **Choose the purpose.** Open a server port, share a local port, or a SOCKS proxy
+2. **Choose the service.** Click a chip such as MySQL, PostgreSQL or Redis to fill in the port.
+3. **Check it.** It is spelled out for you: "Connecting to localhost:3306 on this PC reaches localhost:3306 on the server".
 
-서버에 저장해 두면 접속할 때마다 자동으로 열리고, 접속 중에는 ⌘K의 **터널**에서 바로 추가할 수 있습니다.
+Save a tunnel with the server and it opens on every connection. While connected, you can add one from **Tunnels** in ⌘K.
 
-### SSH 키 보관함
+### SSH key store
 
-![SSH 키 목록: 유형, 암호 여부, 메모](docs/images/ssh-keys.png)
+![SSH key list: type, passphrase, note](docs/images/en/ssh-keys.png)
 
-- `~/.ssh`의 키와 CoShell에 저장한 키를 카드로 보여 줍니다. 키 유형(ED25519 등)과 암호 여부도 함께 표시됩니다.
-- **키 가져오기**에서는 파일을 고르거나 내용을 붙여 넣습니다. 공개 키는 자동으로 채워지고, 암호는 키체인에만 저장됩니다.
-- 서버 편집 화면에서는 경로를 입력하지 않고 **목록에서 키를 고릅니다**.
-- 공개 키 복사 버튼으로 서버의 `authorized_keys`에 바로 붙여 넣을 수 있습니다.
+- Lists the keys in `~/.ssh` and the ones saved in CoShell, with their type (such as ED25519) and whether they have a passphrase.
+- **Import Key** takes a file or pasted text. The public key is filled in automatically, and the passphrase is stored only in the keychain.
+- In the server editor you **pick a key from a list** instead of typing a path.
+- The copy button copies the public key, ready to paste into a server's `authorized_keys`.
 
-### <img src="crates/coshell-app/assets/features/api-bridge.svg" width="20"> AI 연결을 원하는 대로
+### <img src="crates/coshell-app/assets/features/api-bridge.svg" width="20"> Connect the AI your way
 
-![AI 설정: 프로필과 고급 설정](docs/images/ai-settings.png)
+![AI settings: profiles and advanced options](docs/images/en/ai-settings.png)
 
-프로필마다 형식(Anthropic / OpenAI), 주소, 모델, 키를 따로 둡니다. 프록시나 호환 서버를 쓴다면 **고급 설정**을 엽니다.
+Each profile has its own format (Anthropic or OpenAI), address, model and key. For a proxy or compatible server, open **Advanced**.
 
-- 요청 경로 바꾸기, 또는 전체 URL 지정 (예: Azure `?api-version=…`)
-- 키 전달 방식: `x-api-key` / `Authorization: Bearer` / 원하는 헤더 이름 / 보내지 않음
-- 추가 헤더, 최대 토큰, temperature, `anthropic-version`
-- 요청 본문에 합칠 추가 JSON (예: `thinking`, `reasoning_effort`)
+- Change the request path, or give a full URL (such as Azure's `?api-version=…`)
+- How the key is sent: `x-api-key`, `Authorization: Bearer`, a header name of your choice, or not at all
+- Extra headers, max tokens, temperature, `anthropic-version`
+- Extra JSON to merge into the request body (such as `thinking` or `reasoning_effort`)
 
-API 키는 설정 파일이 아니라 OS 키체인에 저장됩니다.
+API keys are stored in the OS keychain, not in a settings file.
 
-### 터미널 기본기
+### Terminal essentials
 
-탭(⌘⇧←/→로 순서 변경, 클릭해서 이름 변경), 텍스트 선택·복사, 출력 검색, vim·tmux 마우스 지원,
-⌘ 클릭으로 링크 열기, 색 구성·글꼴·커서 모양 설정, 한국어·영어 UI를 지원합니다.
-색 구성에서 **밝은** 구성을 고르면 터미널뿐 아니라 앱 전체가 밝은 화면으로 바뀝니다.
-터미널 글꼴은 컴퓨터에 설치된 고정폭 글꼴에서 검색해 고를 수 있고, 기본은 앱에 포함된 Hack Nerd Font입니다.
-macOS에서 한글 입력이 첫 글자부터 바르게 조합됩니다.
+Tabs (reorder with ⌘⇧←/→, click to rename), text selection and copy, output search, mouse support in vim and tmux,
+⌘-click to open links, color scheme, font and cursor settings, and a UI in English and Korean.
+Choosing the **light** color scheme turns the whole app light, not just the terminal.
+The terminal font can be searched for and picked from the fixed-width fonts installed on your computer. The default is Hack Nerd Font, which comes with the app.
+On macOS, Korean input composes correctly from the first letter.
 
 ---
 
-## 시작하기
+## Getting started
 
-### 내려받기
+### Download
 
-[Releases](https://github.com/softkr/CoShell/releases)에서 운영체제에 맞는 파일을 받습니다.
+Get the file for your system from [Releases](https://github.com/softkr/CoShell/releases).
 
-| 운영체제 | 파일 | 설치 |
+| System | File | Install |
 |---|---|---|
-| macOS (Apple Silicon) | `CoShell-<버전>-macos-arm64.dmg` | 열어서 CoShell을 응용 프로그램 폴더로 옮김 |
-| Windows (x64) | `CoShell-<버전>-windows-x86_64.zip` | 압축을 풀고 `CoShell.exe` 실행 (Windows 10 1809 이상) |
-| Linux (x86_64) | `CoShell-<버전>-linux-x86_64.tar.gz` | 압축을 풀고 `coshell` 실행. `coshell.desktop`·`coshell.png`로 메뉴에 등록 가능 |
+| macOS (Apple Silicon) | `CoShell-<version>-macos-arm64.dmg` | Open it and move CoShell to the Applications folder |
+| Windows (x64) | `CoShell-<version>-windows-x86_64.zip` | Unzip and run `CoShell.exe` (Windows 10 1809 or later) |
+| Linux (x86_64) | `CoShell-<version>-linux-x86_64.tar.gz` | Extract and run `coshell`. Use `coshell.desktop` and `coshell.png` to add it to your menu |
 
-아직 Apple·Microsoft 서명이 없어서 처음 실행할 때 운영체제가 확인을 요청할 수 있습니다.
+The app is not signed with an Apple or Microsoft certificate yet, so your system may ask for confirmation the first time you run it.
 
-### 소스로 빌드
+### Build from source
 
-Rust(edition 2024)가 필요합니다.
+You need Rust (edition 2024).
 
 ```bash
 git clone https://github.com/softkr/CoShell.git
 cd CoShell
-cargo run -p coshell-app --release                 # 로컬 셸로 시작
-cargo run -p coshell-app --release -- ssh my-host   # 등록한 서버나 ~/.ssh/config의 서버로 바로 접속
+cargo run -p coshell-app --release                 # start with a local shell
+cargo run -p coshell-app --release -- ssh my-host   # connect straight to a saved server or one in ~/.ssh/config
 ```
 
-### macOS 앱으로 설치
+### Install as a macOS app
 
 ```bash
-scripts/bundle-macos.sh    # target/release/bundle/CoShell.app (기본은 로컬용 ad-hoc 서명)
-scripts/package-dmg.sh     # CoShell-<버전>-macos-arm64.dmg
+scripts/bundle-macos.sh    # target/release/bundle/CoShell.app (ad-hoc signed for local use by default)
+scripts/package-dmg.sh     # CoShell-<version>-macos-arm64.dmg
 ```
 
-릴리스는 Apple Silicon용만 만듭니다. Intel Mac용 DMG는 1.0.0이 마지막입니다.
+Releases are built for Apple Silicon only. The last DMG for Intel Macs is 1.0.0.
 
-배포용은 `COSHELL_SIGN_IDENTITY`를 지정해 번들을 만든 뒤 `scripts/notarize-macos.sh`로 공증합니다.
-자세한 내용은 각 스크립트 상단 주석을 참고하세요.
+To distribute the app, build the bundle with `COSHELL_SIGN_IDENTITY` set, then notarize it with `scripts/notarize-macos.sh`.
+See the comments at the top of each script for details.
 
-### 업데이트
+### Updates
 
-앱을 켤 때와 10분마다 새 릴리스가 있는지 확인합니다. 새 버전이 있으면 상태바에 `⬆ 1.x.x 업데이트`가 나타나고,
-누르면 DMG를 내려받아 **릴리스에 함께 올라간 SHA-256과 대조한 뒤** 앱을 바꾸고 다시 시작합니다.
-해시가 맞지 않거나 해시가 없으면 설치하지 않습니다.
-**CoShell 정보** 창을 열면 자동 확인을 꺼 두었더라도 그 자리에서 한 번 확인합니다.
-Windows·Linux에서는 업데이트 버튼이 릴리스 페이지를 열어 줍니다.
+CoShell checks for a new release when it starts and every 10 minutes. When there is one, `↑ Update to 1.x.x` appears in the status bar.
+Click it to download the DMG, **check it against the SHA-256 published with the release**, replace the app and restart.
+If the hash is missing or does not match, nothing is installed.
+Opening **About CoShell** checks once right there, even with automatic checks turned off.
+On Windows and Linux the update button opens the release page.
 
-### AI 연결 (1분)
+### Connect an AI (1 minute)
 
-1. ⌘, → **AI** → 사용할 프로필 선택 (Claude / OpenAI / Ollama, 또는 `+ 프로필 추가`)
-2. API 키 입력 → **키 저장** → **연결 테스트**
-3. 터미널 프롬프트에서 `#`을 누르고(또는 ⌘L) 물어보세요. Enter로 보내고, Esc로 셸 입력으로 돌아갑니다.
-   하단 상태 표시줄의 **AI 실행**(수동 / 자동 / 완전 허용)을 **자동**으로 바꾸면 AI가 직접 확인합니다.
+1. ⌘, → **AI** → choose a profile (Claude, OpenAI, Ollama, or `+ Add Profile`)
+2. Enter the API key → **Save Key** → **Test Connection**
+3. Press `#` at a terminal prompt (or ⌘L) and ask. Enter sends, and Esc returns to the shell.
+   Set the AI mode in the status bar (Manual, Auto, Full allow) to **Auto** and the AI checks things itself.
 
-Ollama처럼 내 컴퓨터에서 돌리는 모델은 키 없이 쓸 수 있습니다.
+Models running on your own computer, such as with Ollama, need no key.
 
-## 단축키
+## Shortcuts
 
-macOS 기준입니다. Windows·Linux에서는 ⌘ 대신 Ctrl을 누릅니다.
+These are for macOS. On Windows and Linux, press Ctrl instead of ⌘.
 
-| 키 | 동작 |
+| Key | Action |
 |---|---|
-| ⌘K | 서버 검색 · 명령 |
-| ⌘O | 서버 목록 |
-| ⌘T / ⌘W | 새 로컬 셸 / 탭 닫기 |
-| ⌘1–9, ⌘⇧[ / ⌘⇧] | 탭 선택, 이전 / 다음 탭 |
-| ⌘⇧← / ⌘⇧→ | 탭 순서 변경 |
-| ⌘B | 서버 사이드바 보기 / 숨기기 |
-| ⌘L | AI 대화 열기 / 닫기 |
-| ⌘J | 상태 표시줄 보기 / 숨기기 |
-| `#` (빈 프롬프트) | AI에게 질문 |
-| Tab / → | 흐리게 보이는 자동완성 받기 |
-| ⌘F, ⌘G / ⌘⇧G | 출력 검색(서버 화면에서는 서버 검색), 이전 / 다음 결과 |
-| ⌘C / ⌘V | 복사 / 붙여넣기 |
-| ⌘+ / ⌘− / ⌘0 | 글꼴 크기 |
-| ⌘, | 설정 (일반 · 서버 · SSH 키 · AI) |
-| ⌘ 클릭 | 링크 열기 |
+| ⌘K | Search servers and commands |
+| ⌘O | Server list |
+| ⌘T / ⌘W | New local shell / close tab |
+| ⌘1–9, ⌘⇧[ / ⌘⇧] | Select a tab, previous / next tab |
+| ⌘⇧← / ⌘⇧→ | Move the tab |
+| ⌘B | Show or hide the server sidebar |
+| ⌘L | Open or close the AI conversation |
+| ⌘J | Show or hide the status bar |
+| `#` (empty prompt) | Ask the AI |
+| Tab / → | Accept the dimmed completion |
+| ⌘F, ⌘G / ⌘⇧G | Search the output (or servers, on the server screen), step through results |
+| ⌘C / ⌘V | Copy / paste |
+| ⌘+ / ⌘− / ⌘0 | Font size |
+| ⌘, | Settings (General, Servers, SSH Keys, AI) |
+| ⌘-click | Open a link |
 
-활성 탭을 한 번 더 클릭하면 이름을 바꿀 수 있습니다.
+Click the active tab once more to rename it.
 
-## 데이터와 개인정보
+## Data and privacy
 
-| 내용 | 위치 |
+| What | Where |
 |---|---|
-| 서버 목록 | `~/.config/coshell/hosts.toml` |
-| 설정 · 창 상태 | `~/.config/coshell/settings.toml` |
-| AI 프로필 | `~/.config/coshell/ai.toml` |
-| 가져온 SSH 키 | `~/.config/coshell/keys/` (소유자만 읽기, 0600) |
-| 서버 비밀번호 · 키 암호 · API 키 | OS 키체인 (파일에는 저장하지 않음) |
+| Server list | `~/.config/coshell/hosts.toml` |
+| Settings and window state | `~/.config/coshell/settings.toml` |
+| AI profiles | `~/.config/coshell/ai.toml` |
+| Imported SSH keys | `~/.config/coshell/keys/` (readable only by you, 0600) |
+| Server passwords, key passphrases, API keys | OS keychain (never saved in a file) |
 
-- `~/.ssh/config`와 `~/.ssh`의 키는 읽기만 합니다. `known_hosts`에는 호스트 키를 신뢰해서 저장할 때만 씁니다.
-- 터미널 출력은 AI가 직접 실행한 명령의 결과이거나 사용자가 ⌘K의 **출력 첨부**로 첨부하거나 블록의 **AI 분석**을 누른 경우에만 AI로 전송되고, 그 전에 비밀 값을 가립니다.
-- 상태 표시줄과 서버 카드의 CPU·MEM·DISK는 접속한 서버마다 별도 SSH 채널 하나를 열어 두고, 읽기 전용 명령(`/proc/stat`, `/proc/meminfo`, `df`)을 1초마다 되풀이하는 짧은 셸 반복문을 실행합니다. 탭을 닫거나 연결이 끊기면 함께 끝나고, 터미널 화면이나 셸 기록에는 남지 않습니다.
-- 텔레메트리는 없습니다. 네트워크 요청은 접속하는 서버, 직접 설정한 AI 주소, 그리고 업데이트 확인용 GitHub(`api.github.com`, 10분마다 최신 릴리스 조회)로만 갑니다. 업데이트 확인은 설정 › 일반에서 끌 수 있습니다.
+- `~/.ssh/config` and the keys in `~/.ssh` are only read. `known_hosts` is written only when you trust and save a host key.
+- Terminal output is sent to the AI only when it is the result of a command the AI ran, or when you attach it with **Attach Output** in ⌘K or press **Ask AI** on a block. Secrets are masked first.
+- For the CPU, MEM and DISK figures in the status bar and on server cards, CoShell keeps one extra SSH channel open per connected server and runs a short shell loop that repeats read-only commands (`/proc/stat`, `/proc/meminfo`, `df`) every second. It ends when the tab closes or the connection drops, and leaves nothing on the terminal screen or in the shell history.
+- There is no telemetry. Network requests go only to the servers you connect to, the AI address you set, and GitHub for update checks (`api.github.com`, asking for the latest release every 10 minutes). You can turn update checks off in Settings › General.
 
-## 구조
+## Structure
 
-| 크레이트 | 역할 |
+| Crate | Role |
 |---|---|
-| `coshell-term` | 터미널 에뮬레이터 코어 (alacritty_terminal), 로컬 PTY |
-| `coshell-ssh` | SSH 접속, 경유 체인, 호스트 키 검증, 키 인증, 포트 포워딩, 명령 실행(한 번 · 스트림) |
-| `coshell-ai` | Anthropic · OpenAI 형식 클라이언트, 프로필, 비밀 값 마스킹 |
-| `coshell-app` | iced UI 애플리케이션 (블록 뷰, 사이드바, 리소스 수집 포함) |
-| `vendor/winit` | macOS 한글 입력 패치를 넣은 winit 0.30.13 ([COSHELL_PATCH.md](vendor/winit/COSHELL_PATCH.md)) |
+| `coshell-term` | Terminal emulator core (alacritty_terminal), local PTY |
+| `coshell-ssh` | SSH connections, jump chains, host key checks, key authentication, port forwarding, running commands (once or streaming) |
+| `coshell-ai` | Clients for the Anthropic and OpenAI formats, profiles, secret masking |
+| `coshell-app` | The iced UI application (including the block view, sidebar and resource metrics) |
+| `vendor/winit` | winit 0.30.13 with a patch for Korean input on macOS ([COSHELL_PATCH.md](vendor/winit/COSHELL_PATCH.md)) |
 
 ```bash
 cargo test --workspace
 ```
 
-README 이미지는 데모 데이터로 앱 화면을 그려서 만듭니다. 같은 이름의 파일이 있으면 비교만 하므로,
-`*-wgpu.png`가 없는 상태에서 실행한 뒤 이름에서 `-wgpu`를 떼어 냅니다.
+The README images are drawn from the app's screens with demo data. An existing file of the same name is only compared against,
+so run this with no `*-wgpu.png` files present, then take `-wgpu` off the names.
 
 ```bash
-COSHELL_README_DIR="$PWD/docs/images" cargo test -p coshell-app readme_screenshots -- --ignored
-for f in docs/images/*-wgpu.png; do mv "$f" "${f%-wgpu.png}.png"; done
+COSHELL_README_LANG=en COSHELL_README_DIR="$PWD/docs/images/en" cargo test -p coshell-app readme_screenshots -- --ignored
+for f in docs/images/en/*-wgpu.png; do mv "$f" "${f%-wgpu.png}.png"; done
 ```
 
-## 라이선스
+Without `COSHELL_README_LANG`, the images are in Korean; those are kept in `docs/images`.
+
+## License
 
 [Apache-2.0](LICENSE)

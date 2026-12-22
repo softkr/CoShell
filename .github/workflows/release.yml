@@ -123,7 +123,7 @@ jobs:
           $name = "CoShell-$v-windows-x86_64"
           New-Item -ItemType Directory -Path $name | Out-Null
           Copy-Item target/release/coshell.exe "$name/CoShell.exe"
-          Copy-Item README.md, LICENSE $name
+          Copy-Item README.md, README.ko.md, LICENSE $name
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
           (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Out-File -Encoding ascii "dist/$name.zip.sha256"
@@ -137,7 +137,7 @@ jobs:
           cp target/release/coshell "$name/"
           cp packaging/linux/coshell.desktop "$name/"
           cp crates/coshell-app/assets/png/coshell-256.png "$name/coshell.png"
-          cp README.md LICENSE "$name/"
+          cp README.md README.ko.md LICENSE "$name/"
           mkdir -p dist
           tar -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
