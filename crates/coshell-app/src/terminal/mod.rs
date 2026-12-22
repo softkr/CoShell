@@ -83,7 +83,7 @@ impl<'a, Message> TerminalView<'a, Message> {
             term,
             size,
             palette,
-            font: crate::fonts::MONO,
+            font: crate::fonts::mono(),
             font_size: 13.0,
             on_input: Box::new(on_input),
             on_resize: Box::new(on_resize),
@@ -334,7 +334,7 @@ fn build_frame(term: &SharedTerm, origin: Point, m: &Metrics, p: &TermPalette) -
             bg = p.selection;
         }
         let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-        let font = if cell.flags.contains(Flags::BOLD) { Font { weight: Weight::Bold, ..m.font } } else { m.font };
+        let font = if cell.flags.contains(Flags::BOLD) { crate::fonts::code(Weight::Bold) } else { m.font };
 
         if bg != p.bg {
             f.rects.push((cell_rect(line, col, width), bg));
@@ -676,7 +676,7 @@ where
         let Some(m) = state.metrics else { return };
         let bounds = layout.bounds();
         let p = self.palette;
-        fill(renderer, bounds, p.bg);
+        renderer.fill_quad(Quad { bounds, border: Border { radius: 11.0.into(), ..Border::default() }, shadow: Shadow::default(), snap: true }, p.bg);
 
         let origin = bounds.position() + Vector::new(PAD, PAD);
         let frame = build_frame(self.term, origin, &m, p);

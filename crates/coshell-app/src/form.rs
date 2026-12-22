@@ -1,7 +1,7 @@
 //! The dialogs' form language: bold section headings over rows of a label,
 //! right-aligned against its control, with explanations lined up under the controls.
 
-use iced::widget::{Space, column, container, pick_list, row, text};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Font, Length, Padding};
 
 use crate::app::Message;
@@ -56,13 +56,7 @@ impl<T> std::fmt::Display for Choice<T> {
 /// One of `all`, picked from a drop-down `width` wide.
 pub(crate) fn dropdown<'a, T: Copy + PartialEq + 'a>(all: &[T], current: T, name: fn(T) -> &'static str, msg: fn(T) -> Message, width: impl Into<Length>) -> El<'a> {
     let choices: Vec<Choice<T>> = all.iter().map(|&value| Choice { value, label: name(value) }).collect();
-    pick_list(choices, Some(Choice { value: current, label: name(current) }), move |c: Choice<T>| msg(c.value))
-        .text_size(13.0)
-        .padding([7, 12])
-        .width(width)
-        .style(crate::ui::pick_style)
-        .menu_style(crate::ui::menu_style)
-        .into()
+    crate::controls::picker(choices, Some(Choice { value: current, label: name(current) }), move |c: Choice<T>| msg(c.value)).width(width).into()
 }
 
 /// A dialog's title: at the left, where its content starts, over a hairline.

@@ -1,15 +1,15 @@
 //! Host editor and the production attach confirmation.
 
 use crate::i18n::{tf, tr};
-use iced::widget::{Space, button, column, container, pick_list, row, text, text_input};
-use iced::{Alignment, Background, Border, Color, Length, Padding};
+use iced::widget::{Space, column, container, row, text};
+use iced::{Alignment, Color, Length, Padding};
 
 use crate::ai::Attachment;
 use crate::app::{CoShell, HostEditor, HostField, HostTab, Message};
 use crate::hosts::Env;
-use crate::theme::{self, alpha};
-use crate::icons::{ARROW_DOWN, MINUS, PLUS, X};
-use crate::ui::{Btn, El, btn, btn_style, card_style, icon_text_btn, input_style, mono, muted};
+use crate::theme;
+use crate::icons::{ARROW_DOWN, MINUS, PLUS};
+use crate::ui::{Btn, El, btn, card_style, icon_text_btn, mono, muted};
 
 const EDITOR_W: f32 = 620.0;
 /// Height of the form; longer content scrolls so the buttons stay put.
@@ -42,26 +42,15 @@ pub fn env_color(env: Env) -> Option<Color> {
 /// Small coloured "운영" / "스테이징" / "개발" tag.
 pub fn env_tag<'a>(env: Env) -> El<'a> {
     let Some(c) = env_color(env) else { return Space::new().into() };
-    container(text(env.label()).size(theme::FS_XS).color(c))
-        .padding([1, 5])
-        .style(move |_| container::Style {
-            background: Some(Background::Color(alpha(c, 0.15))),
-            border: Border { radius: theme::R_S.into(), ..Default::default() },
-            ..Default::default()
-        })
-        .into()
+    crate::ui::tag(env.label(), c).into()
 }
 
 /// A text field of the server, without its label.
 fn input<'a>(placeholder: &'a str, value: &'a str, f: HostField) -> iced::widget::TextInput<'a, Message> {
-    text_input(placeholder, value)
-        .on_input(move |v| Message::HostField(f, v))
-        .on_submit(Message::HostSave(false))
-        // Addresses, user names and ports are typed as code; words in the text face.
-        .font(if matches!(f, HostField::HostName | HostField::User | HostField::Port | HostField::Identity) { crate::fonts::MONO } else { crate::fonts::SANS })
-        .size(theme::FS_M)
-        .padding([6, 10])
-        .style(input_style)
+    // Addresses, user names and ports are typed as code; words in the text face.
+    let code = matches!(f, HostField::HostName | HostField::User | HostField::Port | HostField::Identity);
+    let input = if code { crate::controls::code_field(placeholder, value) } else { crate::ui::field(placeholder, value) };
+    input.on_input(move |v| Message::HostField(f, v)).on_submit(Message::HostSave(false))
 }
 
 /// A labelled text field: one row of the form.
@@ -78,13 +67,10 @@ fn note<'a>(s: impl Into<String>) -> El<'a> {
 fn password_field(ed: &HostEditor) -> El<'_> {
     let saved = ed.saved_password.is_some() && !ed.forget_password;
     let placeholder = if saved { tr("저장됨 · 바꾸려면 새 비밀번호 입력") } else { tr("비워 두면 접속할 때 물어봅니다") };
-    let input = text_input(placeholder, ed.password.as_str())
+    let input = crate::ui::field(placeholder, ed.password.as_str())
         .on_input(|v| Message::HostField(HostField::Password, v))
         .on_submit(Message::HostSave(false))
-        .secure(true)
-        .size(theme::FS_M)
-        .padding([6, 10])
-        .style(input_style);
+        .secure(true);
     let mut line = row![input].spacing(8).align_y(Alignment::Center);
     if saved {
         line = line.push(btn(tr("저장된 비밀번호 삭제"), Btn::Ghost, Some(Message::HostForgetPassword)));
@@ -98,13 +84,7 @@ fn password_field(ed: &HostEditor) -> El<'_> {
 }
 
 fn hop_btn<'a>(icon: &std::sync::LazyLock<iced::widget::svg::Handle>, msg: Option<Message>) -> El<'a> {
-    let color = if msg.is_some() { theme::text() } else { alpha(theme::text(), 0.4) };
-    button(container(crate::icons::tinted(icon, 12.0, color)).center_x(Length::Fill))
-        .padding([5, 0])
-        .width(28)
-        .style(btn_style(Btn::Plain))
-        .on_press_maybe(msg)
-        .into()
+    crate::ui::icon_face(icon, Btn::Ghost, crate::ui::Size::M, msg).into()
 }
 
 fn down_arrow<'a>() -> El<'a> {
@@ -130,13 +110,9 @@ fn jump_chain<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     for i in 0..slots {
         let picked = ed.jumps.get(i).filter(|j| !j.is_empty());
         let placeholder = if ed.jumps.is_empty() { tr("사용 안 함") } else { tr("서버 선택") };
-        let picker = pick_list(options.clone(), picked.map(|a| choice(a)), move |c: JumpChoice| Message::HostJumpPick(i, c.alias))
+        let picker = crate::controls::picker(options.clone(), picked.map(|a| choice(a)), move |c: JumpChoice| Message::HostJumpPick(i, c.alias))
             .placeholder(placeholder)
-            .text_size(12)
-            .padding([7, 10])
-            .width(Length::Fill)
-            .style(crate::ui::pick_style)
-            .menu_style(crate::ui::menu_style);
+            .width(Length::Fill);
         let buttons = row![
             hop_btn(&PLUS, picked.is_some().then_some(Message::HostJumpAdd(i))),
             hop_btn(&MINUS, (i < ed.jumps.len()).then_some(Message::HostJumpRemove(i))),
@@ -155,34 +131,18 @@ fn jump_chain<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
             Space::new().width(HOP_BTNS_W)
         ]);
     }
-    column![text(tr("경유 서버")).size(theme::FS_S).color(theme::text_2()), chain].spacing(4).into()
+    chain.into()
 }
 
-/// The extras as tabs (the one showing has a line of the accent under it); jump and tunnel
-/// tabs show how many they hold.
+/// The extras, one part at a time; jump and tunnel say how many they hold.
 fn tab_bar(ed: &HostEditor) -> El<'_> {
     let count = |n: usize, label: &str| if n > 0 { format!("{label} {n}") } else { label.to_string() };
     let tabs = [
         (HostTab::Jump, count(ed.jumps.iter().filter(|j| !j.is_empty()).count(), tr("경유 서버"))),
         (HostTab::Tunnels, count(ed.def.forwards.len(), tr("터널"))),
     ]
-    .map(|(t, label)| {
-        let on = ed.tab == t;
-        let label = button(text(label).size(theme::FS_M).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM }))
-            .padding([4, 2])
-            .on_press(Message::HostTab(t))
-            .style(move |_, st| iced::widget::button::Style {
-                text_color: if on || matches!(st, iced::widget::button::Status::Hovered) { theme::text() } else { theme::text_2() },
-                ..Default::default()
-            });
-        let under = container(Space::new()).width(Length::Fill).height(2).style(move |_| container::Style {
-            background: on.then_some(Background::Color(theme::accent())),
-            border: Border { radius: 1.0.into(), ..Default::default() },
-            ..Default::default()
-        });
-        column![label, under].width(Length::Shrink).align_x(Alignment::Center).into()
-    });
-    column![row(tabs).spacing(20), crate::ui::rule(true)].into()
+    .map(|(t, label)| (label, ed.tab == t, Message::HostTab(t)));
+    crate::controls::segmented(tabs, true)
 }
 
 /// What every server needs: name, group, environment, address, password and key.
@@ -197,16 +157,7 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     if !groups.is_empty() {
         let chips = groups.into_iter().map(|g| {
             let on = d.group.as_deref() == Some(g.as_str());
-            button(text(g.clone()).size(theme::FS_S).color(if on { theme::text() } else { theme::text_2() }))
-                .padding([2, 8])
-                .on_press(Message::HostGroupPick(g))
-                .style(move |_, _| iced::widget::button::Style {
-                    background: Some(Background::Color(if on { theme::bg_3() } else { theme::bg_2() })),
-                    text_color: theme::text(),
-                    border: Border { color: theme::line_2(), width: 1.0, radius: crate::ui::R_CARD.into() },
-                    ..Default::default()
-                })
-                .into()
+            crate::controls::choice(g.clone(), on, Message::HostGroupPick(g))
         });
         col = col.push(crate::form::under(LABEL_W, row![muted(tr("기존 그룹"))].extend(chips).spacing(6).align_y(Alignment::Center).wrap()));
     }
@@ -219,7 +170,7 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
     if let Some(e) = &ed.external {
         let user = e.user.as_deref().map(|u| format!("{u}@")).unwrap_or_default();
         let port = e.port.map(|p| format!(":{p}")).unwrap_or_default();
-        let via = e.proxy_jump.as_deref().map(|j| format!("  ·  via {j}")).unwrap_or_default();
+        let via = e.proxy_jump.as_deref().map(|j| format!("   {}", tf("{0} 경유", &[&j]))).unwrap_or_default();
         col = col
             .push(
                 container(
@@ -231,11 +182,7 @@ fn basic_fields<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
                 )
                 .padding(10)
                 .width(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(theme::bg_2())),
-                    border: Border { color: theme::line_2(), width: 1.0, radius: theme::R_L.into() },
-                    ..Default::default()
-                }),
+                .style(crate::controls::inset),
             )
             .push(password_field(ed));
         return col.into();
@@ -266,7 +213,7 @@ fn tunnels_tab(ed: &HostEditor) -> El<'_> {
             text(kind).size(theme::FS_S).font(crate::ui::MEDIUM).color(theme::text_2()),
             mono(desc, theme::FS_S, theme::text()),
             Space::new().width(Length::Fill),
-            button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::HostForwardRemove(i)),
+            crate::ui::close_btn(Message::HostForwardRemove(i)),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -311,7 +258,7 @@ pub fn editor<'a>(app: &'a CoShell, ed: &'a HostEditor) -> El<'a> {
                 btn(delete_label, Btn::Ghost, Some(Message::HostDeleteAsk))
             },
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(Message::HostEditorClose)),
+            btn(tr("취소"), Btn::Plain, Some(Message::HostEditorClose)),
             btn(tr("저장"), Btn::Primary, Some(Message::HostSave(false))),
         ]
         .spacing(8),
@@ -324,7 +271,7 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
     let host = p.base_url.split("://").nth(1).unwrap_or(&p.base_url).split('/').next().unwrap_or_default().to_string();
     container(
         column![
-            row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::text_2()), text(tr("AI로 보낼 내용 확인")).size(theme::FS_L), Space::new().width(Length::Fill), env_tag(Env::Prod)]
+            row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::text_2()), text(tr("AI로 보낼 내용 확인")).size(theme::FS_L).font(crate::ui::SEMIBOLD), Space::new().width(Length::Fill), env_tag(Env::Prod)]
                 .spacing(8)
                 .align_y(Alignment::Center),
             container(
@@ -332,24 +279,16 @@ pub fn attach_confirm<'a>(app: &'a CoShell, tab_name: &'a str, a: &'a Attachment
                     .size(theme::FS_S)
                     .color(theme::warn())
             )
-            .padding(10)
+            .padding([8, 11])
             .width(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(alpha(theme::warn(), 0.08))),
-                border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
-                ..Default::default()
-            }),
+            .style(crate::ui::notice(theme::warn())),
             muted(tf("{0} · 마스킹 {1}건", &[&a.label, &a.secrets])),
             container(crate::ui::scroll(container(mono(a.masked.clone(), theme::FS_S, theme::text())).padding(10)).height(PREVIEW_H))
                 .width(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(theme::bg_0())),
-                    border: Border { color: theme::line_2(), width: 1.0, radius: theme::R_L.into() },
-                    ..Default::default()
-                }),
+                .style(crate::controls::inset),
             row![
                 Space::new().width(Length::Fill),
-                btn(tr("취소"), Btn::Ghost, Some(Message::AttachCancel)),
+                btn(tr("취소"), Btn::Plain, Some(Message::AttachCancel)),
                 btn(tr("첨부"), Btn::Primary, Some(Message::AttachConfirm)),
             ]
             .spacing(8),

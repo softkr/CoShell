@@ -1,6 +1,7 @@
 # Fonts
 
-Bundled so the app looks the same on every system (Inter, Noto Sans KR, Hack Nerd Font).
+Bundled so the app always has its fonts (Inter, Noto Sans KR, Hack Nerd Font). On macOS the
+interface is set in the system's Apple SD Gothic Neo instead of CoShell Sans.
 
 - `CoShellSans-*.ttf`: Inter 4.1 (Latin, digits, punctuation) merged with the Hangul of
   Noto Sans KR (static instances at the same weight, scaled to 2048 units/em). Medium uses

@@ -3,15 +3,17 @@
 //! straight on the dialog; the terminal page has its parts as tabs.
 
 use crate::i18n::{tf, tr};
-use iced::widget::{Space, button, checkbox, column, container, row, text, text_input};
-use iced::{Alignment, Background, Border, Color, Length, Padding};
+use iced::widget::{Space, button, checkbox, column, container, row, text};
+use iced::font::Weight;
+use iced::{Alignment, Length, Padding};
 
 use crate::app::{CoShell, Message, SettingsDraft, SettingsTab, TermTab};
 use crate::settings::{self, CursorKind, Language, Scheme};
-use crate::icons::{CHAT, DOCK_TERMINAL, GRID, KEY, MINUS, PLUG, PLUS, ZAP};
+use crate::fonts;
+use crate::icons::{CHAT, CHECK, DOCK_TERMINAL, GRID, KEY, MINUS, PLUG, PLUS, ZAP};
 use crate::theme::{self, alpha};
 use crate::form::group;
-use crate::ui::{Btn, El, btn, card_style, input_style, mono, muted};
+use crate::ui::{Btn, El, Size, btn, card_style, mono, muted};
 
 const DIALOG_W: f32 = 880.0;
 /// Pages scroll inside this, so the title and the buttons always stay visible.
@@ -22,8 +24,8 @@ const NUMBER_W: f32 = 96.0;
 const LABEL_W: f32 = 170.0;
 /// Widest a drop-down or text field gets in the form.
 const FIELD_W: f32 = 320.0;
-const STEP_W: f32 = 30.0;
-const CONTROL_H: f32 = 30.0;
+const STEP_W: f32 = 28.0;
+const CONTROL_H: f32 = Size::L.height();
 
 /// (keys, what they do). macOS glyphs; ⌘ is Ctrl on other systems.
 const SHORTCUTS: [(&str, &str); 15] = [
@@ -63,31 +65,19 @@ fn dropdown<'a, T: Copy + PartialEq + 'a>(all: &[T], current: T, name: fn(T) -> 
 fn stepper<'a>(value: El<'a>, minus: Option<Message>, plus: Option<Message>) -> El<'a> {
     let step = |icon, msg: Option<Message>| -> El<'a> {
         let color = if msg.is_some() { theme::text() } else { alpha(theme::text(), 0.3) };
-        button(container(crate::icons::tinted(icon, 11.0, color)).center(Length::Fill))
-            .width(STEP_W)
-            .height(CONTROL_H)
-            .padding(0)
-            .on_press_maybe(msg)
-            .style(|_, st| button::Style {
-                background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::bg_3() } else { theme::bg_2() })),
-                ..Default::default()
-            })
-            .into()
+        button(container(crate::icons::tinted(icon, 12.0, color)).center(Length::Fill)).width(STEP_W).height(Length::Fill).padding(0).on_press_maybe(msg).style(crate::ui::row_style(false, Size::S.radius())).into()
     };
-    let seam = || container(Space::new()).width(1).height(CONTROL_H).style(crate::ui::fill(theme::line_2()));
-    container(row![container(value).width(NUMBER_W).height(CONTROL_H).center_y(CONTROL_H).padding([0, 10]), seam(), step(&MINUS, minus), seam(), step(&PLUS, plus)])
-        .clip(true)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::bg_0())),
-            border: Border { color: theme::line_2(), width: 1.0, radius: crate::ui::R_CONTROL.into() },
-            ..Default::default()
-        })
+    let seam = container(Space::new()).width(1).height(14).style(crate::ui::fill(theme::line_2()));
+    container(row![container(value).width(NUMBER_W).padding(Padding::ZERO.left(9.0)), step(&MINUS, minus), seam, step(&PLUS, plus)].align_y(Alignment::Center))
+        .height(CONTROL_H)
+        .padding(2)
+        .style(crate::controls::inset)
         .into()
 }
 
 /// A typed number with − / + beside it.
 fn number<'a>(value: &'a str, on_input: fn(String) -> Message, on_step: fn(i8) -> Message) -> El<'a> {
-    let input = text_input("", value).on_input(on_input).on_submit(Message::SettingsSave).font(crate::fonts::MONO).size(theme::FS_M).padding(0).style(crate::ui::bare_input_style);
+    let input = crate::ui::field("", value).on_input(on_input).on_submit(Message::SettingsSave).font(crate::fonts::mono()).padding(0).style(crate::ui::bare_input_style);
     stepper(input.into(), Some(on_step(-1)), Some(on_step(1)))
 }
 
@@ -106,18 +96,7 @@ fn nav<'a>(current: SettingsTab) -> El<'a> {
             .width(Length::Fill)
             .padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 10.0 })
             .on_press(Message::SettingsTab(tab))
-            .style(move |_, status| button::Style {
-                background: Some(Background::Color(if on {
-                    theme::selected()
-                } else if matches!(status, button::Status::Hovered) {
-                    theme::hover()
-                } else {
-                    Color::TRANSPARENT
-                })),
-                text_color: theme::text(),
-                border: Border { radius: crate::ui::R_ROW.into(), ..Default::default() },
-                ..Default::default()
-            })
+            .style(crate::ui::row_style(on, crate::ui::R_ROW))
             .into()
     };
     let heading = |name: &'a str| -> El<'a> {
@@ -142,26 +121,11 @@ fn framed<'a>(content: impl Into<El<'a>>) -> El<'a> {
     container(content).clip(true).into()
 }
 
-/// The terminal page's parts as tabs: the one showing has a line of the accent under it.
+/// The terminal page's parts.
 fn tabs<'a>(current: TermTab) -> El<'a> {
-    let tab = |t: TermTab, name: &'a str| -> El<'a> {
-        let on = t == current;
-        let label = button(text(name).size(theme::FS_M).font(if on { crate::ui::MEDIUM } else { crate::fonts::SANS }))
-            .padding([4, 2])
-            .on_press(Message::SettingsTermTab(t))
-            .style(move |_, st| button::Style {
-                text_color: if on || matches!(st, button::Status::Hovered) { theme::text() } else { theme::text_2() },
-                ..Default::default()
-            });
-        let under = container(Space::new()).width(Length::Fill).height(2).style(move |_| container::Style {
-            background: on.then_some(Background::Color(theme::accent())),
-            border: Border { radius: 1.0.into(), ..Default::default() },
-            ..Default::default()
-        });
-        column![label, under].width(Length::Shrink).align_x(Alignment::Center).into()
-    };
-    let line = row![tab(TermTab::Text, tr("텍스트")), tab(TermTab::Colors, tr("색")), tab(TermTab::Scrolling, tr("스크롤")), tab(TermTab::Compatibility, tr("호환성"))].spacing(20);
-    column![container(line).padding(Padding::ZERO.left(18.0)), crate::ui::rule(true)].into()
+    let tab = |t: TermTab, name: &str| (name.to_string(), t == current, Message::SettingsTermTab(t));
+    let parts = [tab(TermTab::Text, tr("텍스트")), tab(TermTab::Colors, tr("색")), tab(TermTab::Scrolling, tr("스크롤")), tab(TermTab::Compatibility, tr("호환성"))];
+    container(crate::controls::segmented(parts, false)).padding(Padding { top: 10.0, left: 18.0, ..Padding::ZERO }).into()
 }
 
 /// A page's form, scrolling inside the frame.
@@ -189,7 +153,7 @@ pub fn dialog<'a>(app: &'a CoShell, d: &'a SettingsDraft) -> El<'a> {
     side = side.push(
         row![
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(Message::SettingsClose)),
+            btn(tr("취소"), Btn::Plain, Some(Message::SettingsClose)),
             btn(tr("저장"), Btn::Primary, Some(Message::SettingsSave)),
         ]
         .spacing(8),
@@ -223,6 +187,82 @@ fn general(d: &SettingsDraft) -> El<'_> {
     .into()
 }
 
+/// Height of a line in the list of fonts, and how many show before it scrolls.
+pub(crate) const FONT_ROW_H: f32 = 30.0;
+const FONT_ROWS: usize = 6;
+
+/// A font in the list: what the setting holds (nothing: the bundled one), what it is called.
+pub(crate) struct Listed {
+    pub name: &'static str,
+    label: String,
+    face: fonts::Face,
+}
+
+/// The fixed-width fonts `query` finds, the bundled one first.
+pub(crate) fn fonts_listed(query: &str) -> Vec<Listed> {
+    let bundled = Listed { name: "", label: tf("{0} (기본)", &[&"Hack"]), face: fonts::Face::DEFAULT };
+    let installed = fonts::installed().iter().filter(|f| crate::hangul::matches(&[&f.names], query)).map(|f| Listed { name: &f.name, label: f.label.clone(), face: f.face });
+    crate::hangul::matches(&[&bundled.label], query).then_some(bundled).into_iter().chain(installed).collect()
+}
+
+/// The face the draft's font is drawn in, and its name; `None` for one that is not installed.
+fn chosen(name: &str) -> (Option<fonts::Face>, String) {
+    match fonts_listed("").into_iter().find(|f| f.name == name) {
+        Some(f) => (Some(f.face), f.label),
+        None => (None, tf("{0} (설치되지 않음)", &[&name])),
+    }
+}
+
+/// The font in use, written in itself. Pressing it opens the list under it.
+fn font_button(d: &SettingsDraft) -> El<'_> {
+    let (face, label) = chosen(&d.s.font_family);
+    let name = text(label).size(theme::FS_M).font(face.map_or(fonts::SANS, |f| f.at(Weight::Normal))).color(if face.is_some() { theme::text() } else { theme::warn() }).wrapping(text::Wrapping::None);
+    let face = row![container(name).width(Length::Fill).clip(true), crate::ui_sidebar::chevron(if d.fonts.is_some() { -1.0 } else { 1.0 }, theme::text_2())].spacing(8).align_y(Alignment::Center);
+    button(container(face).center_y(Length::Fill)).width(FIELD_W).height(CONTROL_H).padding([0, 11]).on_press(Message::SettingsFonts).style(crate::controls::btn_style(Btn::Plain, Size::L)).into()
+}
+
+/// The fonts to choose from, each written in itself: type to find one, ↑ and ↓ to try them.
+fn font_list(d: &SettingsDraft) -> El<'_> {
+    let Some(query) = &d.fonts else { return hint(tr("이 컴퓨터에 설치된 고정폭 글꼴에서 고릅니다.")) };
+    let shown = fonts_listed(query);
+    let rows: Vec<El<'_>> = shown
+        .into_iter()
+        .map(|f| {
+            let on = f.name == d.s.font_family;
+            let label = crate::controls::found(&f.label, query, theme::FS_M, f.face.at(Weight::Normal), if on { theme::text() } else { theme::slate_300() });
+            let mark: El<'_> = if on { crate::icons::tinted(&CHECK, 13.0, theme::text()) } else { Space::new().into() };
+            button(container(row![container(label).width(Length::Fill).clip(true), mark].spacing(8).align_y(Alignment::Center)).center_y(Length::Fill))
+                .width(Length::Fill)
+                .height(FONT_ROW_H)
+                .padding([0, 10])
+                .on_press(Message::SettingsFontFamily(f.name.to_string()))
+                .style(crate::ui::row_style(on, Size::S.radius()))
+                .into()
+        })
+        .collect();
+    let list: El<'_> = if rows.is_empty() {
+        container(muted(tf("‘{0}’ 글꼴이 없습니다", &[&query.trim()]))).center(Length::Fill).height(FONT_ROW_H * 2.0).into()
+    } else {
+        // Whole rows and a half: the cut one says there are more.
+        let h = if rows.len() > FONT_ROWS { FONT_ROW_H * (FONT_ROWS as f32 + 0.5) } else { FONT_ROW_H * rows.len() as f32 };
+        crate::ui::scroll(column(rows)).id(crate::app::FONT_LIST).height(h).into()
+    };
+    let search = crate::ui::search(tr("글꼴 이름 검색"), query, Some(crate::app::FONT_SEARCH_INPUT), Size::M, Message::SettingsFontQuery, Some(Message::SettingsFontDone), None);
+    crate::form::under(LABEL_W, crate::controls::menu_card(FIELD_W, [search, Space::new().height(4).into(), list]))
+}
+
+/// How the terminal will look: letters that are easily taken for each other, and Hangul.
+fn sample(s: &settings::Settings) -> El<'_> {
+    let face = chosen(&s.font_family).0.unwrap_or(fonts::Face::DEFAULT);
+    let line = |t: &'static str, w: Weight, c: iced::Color| text(t).size(s.font_size).font(face.at(w)).color(c).wrapping(text::Wrapping::None);
+    let words = column![
+        row![line("~/work ", Weight::Normal, theme::text_2()), line("ls -al {}[]() 0O 1lI", Weight::Bold, theme::text())],
+        line("drwxr-xr-x  8 deploy  256 로그 폴더", Weight::Normal, theme::slate_300()),
+    ]
+    .spacing(4);
+    container(words).padding([10, 12]).width(FIELD_W).clip(true).style(crate::controls::inset).into()
+}
+
 /// How terminals look and behave, by tab.
 fn terminal(d: &SettingsDraft) -> El<'_> {
     let s = &d.s;
@@ -233,22 +273,8 @@ fn terminal(d: &SettingsDraft) -> El<'_> {
                 (s.font_size > settings::FONT_SIZE_MIN).then_some(Message::SettingsFontSize(-1)),
                 (s.font_size < settings::FONT_SIZE_MAX).then_some(Message::SettingsFontSize(1)),
             );
-            let family = text_input(tr("시스템 고정폭 글꼴"), &s.font_family)
-                .on_input(Message::SettingsFontFamily)
-                .on_submit(Message::SettingsSave)
-                .size(theme::FS_M)
-                .padding([6, 10])
-                .width(FIELD_W)
-                .style(input_style);
             column![
-                group(
-                    tr("글씨 모양"),
-                    vec![
-                        field(tr("글꼴"), family),
-                        hint(tr("설치된 고정폭 글꼴 이름을 입력하세요 (예: JetBrains Mono). 없는 글꼴이면 기본 글꼴로 표시됩니다.")),
-                        field(tr("글꼴 크기"), size),
-                    ]
-                ),
+                group(tr("글씨 모양"), vec![field(tr("글꼴"), font_button(d)), font_list(d), field(tr("글꼴 크기"), size), crate::form::under(LABEL_W, sample(s))]),
                 group(tr("커서"), vec![field(tr("커서 모양"), dropdown(&CursorKind::ALL, s.cursor, CursorKind::label, Message::SettingsCursor))]),
             ]
             .spacing(24)

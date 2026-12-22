@@ -4,13 +4,13 @@ use crate::i18n::{tf, tr};
 use std::sync::atomic::Ordering;
 
 use coshell_ssh::ForwardSpec;
-use iced::widget::{Space, button, checkbox, column, container, row, text, text_input};
-use iced::{Alignment, Background, Border, Color, Length, Padding};
+use iced::widget::{Space, checkbox, column, container, row, text};
+use iced::{Alignment, Color, Length, Padding};
 
 use crate::app::{CoShell, Message, Tab, TunnelEntry, TunnelField, TunnelForm, TunnelState, form_spec};
 use crate::theme;
 use crate::icons::{COPY, EXTERNAL_LINK, PLAY, STOP, X};
-use crate::ui::{Btn, El, btn, btn_style, card_style, icon_btn, input_style, mono, muted};
+use crate::ui::{Btn, El, Size, btn, card_style, icon_btn, mono, muted};
 
 /// Ids of a tunnel row's stop / start buttons.
 pub const TUNNEL_STOP: &str = "tunnel-stop";
@@ -113,22 +113,22 @@ fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
     let mut actions = row![].spacing(4).align_y(Alignment::Center);
     match (&e.state, &e.spec, bound_port(e)) {
         (TunnelState::Running(_), ForwardSpec::Local { host_port, .. }, Some(b)) => {
-            actions = actions.push(icon_btn(&COPY, tr("복사"), Btn::Ghost, Some(Message::TunnelCopy(format!("localhost:{b}")))));
+            actions = actions.push(icon_btn(&COPY, tr("복사"), Btn::Ghost, Size::M, Some(Message::TunnelCopy(format!("localhost:{b}")))));
             if let Some(https) = web_port(*host_port) {
-                actions = actions.push(icon_btn(&EXTERNAL_LINK, tr("열기"), Btn::Ghost, Some(Message::TunnelOpen(b, https))));
+                actions = actions.push(icon_btn(&EXTERNAL_LINK, tr("열기"), Btn::Ghost, Size::M, Some(Message::TunnelOpen(b, https))));
             }
         }
         (TunnelState::Running(_), ForwardSpec::Dynamic { .. }, Some(b)) => {
-            actions = actions.push(icon_btn(&COPY, tr("복사"), Btn::Ghost, Some(Message::TunnelCopy(format!("socks5://localhost:{b}")))));
+            actions = actions.push(icon_btn(&COPY, tr("복사"), Btn::Ghost, Size::M, Some(Message::TunnelCopy(format!("socks5://localhost:{b}")))));
         }
         _ => {}
     }
     actions = match &e.state {
-        TunnelState::Running(_) | TunnelState::Starting => actions.push(container(icon_btn(&STOP, tr("중지"), Btn::Plain, Some(Message::TunnelStop(tab_id, id)))).id(TUNNEL_STOP)),
-        TunnelState::Stopped | TunnelState::Failed(_) => actions.push(container(icon_btn(&PLAY, tr("시작"), Btn::Plain, Some(Message::TunnelStart(tab_id, id)))).id(TUNNEL_START)),
+        TunnelState::Running(_) | TunnelState::Starting => actions.push(container(icon_btn(&STOP, tr("중지"), Btn::Plain, Size::M, Some(Message::TunnelStop(tab_id, id)))).id(TUNNEL_STOP)),
+        TunnelState::Stopped | TunnelState::Failed(_) => actions.push(container(icon_btn(&PLAY, tr("시작"), Btn::Plain, Size::M, Some(Message::TunnelStart(tab_id, id)))).id(TUNNEL_START)),
     };
     actions = actions.push(
-        button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::TunnelRemove(tab_id, id)),
+        icon_btn(&X, tr("삭제"), Btn::Ghost, Size::S, Some(Message::TunnelRemove(tab_id, id))),
     );
     // What kind it is in quiet words, the route in the terminal's face; only a warning is coloured.
     let mut head = row![text(kind).size(theme::FS_S).font(crate::ui::MEDIUM).color(theme::text_2())].spacing(8).align_y(Alignment::Center);
@@ -141,31 +141,10 @@ fn tunnel_row(tab_id: u64, e: &TunnelEntry) -> El<'_> {
     column![container(line).padding([8, 0]), crate::ui::rule(true)].into()
 }
 
-/// One of the three purposes, as a segment: the one chosen is filled. Not a tab with a line
-/// under it: in the server editor these sit inside a tab already.
-fn purpose(kind: char, current: char, title: &'static str) -> El<'static> {
-    let on = kind == current;
-    button(text(title).size(theme::FS_S).font(if on { crate::ui::SEMIBOLD } else { crate::ui::MEDIUM })).padding([4, 12]).on_press(Message::TunnelKind(kind)).style(move |_, status| {
-        let hover = matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed);
-        iced::widget::button::Style {
-            background: Some(Background::Color(if on { theme::selected() } else if hover { theme::hover() } else { Color::TRANSPARENT })),
-            text_color: if on || hover { theme::text() } else { theme::text_2() },
-            border: Border { color: if on { theme::line_2() } else { theme::line() }, width: 1.0, radius: crate::ui::R_PILL.into() },
-            ..Default::default()
-        }
-    })
-    .into()
-}
-
 fn port_input<'a>(label: &'a str, placeholder: &'a str, value: &'a str, f: TunnelField) -> El<'a> {
     column![
         text(label).size(theme::FS_S).color(theme::text_2()),
-        text_input(placeholder, value)
-            .on_input(move |v| Message::TunnelField(f, v))
-            .on_submit(Message::TunnelAdd)
-            .size(theme::FS_M)
-            .padding([5, 8])
-            .style(input_style),
+        crate::ui::field(placeholder, value).on_input(move |v| Message::TunnelField(f, v)).on_submit(Message::TunnelAdd),
     ]
     .spacing(4)
     .width(Length::Fill)
@@ -180,18 +159,7 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
         'R' => &LOCAL_PRESETS,
         _ => &[],
     };
-    let chips = presets.iter().map(|(name, port)| {
-        button(text(tr(name)).size(theme::FS_S).color(theme::text_2()))
-            .padding([2, 8])
-            .on_press(Message::TunnelPreset(*port))
-            .style(|_, status| iced::widget::button::Style {
-                background: Some(Background::Color(if matches!(status, iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed) { theme::wash(0.14) } else { theme::chip() })),
-                text_color: theme::text(),
-                border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-                ..Default::default()
-            })
-            .into()
-    });
+    let chips = presets.iter().map(|(name, port)| crate::controls::choice(tr(name), false, Message::TunnelPreset(*port)));
     let inputs: El<'_> = match f.kind {
         'L' => row![
             port_input(tr("서버 쪽 주소"), "localhost", &f.remote_host, TunnelField::RemoteHost),
@@ -224,7 +192,8 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
         'R' => tr("내 PC 서비스를 서버에 공개"),
         _ => tr("브라우저 트래픽을 서버로"),
     };
-    let tabs = row![purpose('L', f.kind, tr("서버 포트 열기")), purpose('R', f.kind, tr("내 PC 포트 공유")), purpose('D', f.kind, tr("SOCKS 프록시"))].spacing(6);
+    let purposes = [('L', tr("서버 포트 열기")), ('R', tr("내 PC 포트 공유")), ('D', tr("SOCKS 프록시"))];
+    let tabs = crate::controls::segmented(purposes.map(|(kind, name)| (name.to_string(), kind == f.kind, Message::TunnelKind(kind))), false);
     let mut col = column![tabs, muted(about)].spacing(8);
     if !presets.is_empty() {
         col = col.push(row(chips.collect::<Vec<El<'_>>>()).spacing(6).wrap());
@@ -260,7 +229,7 @@ pub fn popover(app: &CoShell) -> El<'_> {
             crate::icons::tinted(&crate::icons::TUNNEL, 15.0, theme::text_2()),
             text(tr("터널")).size(theme::FS_L).font(crate::ui::SEMIBOLD),
             Space::new().width(Length::Fill),
-            button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(4).style(btn_style(Btn::Ghost)).on_press(Message::TunnelPanel),
+            crate::ui::icon_btn(&X, tr("닫기"), Btn::Ghost, Size::S, Some(Message::TunnelPanel)),
         ]
         .spacing(8)
         .align_y(Alignment::Center),

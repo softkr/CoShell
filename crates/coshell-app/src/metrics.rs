@@ -2,7 +2,7 @@
 //! disk use, the OS name and the round-trip time. Read-only and out of band: SSH
 //! sessions use a separate exec channel, local shells run a few system tools.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How often this computer is asked for its figures (servers send theirs: see `watch`).
 pub const POLL_EVERY: Duration = Duration::from_secs(2);
@@ -17,8 +17,21 @@ pub struct Stats {
     /// Mount point the disk figure is for (`/var`, `/`).
     pub disk_mount: String,
     pub os: Option<String>,
-    /// Round trip of a no-op command (SSH only).
+    /// How long the server takes to answer (SSH only).
     pub latency_ms: Option<u64>,
+}
+
+/// A server is sent a reading a second: this long without one and it has stopped answering.
+pub const SILENCE: Duration = Duration::from_secs(6);
+
+impl Stats {
+    /// One step from the figures on screen towards the latest reading, so a bar or a ring moves
+    /// there instead of jumping: a third of what is left, a point at least.
+    pub fn step_to(&mut self, to: &Stats) {
+        for (v, to) in [(&mut self.cpu, to.cpu), (&mut self.mem, to.mem), (&mut self.disk, to.disk)] {
+            *v = if *v < to { *v + (to - *v).div_ceil(3) } else { *v - (*v - to).div_ceil(3) };
+        }
+    }
 }
 
 /// A reading a second, for as long as someone is listening (Linux): the OS name once, then
@@ -37,7 +50,7 @@ echo -- || exit; i=$((i+1)); sleep 1; done";
 /// What a watch says when it ends after having given readings (so it is worth starting again).
 pub const WATCH_ENDED: &str = "ended";
 /// The round trip is timed once in this many readings.
-const LATENCY_EVERY: u32 = 10;
+const LATENCY_EVERY: u32 = 2;
 /// A line of output longer than this is not ours: stop listening.
 const LINE_LIMIT: usize = 64 * 1024;
 
@@ -123,13 +136,10 @@ pub fn watch(conn: coshell_ssh::Connection) -> impl iced::futures::Stream<Item =
                 let reading = sampler.feed(&block);
                 block.clear();
                 let Some(mut s) = reading else { continue };
-                // Now and then, how long a round trip takes: opening a channel and running
-                // a command that does nothing are two of them.
-                if readings % LATENCY_EVERY == 0 {
-                    let start = Instant::now();
-                    if let Ok(Ok(_)) = tokio::time::timeout(POLL_TIMEOUT, conn.exec(":", 64)).await {
-                        latency = Some((start.elapsed().as_millis() / 2) as u64);
-                    }
+                if readings % LATENCY_EVERY == 0
+                    && let Ok(Some(took)) = tokio::time::timeout(POLL_TIMEOUT, conn.ping()).await
+                {
+                    latency = Some(took.as_millis() as u64);
                 }
                 readings = readings.wrapping_add(1);
                 s.latency_ms = latency;
@@ -283,6 +293,16 @@ MemTotal:       16000000 kB\nMemAvailable:    6000000 kB\n\
         assert_eq!((s.cpu, s.mem, s.disk), (100, 75, 40));
         assert_eq!(s.os.as_deref(), Some("Debian GNU/Linux 12"));
         assert!(linux_twice(|| "nothing".into(), Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn figures_move_to_the_latest_reading_and_stop_there() {
+        let to = Stats { cpu: 90, mem: 40, ..Default::default() };
+        let mut s = Stats { cpu: 30, mem: 41, ..Default::default() };
+        s.step_to(&to);
+        assert_eq!((s.cpu, s.mem), (50, 40));
+        (0..12).for_each(|_| s.step_to(&to));
+        assert_eq!(s, to);
     }
 
     #[test]

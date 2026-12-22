@@ -10,33 +10,38 @@ use iced::{Alignment, Background, Border, Color, Font, Length, Padding};
 
 use crate::app::{ASK_INPUT, CoShell, Message, RUN_INPUT, SEARCH_INPUT, Tab};
 use crate::blocks::{self, Block, Mark, Prompt, Screen, Source};
-use crate::fonts::MONO;
+use crate::fonts::{code_size as size, mono as face};
 use crate::selectable::Selectable;
-use crate::icons::{ARROW_UP, COPY, GIT_BRANCH, OS_LINUX, OS_MAC, OS_WINDOWS, RETURN, SEARCH, STOP, X};
+use crate::icons::{COPY, GIT_BRANCH, OS_LINUX, OS_MAC, OS_WINDOWS, RETURN, SEARCH, STOP, X};
 use crate::theme::{self, alpha};
 use coshell_term::alacritty_terminal::vte::ansi::Color as AnsiColor;
 use coshell_term::{Run, StyledLine};
-use crate::ui::{El, kbd, mono};
+use crate::ui::{Btn, El, Size, kbd, mono};
 
-const TEXT: f32 = theme::FS_M;
-/// The composer dock.
-const R_DOCK: f32 = crate::ui::R_CONTROL;
-/// Output line height (the design's `leading-6`).
-const OUTPUT_LINE_H: f32 = 24.0;
-const MONO_SEMIBOLD: Font = crate::fonts::weight(MONO, iced::font::Weight::Semibold);
-const MONO_MEDIUM: Font = crate::fonts::weight(MONO, iced::font::Weight::Medium);
-const MONO_BOLD: Font = crate::fonts::weight(MONO, iced::font::Weight::Bold);
+/// Output line height: 24 for the usual 13, in step with any other size.
+pub(crate) fn output_line_h() -> f32 {
+    (size() * 24.0 / 13.0).round()
+}
+fn semibold() -> Font {
+    crate::fonts::code(iced::font::Weight::Semibold)
+}
+fn medium() -> Font {
+    crate::fonts::code(iced::font::Weight::Medium)
+}
+fn bold() -> Font {
+    crate::fonts::code(iced::font::Weight::Bold)
+}
 
 /// Turns a program's colour code into the colour the terminal underneath would draw.
 type Paint<'p> = &'p dyn Fn(AnsiColor) -> Color;
 
 /// `user@host : cwd $` as the design draws it.
 fn prompt_parts<'a>(p: &Prompt) -> Vec<El<'a>> {
-    let mut parts: Vec<El<'a>> = vec![text(p.user_host.clone()).size(TEXT).font(MONO_SEMIBOLD).color(theme::ok()).into()];
+    let mut parts: Vec<El<'a>> = vec![text(p.user_host.clone()).size(size()).font(semibold()).color(theme::ok()).into()];
     if !p.sym.is_empty() {
-        parts.push(mono(":", TEXT, theme::text_3()));
-        parts.push(mono(if p.cwd.is_empty() { "~".to_string() } else { p.cwd.clone() }, TEXT, theme::info()));
-        parts.push(mono(p.sym.clone(), TEXT, theme::text_2()));
+        parts.push(mono(":", size(), theme::text_3()));
+        parts.push(mono(if p.cwd.is_empty() { "~".to_string() } else { p.cwd.clone() }, size(), theme::info()));
+        parts.push(mono(p.sym.clone(), size(), theme::text_2()));
     }
     parts
 }
@@ -95,9 +100,9 @@ fn prompt_segments<'a>(tab: &Tab, p: &Prompt) -> El<'a> {
         r = r.push(crate::ui::tip(crate::icons::tinted(icon, 13.0, theme::text_3()), name, iced::widget::tooltip::Position::Top));
     }
     let cwd = if p.cwd.is_empty() { "~".to_string() } else { p.cwd.clone() };
-    r = r.push(text(cwd).size(TEXT).font(MONO_SEMIBOLD).color(theme::accent_hi()).wrapping(text::Wrapping::None));
+    r = r.push(text(cwd).size(size()).font(semibold()).color(theme::accent_hi()).wrapping(text::Wrapping::None));
     if let Some(branch) = &tab.git.branch {
-        r = r.push(row![crate::icons::tinted(&GIT_BRANCH, 12.0, theme::text_3()), text(branch.clone()).size(TEXT).font(MONO).color(theme::text_2()).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center));
+        r = r.push(row![crate::icons::tinted(&GIT_BRANCH, 12.0, theme::text_3()), text(branch.clone()).size(size()).font(face()).color(theme::text_2()).wrapping(text::Wrapping::None)].spacing(4).align_y(Alignment::Center));
     }
     r.into()
 }
@@ -106,8 +111,8 @@ fn prompt_segments<'a>(tab: &Tab, p: &Prompt) -> El<'a> {
 fn output_text<'a>(lines: &[StyledLine], query: &str, paint: Paint<'_>) -> El<'a> {
     let end = lines.iter().rposition(|l| !l.text.trim().is_empty()).map_or(0, |i| i + 1);
     let rows: Vec<Vec<Span<'a, (), Font>>> = lines[..end].iter().map(|l| line_spans(l, query, paint)).collect();
-    let out = Selectable::new(rows, Message::AiCopy).font(MONO).size(TEXT).line_height(OUTPUT_LINE_H).selection(alpha(theme::accent(), 0.35));
-    container(out).padding(Padding::ZERO.left(4.0)).into()
+    let out = Selectable::new(rows, Message::AiCopy).font(face()).size(size()).line_height(output_line_h()).selection(alpha(theme::accent(), 0.35));
+    out.into()
 }
 
 /// One output line: the program's colours where it chose them, the app's marks on
@@ -133,29 +138,13 @@ fn line_spans<'a>(line: &StyledLine, query: &str, paint: Paint<'_>) -> Vec<Span<
 fn paint_span<'a>(sp: Span<'a, (), Font>, mark: Mark, run: Option<&Run>, paint: Paint<'_>) -> Span<'a, (), Font> {
     match (mark, run) {
         (Mark::Found, _) => sp.color(theme::amber_200()).background(alpha(theme::warn(), 0.3)),
-        (_, Some(r)) => sp.color(paint(r.fg)).font(if r.bold { MONO_BOLD } else { MONO }).background_maybe(r.bg.map(paint)).underline(r.underline),
+        (_, Some(r)) => sp.color(paint(r.fg)).font(if r.bold { bold() } else { face() }).background_maybe(r.bg.map(paint)).underline(r.underline),
         (Mark::Plain, None) => sp.color(alpha(theme::text(), 0.9)),
-        (Mark::High | Mark::Warn, None) => sp.color(theme::warn()).font(MONO_SEMIBOLD),
-        (Mark::Err, None) => sp.color(theme::err_tx()).font(MONO_SEMIBOLD),
-        (Mark::Ok, None) => sp.color(theme::ok()).font(MONO_MEDIUM),
+        (Mark::High | Mark::Warn, None) => sp.color(theme::warn()).font(semibold()),
+        (Mark::Err, None) => sp.color(theme::err_tx()).font(semibold()),
+        (Mark::Ok, None) => sp.color(theme::ok()).font(medium()),
         (Mark::Path, None) => sp.color(theme::info()),
     }
-}
-
-fn small_btn<'a>(content: impl Into<El<'a>>, msg: Message) -> El<'a> {
-    button(content)
-        .padding([3, 10])
-        .on_press(msg)
-        .style(|_, st| {
-            let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(Background::Color(if hover { theme::accent() } else { alpha(theme::accent(), 0.12) })),
-                text_color: if hover { theme::on_accent() } else { theme::accent_tx() },
-                border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-                ..Default::default()
-            }
-        })
-        .into()
 }
 
 /// Left edge of the stream, and the corner of the wash under a hovered entry.
@@ -179,69 +168,68 @@ fn block_row<'a>(tab: &Tab, i: usize, b: &Block, meta: Option<&blocks::Meta>, ho
     } else {
         theme::line_2()
     };
-    let mut head = row![].spacing(8).align_y(Alignment::Center);
+    // As tall with its hover actions as without, so nothing moves when they appear.
+    let mut head = row![].spacing(8).height(crate::ui_ai::RUN_HEAD_H).align_y(Alignment::Center);
     if by_ai {
-        head = head.push(text("AI").size(theme::FS_S).font(crate::ui::SEMIBOLD).color(theme::accent()));
-    }
-    if b.prompt.sym.is_empty() {
+        let (says, ink) = if running { (tr("실행 중…"), theme::info()) } else { (tr("실행 완료"), theme::text_2()) };
+        head = head.push(text(says).size(theme::FS_S).font(crate::ui::MEDIUM).color(ink));
+    } else if b.prompt.sym.is_empty() {
         // A prompt of the user's own making: shown as it is.
         for p in prompt_parts(&b.prompt) {
             head = head.push(p);
         }
     } else {
-        head = head.push(text(if b.prompt.cwd.is_empty() { "~".to_string() } else { b.prompt.cwd.clone() }).size(TEXT).font(MONO_MEDIUM).color(theme::accent_hi()).wrapping(text::Wrapping::None));
-        // The assistant's command sits under the head as IN: no prompt sign left on its own.
-        if !by_ai {
-            head = head.push(mono(b.prompt.sym.clone(), TEXT, theme::text_3()));
-        }
+        head = head.push(text(if b.prompt.cwd.is_empty() { "~".to_string() } else { b.prompt.cwd.clone() }).size(size()).font(medium()).color(theme::accent_hi()).wrapping(text::Wrapping::None));
+        head = head.push(mono(b.prompt.sym.clone(), size(), theme::text_3()));
     }
     // The assistant's command goes under the head as IN, what came back as OUT.
-    let cmd_text = || text(b.cmd.clone()).size(TEXT).font(MONO_SEMIBOLD).color(theme::slate_100());
+    let cmd_text = || text(b.cmd.clone()).size(size()).font(semibold()).color(theme::slate_100());
     head = head.push(if by_ai { El::from(Space::new().width(Length::Fill)) } else { container(cmd_text()).width(Length::Fill).into() });
     let mut right = row![].spacing(8).align_y(Alignment::Center);
     if let Some(m) = meta {
+        // The margin names the assistant: when its command ran goes with how long it took.
+        if by_ai {
+            right = right.push(mono(m.time.clone(), theme::FS_XS, theme::text_3()));
+        }
         match m.took {
             Some(d) => right = right.push(mono(format!("{}ms", d.as_millis()), theme::FS_XS, theme::text_3())),
-            None if running => right = right.push(text(tr("실행 중…")).size(theme::FS_S).color(theme::info())),
+            None if running && !by_ai => right = right.push(text(tr("실행 중…")).size(theme::FS_S).color(theme::info())),
             None => {}
         }
     }
-    // Hover actions keep their room so nothing moves when they appear.
     let output = b.output.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
     let actions: El<'a> = if hovered {
         row![
-            small_btn(text(tr("AI 분석")).size(theme::FS_XS), Message::BlockAsk(tab.id, b.cmd.clone(), output.clone())),
-            button(crate::icons::tinted(&COPY, 12.0, theme::text_2()))
-                .padding(5)
-                .on_press(Message::AiCopy(format!("{}\n{}", b.cmd, output)))
-                .style(|_, st| button::Style {
-                    background: Some(Background::Color(if matches!(st, button::Status::Hovered) { theme::wash(0.15) } else { theme::chip() })),
-                    border: Border { radius: crate::ui::R_PILL.into(), ..Default::default() },
-                    ..Default::default()
-                }),
+            crate::ui::labelled(None, tr("AI 분석"), Btn::Plain, Size::S, Some(Message::BlockAsk(tab.id, b.cmd.clone(), output.clone()))),
+            crate::ui::icon_btn(&COPY, tr("복사"), Btn::Plain, Size::S, Some(Message::AiCopy(format!("{}\n{}", b.cmd, output)))),
         ]
         .spacing(4)
         .align_y(Alignment::Center)
         .into()
     } else {
-        Space::new().width(94).height(22).into()
+        Space::new().into()
     };
     right = right.push(actions);
     head = head.push(right);
-    let mut col = column![head].spacing(6);
+    let mut col = column![head].spacing(if by_ai { 2 } else { 6 });
     let has_output = !b.output.iter().all(|l| l.text.trim().is_empty());
     if by_ai {
         // Each label sits on the first line of what it names; the command lines up with the output.
         let label = |s: &'static str, line: f32| container(mono(s, theme::FS_S, theme::text_3())).width(crate::ui::IO_LABEL_W).center_y(line);
-        col = col.push(row![label("IN", 18.0), container(cmd_text()).width(Length::Fill).padding(Padding::ZERO.left(4.0))]);
+        col = col.push(row![label("IN", output_line_h()), container(cmd_text().line_height(iced::Pixels(output_line_h()))).width(Length::Fill)]);
         if has_output {
-            col = col.push(row![label("OUT", OUTPUT_LINE_H), container(output_text(&b.output, query, paint)).width(Length::Fill)]);
+            col = col.push(row![label("OUT", output_line_h()), container(output_text(&b.output, query, paint)).width(Length::Fill)]);
         }
     } else if has_output {
         col = col.push(output_text(&b.output, query, paint));
     }
-    // The time sits on the command's line.
-    let when = container(mono(meta.map(|m| m.time.clone()).unwrap_or_default(), theme::FS_XS, theme::text_3())).center_y(22);
+    // In the margin, on the command's line: when it ran, or that the assistant ran it.
+    let when: El<'a> = if by_ai {
+        text("AI").size(theme::FS_XS).font(crate::ui::SEMIBOLD).color(theme::accent_hi()).into()
+    } else {
+        mono(meta.map(|m| m.time.clone()).unwrap_or_default(), theme::FS_XS, theme::text_3())
+    };
+    let when = container(when).center_y(crate::ui_ai::RUN_HEAD_H);
     let entry = container(crate::ui::gutter_row(when, spine, col)).padding(Padding { top: 6.0, right: 10.0, bottom: 6.0, left: 0.0 }).width(Length::Fill).style(move |_| container::Style {
         background: hovered.then_some(Background::Color(theme::wash(0.03))),
         border: Border { radius: R_ENTRY.into(), ..Default::default() },
@@ -257,15 +245,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
     let ai_mode = value.trim_start().starts_with('#');
     let mut r = row![].spacing(8).align_y(Alignment::Center);
     if running {
-        r = r.push(
-            container(row![crate::ui::dot(theme::info(), 6.0), text(tr("실행 중")).size(theme::FS_S).font(crate::ui::SEMIBOLD).color(theme::info())].spacing(6).align_y(Alignment::Center))
-                .padding([2, 8])
-                .style(|_| container::Style {
-                    background: Some(Background::Color(alpha(theme::info(), 0.12))),
-                    border: Border { color: alpha(theme::info(), 0.3), width: 1.0, radius: crate::ui::R_PILL.into() },
-                    ..Default::default()
-                }),
-        );
+        r = r.push(crate::ui::tag(tr("실행 중"), theme::info()));
     }
     let placeholder = if secret {
         tr("비밀번호 입력 후 Enter (화면에 표시되지 않음)")
@@ -282,7 +262,7 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
             .on_submit(Message::RunSubmit)
             .secure(secret && !ai_mode)
             .font(crate::ui::typed_font(value))
-            .size(TEXT)
+            .size(size())
             .padding(0)
             .width(Length::Fill)
             .style(move |t, st| text_input::Style {
@@ -292,29 +272,24 @@ fn run_row<'a>(app: &'a CoShell, tab: &Tab, running: bool, secret: bool) -> El<'
             }),
     );
     if !value.is_empty() {
-        r = r.push(text(tr("Enter 전송 · Esc 취소")).size(theme::FS_S).color(theme::text_3()));
+        r = r.push(keys([("Enter", tr("전송")), ("Esc", tr("취소"))]));
     }
     // One button, as in the question dock: with nothing typed it sends Ctrl+C to the program
     // (wherever the keyboard is); with a line typed it sends the line. Same square either way.
     // A command the assistant typed is stopped along with the assistant: the one stop there is.
     // One the user ran with ▶ only gets Ctrl+C, so what it printed is still read.
-    let square = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, ink: Color, fill: Color| {
-        button(container(crate::icons::tinted(icon, size, ink)).center(SEND_D)).padding(0).style(move |_, st| button::Style {
-            background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { alpha(fill, 0.8) } else { fill })),
-            border: Border { radius: RUN_ACTION_R.into(), ..Default::default() },
-            ..Default::default()
-        })
-    };
     let (act, says): (iced::widget::Button<'a, Message>, &str) = if value.is_empty() {
         let stop = if tab.chat.assistant_exec() { Message::AiStop(tab.id) } else { Message::Input(tab.id, b"\x03".to_vec()) };
-        (square(&STOP, 22.0, theme::on_accent(), theme::err()).on_press(stop), tr("중단 · Ctrl+C"))
+        // Red only when there is a program to stop: a shell still starting has none.
+        let kind = if running { Btn::Danger } else { Btn::Plain };
+        (dock_btn(&STOP, kind).on_press(stop), tr("중단 · Ctrl+C"))
     } else {
-        (square(&ARROW_UP, 14.0, theme::bg_0(), theme::slate_100()).on_press(Message::RunSubmit), tr("보내기"))
+        (dock_btn(&RETURN, Btn::Primary).on_press(Message::RunSubmit), tr("보내기"))
     };
     r = r.push(crate::ui::tip(container(act).id(iced::widget::Id::new(RUN_ACTION)), says, iced::widget::tooltip::Position::Top));
     let focused = app.run_input.as_ref().is_some_and(|(id, _)| *id == tab.id);
     container(r)
-        .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 14.0 })
+        .padding(DOCK_IN)
         .width(Length::Fill)
         .style(dock_box(tab, focused))
         .into()
@@ -335,11 +310,7 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     let mut r = row![].spacing(6).align_y(Alignment::Center);
     if ai_mode {
         r = r.push(
-            container(text(tr("AI 질문")).size(theme::FS_S).font(crate::ui::SEMIBOLD).color(theme::accent_tx())).padding([2, 8]).style(|_| container::Style {
-                background: Some(Background::Color(alpha(theme::accent(), 0.15))),
-                border: Border { color: alpha(theme::accent(), 0.3), width: 1.0, radius: crate::ui::R_PILL.into() },
-                ..Default::default()
-            }),
+            crate::ui::tag(tr("AI 질문"), theme::accent_tx()),
         );
     }
     if p.sym.is_empty() {
@@ -348,12 +319,12 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
             r = r.push(part);
         }
     } else {
-        r = r.push(prompt_segments(tab, p)).push(mono(p.sym.clone(), TEXT, theme::text_2()));
+        r = r.push(prompt_segments(tab, p)).push(mono(p.sym.clone(), size(), theme::text_2()));
     }
     // Blinking while the keyboard is the shell's; lit while typing, and steady otherwise.
     let lit = !app.terminal_active(tab) || caret_lit(app.typed_at.elapsed());
     let ink = if lit { theme::accent_tx() } else { Color::TRANSPARENT };
-    let caret = || -> El<'a> { container(Space::new()).width(2).height(16).style(crate::ui::fill(ink)).into() };
+    let caret = || -> El<'a> { container(Space::new()).width(2).height(size() + 3.0).style(crate::ui::fill(ink)).into() };
     let chars: Vec<char> = typed.chars().collect();
     let split = chars.len().saturating_sub(caret_tail);
     let before: String = chars[..split].iter().collect();
@@ -361,13 +332,13 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
     let ghost = blocks::ghost(typed, &tab.metas);
     let mut line = row![].align_y(Alignment::Center);
     if typed.is_empty() {
-        line = line.push(caret()).push(text(tr("명령어, 또는 #으로 AI에게 질문")).size(TEXT).color(theme::text_3()));
+        line = line.push(caret()).push(text(tr("명령어, 또는 #으로 AI에게 질문")).size(size()).color(theme::text_3()));
     } else {
         // No wrapping, so a trailing space keeps its width and moves the caret.
-        let typed_text = |s: String| -> El<'a> { text(s).size(TEXT).font(MONO).color(theme::slate_100()).wrapping(text::Wrapping::None).into() };
+        let typed_text = |s: String| -> El<'a> { text(s).size(size()).font(face()).color(theme::slate_100()).wrapping(text::Wrapping::None).into() };
         line = line.push(typed_text(before)).push(caret()).push(typed_text(after));
         if let Some(g) = &ghost {
-            line = line.push(mono(g.clone(), TEXT, theme::slate_600()));
+            line = line.push(mono(g.clone(), size(), theme::slate_600()));
         }
     }
     r = r.push(container(line).width(Length::Fill).clip(true));
@@ -375,11 +346,11 @@ fn prompt_row<'a>(app: &CoShell, tab: &Tab, p: &Prompt, typed: &str, caret_tail:
         r = r.push(kbd("Tab ⇥"));
     }
     // Return: Enter to the shell.
-    let send = send_button().on_press(Message::Input(tab.id, b"\r".to_vec()));
+    let send = dock_btn(&RETURN, Btn::Primary).on_press(Message::Input(tab.id, b"\r".to_vec()));
     r = r.push(send);
     let focused = app.terminal_active(tab);
     container(r)
-        .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 14.0 })
+        .padding(DOCK_IN)
         .width(Length::Fill)
         .style(dock_box(tab, focused))
         .into()
@@ -400,23 +371,36 @@ fn search_strip<'a>(query: &'a str, shown: usize, total: usize) -> El<'a> {
             .width(Length::Fill)
             .style(crate::ui::bare_input_style),
         mono(count, theme::FS_S, theme::text_2()),
-        button(crate::icons::tinted(&X, 14.0, theme::text_2())).padding(4).style(crate::ui::btn_style(crate::ui::Btn::Ghost)).on_press(Message::SearchClose),
+        crate::ui::icon_btn(&X, tr("닫기"), Btn::Ghost, Size::M, Some(Message::SearchClose)),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    column![container(strip).padding([8, 16]).width(Length::Fill).style(crate::ui::fill(theme::bg_1())), crate::ui::rule(true)].into()
+    column![container(strip).padding(Padding { top: 6.0, right: 8.0, bottom: 6.0, left: 16.0 }).width(Length::Fill).style(crate::ui::fill(theme::bg_1())), crate::ui::rule(true)].into()
 }
 
-/// The side of a dock's round buttons.
-const SEND_D: f32 = 28.0;
+/// What keys do here, each key drawn as one.
+fn keys<'a>(keys: [(&'static str, &'a str); 2]) -> El<'a> {
+    let one = |(k, does): (&'static str, &'a str)| El::from(row![kbd(k), text(does).size(theme::FS_S).color(theme::text_3())].spacing(5).align_y(Alignment::Center));
+    row(keys.map(one)).spacing(10).align_y(Alignment::Center).into()
+}
 
-/// Send, in either dock: the Return key's mark, dark on a flat disc of white. It is the
-/// brightest thing in the dock.
-fn send_button<'a>() -> iced::widget::Button<'a, Message> {
-    button(container(crate::icons::tinted(&RETURN, 14.0, theme::bg_0())).center(SEND_D)).padding(0).style(move |_, st| button::Style {
-        background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::slate_300() } else { theme::slate_100() })),
-        border: Border { radius: (SEND_D / 2.0).into(), ..Default::default() },
-        ..Default::default()
+/// Corner of a dock, and the room round its button: what is left of the corner is the button's own.
+const R_DOCK: f32 = 14.0;
+const DOCK_GAP: f32 = 6.0;
+const DOCK_IN: Padding = Padding { top: DOCK_GAP, right: DOCK_GAP, bottom: DOCK_GAP, left: 14.0 };
+const DOCK_BTN: f32 = 30.0;
+
+/// The one button at the end of a dock, the same shape in all three: send is the brightest
+/// thing in it, stop is red, and closing is quiet.
+fn dock_btn<'a>(icon: &std::sync::LazyLock<iced::widget::svg::Handle>, kind: Btn) -> iced::widget::Button<'a, Message> {
+    let ink = match kind {
+        Btn::Primary => theme::on_accent(),
+        Btn::Danger => Color::WHITE,
+        _ => theme::text(),
+    };
+    button(container(crate::icons::tinted(icon, 15.0, ink)).center(DOCK_BTN)).padding(0).style(move |t, st| {
+        let s = crate::controls::btn_style(kind, Size::L)(t, st);
+        button::Style { border: Border { radius: (R_DOCK - DOCK_GAP).into(), ..s.border }, ..s }
     })
 }
 
@@ -431,32 +415,29 @@ fn ask_row<'a>(tab: &'a Tab, q: &'a str) -> El<'a> {
         .id(ASK_INPUT)
         .on_input(|typed| Message::AskInput(format!("#{typed}")))
         .on_submit(Message::AskSubmit)
-        .size(TEXT)
+        .size(size())
         .padding(0)
         .width(Length::Fill)
         .style(|t, st| text_input::Style { value: theme::slate_100(), ..crate::ui::bare_input_style(t, st) });
-    let round = |bg: Background| button::Style { background: Some(bg), border: Border { radius: (SEND_D / 2.0).into(), ..Default::default() }, ..Default::default() };
-    let quiet = move |_: &iced::Theme, st: button::Status| round(Background::Color(theme::wash(if matches!(st, button::Status::Hovered | button::Status::Pressed) { 0.22 } else { 0.12 })));
-    let face = |icon: &std::sync::LazyLock<iced::widget::svg::Handle>, size: f32, colour: Color| button(container(crate::icons::tinted(icon, size, colour)).center(SEND_D)).padding(0);
     let (act, says): (iced::widget::Button<'a, Message>, &str) = if working {
-        (face(&STOP, 12.0, theme::text()).on_press(Message::AiStop(tab.id)).style(quiet), tr("중지"))
+        (dock_btn(&STOP, Btn::Plain).on_press(Message::AiStop(tab.id)), tr("중지"))
     } else if typed.trim().is_empty() {
-        (face(&X, 12.0, theme::text_2()).on_press(Message::AskCancel).style(quiet), tr("대화 닫기"))
+        (dock_btn(&X, Btn::Plain).on_press(Message::AskCancel), tr("대화 닫기"))
     } else {
-        (send_button().on_press(Message::AskSubmit), tr("보내기"))
+        (dock_btn(&RETURN, Btn::Primary).on_press(Message::AskSubmit), tr("보내기"))
     };
     let action = crate::ui::tip(container(act).id(iced::widget::Id::new(ASK_ACTION)), says, iced::widget::tooltip::Position::Top);
     let r = row![
-        text("#").size(TEXT).font(MONO_SEMIBOLD).color(theme::accent_tx()),
+        text("#").size(size()).font(semibold()).color(theme::accent_tx()),
         field,
-        text(tr("Enter 질문 · Esc 닫기")).size(theme::FS_S).color(theme::text_3()),
+        keys([("Enter", tr("질문")), ("Esc", tr("닫기"))]),
         action,
     ]
     .spacing(8)
     .align_y(Alignment::Center);
     // The same size as the prompt's dock, so nothing moves when `#` is pressed.
     container(r)
-        .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 14.0 })
+        .padding(DOCK_IN)
         .width(Length::Fill)
         .style(dock_box(tab, true))
         .into()
@@ -481,8 +462,6 @@ fn dock_box(tab: &Tab, focused: bool) -> impl Fn(&iced::Theme) -> container::Sty
 /// Under each dock: enough to lift it off the stream, not a glow.
 const DOCK_SHADOW: iced::Shadow = iced::Shadow { color: theme::alpha(Color::BLACK, 0.28), offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 };
 
-/// The corner of the program dock's button.
-const RUN_ACTION_R: f32 = 10.0;
 /// The program dock's one button (interrupt or send), found on screen by tests.
 pub const RUN_ACTION: &str = "run-action";
 
@@ -515,7 +494,7 @@ pub fn talk_only<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
     let body = crate::ui::scroll(container(col).padding(Padding { top: 24.0, right: 28.0, bottom: 0.0, left: STREAM_PAD_L }).width(Length::Fill)).anchor_bottom().height(Length::Fill).width(Length::Fill);
     let body = iced::widget::stack![margin_line(), body];
     let dock = container(ask_dock(app, tab, q)).padding(DOCK_PAD).id(iced::widget::Id::new(DOCK));
-    Some(iced::widget::opaque(container(column![body].extend(ai_strip(app, tab, true)).push(dock)).width(Length::Fill).height(Length::Fill).style(crate::ui::fill(theme::bg_0()))))
+    Some(iced::widget::opaque(container(column![body].extend(ai_strip(app, tab, true)).push(dock)).width(Length::Fill).height(Length::Fill).style(crate::ui::sheet_fill)))
 }
 
 /// The stop button on the strip over the dock, found on screen by tests.
@@ -540,12 +519,12 @@ pub fn ai_strip<'a>(app: &CoShell, tab: &Tab, docked: bool) -> Option<El<'a>> {
     }
     let mut r = row![Space::new().width(Length::Fill)].spacing(8).align_y(Alignment::Center);
     if full {
-        let chip = button(text(tr("완전 허용")).size(theme::FS_S).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiMode(tab.id, crate::assist::Agent::Auto)).style(crate::ui::tint_style(theme::warn(), true));
+        let chip = crate::ui::tint_btn(text(tr("완전 허용")).size(theme::FS_S).font(crate::ui::MEDIUM), theme::warn(), Size::S.height(), Message::AiMode(tab.id, crate::assist::Agent::Auto));
         let chip = container(chip).id(iced::widget::Id::new("full-allow-warning"));
         r = r.push(crate::ui::tip(chip, tr("AI가 변경·삭제 명령까지 스스로 실행합니다 · 눌러서 끄기"), iced::widget::tooltip::Position::Top));
     }
     if let Some(doing) = working {
-        let stop = button(text(tr("중지")).size(theme::FS_S).font(crate::ui::MEDIUM)).padding([3, 10]).on_press(Message::AiStop(tab.id)).style(crate::ui::tint_style(theme::err_tx(), true));
+        let stop = crate::ui::tint_btn(text(tr("중지")).size(theme::FS_S).font(crate::ui::MEDIUM), theme::err_tx(), Size::S.height(), Message::AiStop(tab.id));
         // With a search on, the stream shows only what matches: the words are needed here.
         if !docked || app.search.as_ref().is_some_and(|s| !s.query.trim().is_empty()) {
             r = r.push(doing);
@@ -666,7 +645,7 @@ pub fn view<'a>(app: &'a CoShell, tab: &'a Tab, screen: Screen) -> El<'a> {
         layers = layers.push(d);
     }
     // A solid ground: the terminal itself is underneath and must not show.
-    container(layers).width(Length::Fill).height(Length::Fill).style(|_| container::Style { text_color: Some(theme::text()), background: Some(Background::Color(theme::bg_0())), ..Default::default() }).into()
+    container(layers).width(Length::Fill).height(Length::Fill).style(|t| container::Style { text_color: Some(theme::text()), ..crate::ui::sheet_fill(t) }).into()
 }
 
 #[cfg(test)]
@@ -690,15 +669,15 @@ mod tests {
         let line = StyledLine { text: text.into(), runs: vec![Run { start: 0, end: 9, fg: blue, bg: None, bold: true, underline: false }] };
         let p = pieces(&line, "");
         assert_eq!(p.iter().map(|(t, ..)| t.as_str()).collect::<String>(), text, "no text lost or repeated");
-        assert_eq!(p[0], ("/var/logs".into(), Some(Color::from_rgb8(0, 0, 255)), Some(MONO_BOLD)), "the program's colour, not the path mark");
-        assert!(p.contains(&("error".into(), Some(theme::err_tx()), Some(MONO_SEMIBOLD))), "{p:?}");
+        assert_eq!(p[0], ("/var/logs".into(), Some(Color::from_rgb8(0, 0, 255)), Some(bold())), "the program's colour, not the path mark");
+        assert!(p.contains(&("error".into(), Some(theme::err_tx()), Some(semibold()))), "{p:?}");
 
         // A search match is shown over a coloured run, and the run's remaining parts keep their colour.
         let p = pieces(&line, "LOG");
-        assert_eq!(p[0], ("/var/".into(), Some(Color::from_rgb8(0, 0, 255)), Some(MONO_BOLD)));
+        assert_eq!(p[0], ("/var/".into(), Some(Color::from_rgb8(0, 0, 255)), Some(bold())));
         assert_eq!(p[1].0, "log");
         assert_eq!(p[1].1, Some(theme::amber_200()));
-        assert_eq!(p[2], ("s".into(), Some(Color::from_rgb8(0, 0, 255)), Some(MONO_BOLD)));
+        assert_eq!(p[2], ("s".into(), Some(Color::from_rgb8(0, 0, 255)), Some(bold())));
     }
 }
 

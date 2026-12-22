@@ -473,7 +473,7 @@ fn servers_added_with_groups_and_jump() {
 
     // The jump resolves to a two-hop chain.
     let mut ui = simulator(ui::view(&app));
-    ui.find("via jumphost 서버").expect("jump shown on the card");
+    ui.find("jumphost 서버 경유").expect("jump shown on the card");
     drop(ui);
     let _ = app.update(Message::HostView);
     assert!(app.host_view);
@@ -550,16 +550,9 @@ fn server_page_groups_cards_and_actions() {
     let mut app = app_with("Host legacy\n HostName 192.0.2.5\n User admin\n", store, None, ai_with("ollama", &[]));
     // No tabs → the server page is the start screen.
     let mut ui = simulator(ui::view(&app));
-    for t in ["Devora", "Softkr", "~/.ssh/config", "라즈베리파이", "ssh ubuntu@198.51.100.10:3022", "ssh ubuntu@203.0.113.25", "ssh admin@192.0.2.5"] {
+    for t in ["Devora", "Softkr", "~/.ssh/config", "라즈베리파이", "ubuntu@198.51.100.10:3022", "ubuntu@203.0.113.25", "admin@192.0.2.5"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
-    let address_x = |ui: &mut iced_test::Simulator<'_, Message>, address: &'static str| {
-        ui.find(address).unwrap().bounds().x
-    };
-    // Different name lengths, groups and missing environment tags keep the same address axis.
-    let x = address_x(&mut ui, "ssh ubuntu@198.51.100.10:3022");
-    assert_eq!(x, address_x(&mut ui, "ssh ubuntu@203.0.113.25"));
-    assert_eq!(x, address_x(&mut ui, "ssh admin@192.0.2.5"));
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
         let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("servers"));
     }
@@ -571,11 +564,121 @@ fn server_page_groups_cards_and_actions() {
     let msgs: Vec<Message> = ui.into_messages().collect();
     assert!(msgs.iter().any(|m| matches!(m, Message::HostConnect(a) if a == "mac")), "{msgs:?}");
 
-    // Filter narrows the board.
+    // Settings › Servers: different name lengths, groups and missing environment tags keep the
+    // same address axis.
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::SettingsTab(crate::app::SettingsTab::Servers));
+    let mut ui = simulator(ui::view(&app));
+    let mut x = |address: &'static str| ui.find(address).unwrap().bounds().x;
+    let first = x("ssh ubuntu@198.51.100.10:3022");
+    assert_eq!((first, first), (x("ssh ubuntu@203.0.113.25"), x("ssh admin@192.0.2.5")));
+    drop(ui);
+    let _ = app.update(Message::SettingsClose);
+
+    // A group's name narrows the board; so do initials.
     let _ = app.update(Message::HostFilter("softkr".into()));
     let mut ui = simulator(ui::view(&app));
-    ui.find("Server").expect("filtered card");
+    ui.find("4개 중 1개").expect("how many of how many");
     assert!(ui.find("라즈베리파이").is_err());
+    drop(ui);
+    assert_eq!(app.picked_host().as_deref(), Some("srv"));
+    let _ = app.update(Message::HostFilter("ㄹㅈㅂ".into()));
+    assert_eq!(app.picked_host().as_deref(), Some("pi"));
+
+    // ↓ moves on to the next one found and stops at the last; what is typed next starts over.
+    use crate::app::Shortcut;
+    let _ = app.update(Message::HostFilter("ubuntu".into()));
+    let _ = app.update(Message::Shortcut(Shortcut::Down));
+    assert_eq!(app.picked_host().as_deref(), Some("mac"));
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        app.settings.sidebar_open = true;
+        let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("servers-search"));
+    }
+    (0..5).for_each(|_| drop(app.update(Message::Shortcut(Shortcut::Down))));
+    assert_eq!(app.picked_host().as_deref(), Some("srv"));
+    let _ = app.update(Message::HostFilter("ubuntu 40".into()));
+    assert_eq!(app.picked_host().as_deref(), Some("mac"));
+
+    // Nothing found says so, and Esc empties the field before anything else.
+    let _ = app.update(Message::HostFilter("없는서버".into()));
+    simulator(ui::view(&app)).find("‘없는서버’ 검색 결과가 없습니다").expect("what was looked for");
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("servers-none"));
+    }
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert!(app.host_filter.is_empty());
+
+    // Enter opens the one picked, and the search is over.
+    let _ = app.update(Message::HostFilter("mac".into()));
+    let _ = app.update(Message::HostPick);
+    assert!(app.notice.is_some_and(|n| n.contains("known_hosts")), "off to connect (and a test has no known_hosts)");
+    assert!(app.host_filter.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_terminals_font_is_picked_from_the_installed_ones() {
+    use crate::app::{SettingsTab, Shortcut};
+    let mut app = app();
+    let id = block_tab(&mut app, b"me@host:~ $ ls\r\nalpha.txt\r\nme@host:~ $ ");
+    let line = |app: &CoShell| simulator(ui::view(app)).find("alpha.txt").unwrap().bounds().height;
+    let before = line(&app);
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::SettingsTab(SettingsTab::Terminal));
+    let font = |app: &CoShell| app.settings_draft.as_ref().unwrap().s.font_family.clone();
+    simulator(ui::view(&app)).find("Hack (기본)").expect("the bundled one to begin with");
+    let _ = app.update(Message::SettingsFonts);
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.find("SF Mono").expect("a system font, by the name people know");
+        if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+            let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("font-list"));
+        }
+    }
+    // Typing finds one, Enter takes it, and Esc closes only the list.
+    let _ = app.update(Message::SettingsFontQuery("menl".into()));
+    let _ = app.update(Message::SettingsFontDone);
+    assert_eq!(font(&app), "Menlo");
+    let _ = app.update(Message::SettingsFonts);
+    let _ = app.update(Message::Shortcut(Shortcut::Down));
+    assert_eq!(font(&app), "Monaco", "the arrows walk the list");
+    let _ = app.update(Message::Shortcut(Shortcut::Escape));
+    assert!(app.settings_draft.as_ref().is_some_and(|d| d.fonts.is_none()));
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("font-chosen"));
+    }
+    let _ = app.update(Message::SettingsSave);
+    assert_eq!(app.settings.font_family, "Monaco");
+    assert_eq!(crate::fonts::mono().family, iced::font::Family::Name("Monaco"));
+    // The size is the block view's too, not only the raw terminal's.
+    (0..5).for_each(|_| drop(app.update(Message::Shortcut(Shortcut::Zoom(1)))));
+    assert!(line(&app) > before, "⌘+ makes the output larger");
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("font-in-blocks"));
+    }
+    let _ = id;
+}
+
+#[test]
+fn the_status_bar_says_what_the_session_is_doing_now() {
+    let mut app = app();
+    let id = quiet_tab(&mut app);
+    let _ = app.update(Message::Stats(id, Ok(crate::metrics::Stats { cpu: 10, ..Default::default() })));
+    let _ = app.update(Message::Stats(id, Ok(crate::metrics::Stats { cpu: 90, ..Default::default() })));
+    assert_eq!(app.tabs[0].stats.as_ref().unwrap().cpu, 37, "on its way there");
+    (0..15).for_each(|_| drop(app.update(Message::StatsStep)));
+    assert_eq!(app.tabs[0].stats.as_ref().unwrap().cpu, 90);
+    // A command under way: for how long.
+    let ago = |s| std::time::Instant::now().checked_sub(std::time::Duration::from_secs(s)).unwrap();
+    tab_mut(&mut app, id).push_meta("make", crate::blocks::Source::User);
+    tab_mut(&mut app, id).metas[0].started = ago(75);
+    simulator(ui::view(&app)).find("실행 중 1:15").expect("how long it has run");
+    // A server that stopped sending readings is not called connected.
+    app.mark_remote(id);
+    let tab = tab_mut(&mut app, id);
+    tab.watch = Some(iced::Task::<()>::none().abortable().1);
+    tab.reading.as_mut().unwrap().1 = ago(9);
+    simulator(ui::view(&app)).find("9초째 응답 없음").expect("silent for that long");
 }
 
 #[test]
@@ -926,7 +1029,7 @@ fn password_prompt(app: &mut CoShell, id: crate::app::TabId, password: bool) -> 
         label: "u@web".into(),
         name: String::new(),
         instructions: String::new(),
-        prompts: vec![coshell_ssh::InteractivePrompt { text: "u@web 비밀번호".into(), echo: false }],
+        prompts: vec![coshell_ssh::InteractivePrompt { text: "비밀번호".into(), echo: false }],
         password,
     };
     let _ = app.update(Message::Conn(id, crate::conn::ConnEvent::Interactive(query, crate::conn::Once::new(tx))));
@@ -1314,8 +1417,8 @@ fn mouse(e: iced::mouse::Event) -> iced::Event {
 
 /// A point inside the terminal grid on every platform's chrome layout.
 const IN_TERMINAL_Y: f32 = 200.0;
-/// Left edge of the terminal: right of the dock, the side panel and its divider.
-const TERM_LEFT: f32 = crate::ui_sidebar::DOCK_W + crate::settings::SIDEBAR_W_DEFAULT + 4.0;
+/// Left edge of the terminal: right of the side panel and its divider.
+const TERM_LEFT: f32 = crate::settings::SIDEBAR_W_DEFAULT + 4.0;
 
 #[test]
 fn dragging_selects_text_and_typing_clears_it() {
@@ -1452,8 +1555,7 @@ fn sidebar_width_follows_its_divider_within_limits() {
     let mut app = app();
     let _ = app.update(Message::WindowResized(iced::Size::new(1400.0, 800.0)));
     let _ = app.update(Message::DividerDragStart);
-    // The panel starts where the dock ends.
-    let _ = app.update(Message::DividerDragTo(crate::ui_sidebar::DOCK_W + 300.0));
+    let _ = app.update(Message::DividerDragTo(300.0));
     assert_eq!(app.settings.sidebar_width, 300.0);
     let _ = app.update(Message::DividerDragTo(10.0));
     assert_eq!(app.settings.sidebar_width, SIDEBAR_W_MIN);
@@ -1505,7 +1607,7 @@ fn sidebar_lists_servers_and_commands_type_into_the_terminal() {
 fn production_lock_controls_the_second_click_for_changes() {
     let mut app = app();
     let id = app.open_local();
-    simulator(ui::view(&app)).find("운영 안전 잠금 ON").expect_err("no lock outside production");
+    simulator(ui::view(&app)).find("운영 안전 잠금 켜짐").expect_err("no lock outside production");
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().env = Env::Prod;
     let cmd = "sudo systemctl restart nginx".to_string();
     app.tabs.iter_mut().find(|t| t.id == id).unwrap().chat.turns.push(turn(Role::Assistant, "m"));
@@ -1514,7 +1616,7 @@ fn production_lock_controls_the_second_click_for_changes() {
     let _ = app.update(Message::AiRunCancel(id));
     assert!(app.tabs.iter().find(|t| t.id == id).unwrap().chat.run_confirm.is_none());
 
-    simulator(ui::view(&app)).find("운영 안전 잠금 ON").expect("lock shows on a production tab");
+    simulator(ui::view(&app)).find("운영 안전 잠금 켜짐").expect("lock shows on a production tab");
     let _ = app.update(Message::ProdGuard);
     assert!(!app.prod_guard);
     let _ = app.update(Message::AiRun(id, 0, cmd.clone()));
@@ -2458,7 +2560,7 @@ fn design_sample_screen() {
     // are on the tab and the server's row in the sidebar, so the status bar repeats neither.
     assert!(ui.find("지연시간").is_err());
     assert!(ui.find("ops@app-01 (192.168.10.42)").is_err());
-    for t in ["df -h /var", "06:34:12", "SSH 연결됨", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 ON"] {
+    for t in ["df -h /var", "06:34:12", "SSH 연결됨", "22ms", "Ubuntu 22.04 LTS", "운영 안전 잠금 켜짐"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
@@ -2480,9 +2582,9 @@ fn layout_buttons_hide_and_show_panels() {
     // The status bar has no header button but still toggles from ⌘J and the menu.
     let _ = app.update(Message::StatusBarToggle);
     assert!(!app.settings.statusbar_open);
-    simulator(ui::view(&app)).find("UTF-8").expect_err("status bar hidden");
+    simulator(ui::view(&app)).find("로컬 셸").expect_err("status bar hidden");
     let _ = app.update(Message::StatusBarToggle);
-    simulator(ui::view(&app)).find("UTF-8").expect("status bar back");
+    simulator(ui::view(&app)).find("로컬 셸").expect("status bar back");
 }
 
 #[test]
@@ -2498,7 +2600,7 @@ fn hash_at_an_empty_prompt_asks_in_an_app_field() {
     let _ = app.update(Message::Input(id, b"#".to_vec()));
     assert_eq!(app.ask, Some((id, "#".to_string())), "# opens the question field instead of reaching the shell");
     let _ = app.update(Message::AskInput("#디스크 사용량".into()));
-    simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("question hint shows");
+    simulator(ui::view(&app)).find("질문").expect("question hint shows");
     // Sent: the answer comes on the sheet over the terminal, and the field stays open for the next question.
     let _ = app.update(Message::AskSubmit);
     assert_eq!(app.ask, Some((id, "#".to_string())), "still in question mode, the field cleared");
@@ -2506,7 +2608,7 @@ fn hash_at_an_empty_prompt_asks_in_an_app_field() {
     assert!(chat.turns.iter().any(|t| t.text == "디스크 사용량") || chat.error.is_some(), "the question reached the chat");
     {
         let mut ui = simulator(ui::view(&app));
-        ui.find("Enter 질문 · Esc 닫기").expect("the dock is still the chat's input");
+        ui.find("질문").expect("the dock is still the chat's input");
         if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
             let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("chat-sheet"));
         }
@@ -2786,21 +2888,26 @@ fn prompt_dock_shows_system_folder_and_branch() {
 }
 
 #[test]
-fn dock_opens_panels_and_closes_the_one_showing() {
-    use crate::app::SidebarTab;
+fn the_side_panel_names_where_to_go() {
     let mut app = app();
     let id = app.open_local();
-    assert!(app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Servers);
-    // The button of the panel showing: the side panel closes; again, and it is back.
-    let _ = app.update(Message::DockTab(SidebarTab::Servers));
-    assert!(!app.settings.sidebar_open);
-    let _ = app.update(Message::DockTab(SidebarTab::Servers));
-    assert!(app.settings.sidebar_open && app.sidebar_tab == SidebarTab::Servers);
-    // The conversation has a button there too.
-    let _ = app.update(Message::AskToggle);
+    // The conversation, from the panel; then the server page; then the keys.
+    let press = |app: &mut CoShell, name: &'static str| {
+        let mut ui = simulator(ui::view(app));
+        ui.click(name).unwrap_or_else(|_| panic!("{name} in the side panel"));
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for m in msgs {
+            let _ = app.update(m);
+        }
+    };
+    press(&mut app, "AI 대화");
     assert_eq!(app.ask, Some((id, "#".to_string())));
-    // (The app knows its window's size from the window; here it is told the simulator's.)
-    let _ = app.update(Message::WindowResized(iced::Size::new(1024.0, 768.0)));
+    press(&mut app, "SSH 키");
+    assert_eq!(app.settings_draft.as_ref().map(|d| d.tab), Some(crate::app::SettingsTab::Keys));
+    let _ = app.update(Message::SettingsClose);
+    // Tunnels belong to a server: with a local shell in front there is nothing to press.
+    press(&mut app, "터널");
+    assert!(!app.tunnel_panel);
 }
 
 #[test]
@@ -2915,7 +3022,7 @@ fn connecting_closing_and_failing_screens_say_where_and_what() {
         ui
     }
     let mut ui = snap(&app, "connecting");
-    for t in ["라즈베리파이에 연결 중", "운영", "hwr@raspberrypi", "경유 서버 1곳을 거쳐 연결합니다", "완료 · 42ms", "연결 중…", "취소"] {
+    for t in ["라즈베리파이에 연결 중", "운영", "hwr@raspberrypi", "경유 서버 1곳을 거쳐 연결합니다", "완료 42ms", "연결 중…", "취소"] {
         ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
     }
     drop(ui);
@@ -3019,7 +3126,14 @@ fn an_ai_command_shows_once_as_a_block_with_in_and_out() {
     ui.find("홈 폴더부터 볼게요.").expect("what it said");
     ui.find("IN").expect("the command it typed");
     ui.find("OUT").expect("what came back");
-    assert!(ui.find("실행 완료").is_err(), "the terminal's block is the only place the run shows");
+    let runs = std::sync::atomic::AtomicUsize::new(0);
+    let _ = ui.find(|c: iced_test::selector::Candidate<'_>| -> Option<()> {
+        if matches!(c, iced_test::selector::Candidate::Text { content: "실행 완료", .. }) {
+            runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        None
+    });
+    assert_eq!(runs.into_inner(), 1, "the terminal's block is the only place the run shows");
 }
 
 #[test]
@@ -3070,7 +3184,7 @@ fn without_block_view_the_talk_covers_the_terminal_only_while_asking() {
     app.ask = Some((id, "#".into()));
     let mut ui = simulator(ui::view(&app));
     ui.find("하나 있어요.").expect("the conversation alone, while asking");
-    ui.find("Enter 질문 · Esc 닫기").expect("with its dock");
+    ui.find("질문").expect("with its dock");
 }
 
 #[test]
@@ -3081,10 +3195,10 @@ fn closing_the_question_dock_keeps_the_talk_and_takes_its_tools_away() {
     tab.chat.turns.push(turn(Role::User, "q"));
     tab.chat.turns.push(turn(Role::Assistant, "하나 있어요."));
     let _ = app.update(Message::AskToggle);
-    simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("the question dock");
+    simulator(ui::view(&app)).find("질문").expect("the question dock");
     let _ = app.update(Message::AskCancel);
     let mut ui = simulator(ui::view(&app));
-    assert!(ui.find("Enter 질문 · Esc 닫기").is_err(), "back to the shell's dock");
+    assert!(ui.find("질문").is_err(), "back to the shell's dock");
     ui.find("하나 있어요.").expect("the talk is part of the stream");
     drop(ui);
     // The tab closes with its conversation open: nothing is left to draw, and nothing breaks.
@@ -3194,15 +3308,15 @@ fn the_dock_takes_program_input_while_an_ai_command_runs() {
     app.settings.ai_auto = true;
     let (id, _) = recording_tab(&mut app);
     let _ = app.update(Message::AskToggle);
-    simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("asking");
+    simulator(ui::view(&app)).find("질문").expect("asking");
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
     {
         let mut ui = simulator(ui::view(&app));
-        assert!(ui.find("Enter 질문 · Esc 닫기").is_err(), "the dock belongs to the running program");
+        assert!(ui.find("질문").is_err(), "the dock belongs to the running program");
         ui.find(iced::widget::Id::new(crate::ui_term::RUN_ACTION)).expect("the program's dock: a password or [Y/n] can be answered");
     }
     let _ = app.update(Message::AiStop(id));
-    simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("asking again once it is over");
+    simulator(ui::view(&app)).find("질문").expect("asking again once it is over");
 }
 
 use crate::assist::Agent;
@@ -3452,7 +3566,7 @@ fn a_question_being_typed_keeps_the_dock_when_a_command_starts() {
     let focus = app.term_focus;
     reply(&mut app, id, "목록 보여줘", "```bash\nls -al\n```\n");
     assert!(chat_of(&app, id).running_exec());
-    simulator(ui::view(&app)).find("Enter 질문 · Esc 닫기").expect("still the question dock: the rest of the sentence is not for the shell");
+    simulator(ui::view(&app)).find("질문").expect("still the question dock: the rest of the sentence is not for the shell");
     assert_eq!(app.term_focus, focus, "the keyboard stays where it was");
 }
 
@@ -3652,41 +3766,24 @@ fn live_ssh(app: &mut CoShell, name: &str, os: &str) -> crate::app::TabId {
 }
 
 #[test]
-fn each_connected_server_has_a_dock_button_that_opens_its_files() {
+fn the_side_panel_turns_between_the_servers_and_the_files_of_the_one_in_front() {
     use crate::app::SidebarTab;
     let mut app = app();
-    let local = app.open_local();
-    let pending = app.open_fake_ssh("db-01", &["ops@db-01"], &[]);
+    let _local = app.open_local();
+    assert!(simulator(ui::view(&app)).find("파일").is_err(), "a local shell has no files to browse");
     let web = live_ssh(&mut app, "web-01", "Ubuntu 22.04 LTS");
-    let api = live_ssh(&mut app, "api-01", "Ubuntu 24.04 LTS");
-    let button = |id| iced::widget::Id::from(crate::ui_sidebar::dock_server_id(id));
-    {
-        let mut ui = simulator(ui::view(&app));
-        ui.find(button(web)).expect("connected: a button");
-        ui.find(button(api)).expect("each connected server");
-        assert!(ui.find(button(pending)).is_err(), "not while connecting");
-        assert!(ui.find(button(local)).is_err(), "a local shell has no files to browse");
-    }
-    // Pressed: that server in front, its files in the side panel.
-    let _ = app.update(Message::Activate(local));
-    app.settings.sidebar_open = false;
+    let _ = app.update(Message::Activate(web));
     let mut ui = simulator(ui::view(&app));
-    ui.click(button(web)).expect("pressed");
-    for m in ui.into_messages() {
+    ui.click("파일").expect("a server in front: its files are one press away");
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    for m in msgs {
         let _ = app.update(m);
     }
-    assert_eq!((app.active, app.settings.sidebar_open, app.sidebar_tab), (Some(web), true, SidebarTab::Files));
+    assert_eq!((app.active, app.sidebar_tab), (Some(web), SidebarTab::Files));
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
-        let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("dock-servers"));
+        let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("side-files"));
     }
-    // Pressed again while its files show: the side panel closes.
-    let _ = app.update(Message::DockServer(web));
-    assert!(!app.settings.sidebar_open);
-    // Another server's button: that one, open again.
-    let _ = app.update(Message::DockServer(api));
-    assert_eq!((app.active, app.settings.sidebar_open, app.sidebar_tab), (Some(api), true, SidebarTab::Files));
 }
-
 
 #[test]
 fn files_give_way_to_the_servers_when_no_connected_server_is_in_front() {
@@ -3694,13 +3791,15 @@ fn files_give_way_to_the_servers_when_no_connected_server_is_in_front() {
     let mut app = app();
     let local = app.open_local();
     let web = live_ssh(&mut app, "web-01", "Ubuntu 22.04 LTS");
-    let _ = app.update(Message::DockServer(web));
+    let _ = app.update(Message::Activate(web));
+    let _ = app.update(Message::SidebarTab(SidebarTab::Files));
     assert_eq!(app.sidebar_tab, SidebarTab::Files);
-    // A local shell in front: no files to show, and no dock button would be lit.
+    // A local shell in front: no files to show.
     let _ = app.update(Message::Activate(local));
     assert_eq!(app.sidebar_tab, SidebarTab::Servers);
     // The server's session ends while its files show: the same.
-    let _ = app.update(Message::DockServer(web));
+    let _ = app.update(Message::Activate(web));
+    let _ = app.update(Message::SidebarTab(SidebarTab::Files));
     tab_mut(&mut app, web).exited = true;
     let _ = app.update(Message::Tick);
     assert_eq!(app.sidebar_tab, SidebarTab::Servers);
@@ -3723,7 +3822,7 @@ fn server_groups_are_widgets_and_connected_servers_show_their_load_as_rings() {
     if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
         let _ = ui.snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("servers-widget"));
     }
-    let side = app.settings.sidebar_width + crate::ui_sidebar::DOCK_W;
+    let side = app.settings.sidebar_width;
     for t in ["12%", "39%"] {
         let at = ui.find(t).unwrap_or_else(|_| panic!("{t} on the server's row")).bounds();
         assert!(at.x < side, "{t} is in the server list, not only the status bar");

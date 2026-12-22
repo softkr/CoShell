@@ -1,14 +1,14 @@
 //! SSH keys: the settings page, the import dialog and the server editor's key picker.
 
-use iced::widget::{Space, column, container, pick_list, row, text, text_editor, text_input};
-use iced::{Alignment, Background, Border, Length, Padding};
+use iced::widget::{Space, column, container, row, text};
+use iced::{Alignment, Length, Padding};
 
 use crate::app::{CoShell, HostField, KeyImport, Message};
 use crate::i18n::{tf, tr};
 use crate::icons::{CHECK, COPY, KEY, PLUS, TRASH};
 use crate::keys::{SshKey, display_path, expand};
-use crate::theme::{self, alpha};
-use crate::ui::{Btn, El, R_CONTROL, btn, card_style, icon_btn, icon_text_btn, input_style, muted};
+use crate::theme;
+use crate::ui::{Btn, El, Size, btn, card_style, icon_btn, icon_text_btn, labelled, muted};
 
 const IMPORT_W: f32 = 560.0;
 const PRIVATE_H: f32 = 130.0;
@@ -18,20 +18,20 @@ const PRIVATE_H: f32 = 130.0;
 fn key_line<'a>(app: &'a CoShell, k: &'a SshKey) -> El<'a> {
     let mut actions = row![].spacing(2).align_y(Alignment::Center);
     if let Some(p) = &k.info.public {
-        actions = actions.push(icon_btn(&COPY, tr("공개 키 복사"), Btn::Ghost, Some(Message::KeyCopyPublic(p.clone()))));
+        actions = actions.push(icon_btn(&COPY, tr("공개 키 복사"), Btn::Ghost, Size::M, Some(Message::KeyCopyPublic(p.clone()))));
     }
     if k.managed {
         actions = actions.push(if app.key_delete.as_deref() == Some(k.path.as_path()) {
-            btn(tr("정말 삭제"), Btn::Danger, Some(Message::KeyDelete(k.path.clone())))
+            labelled(None, tr("정말 삭제"), Btn::Danger, Size::M, Some(Message::KeyDelete(k.path.clone()))).into()
         } else {
-            icon_btn(&TRASH, tr("삭제"), Btn::Ghost, Some(Message::KeyDeleteAsk(k.path.clone())))
+            icon_btn(&TRASH, tr("삭제"), Btn::Ghost, Size::M, Some(Message::KeyDeleteAsk(k.path.clone())))
         });
     }
     let mut line = row![crate::icons::tinted(&KEY, 14.0, theme::text_2()), text(k.name.clone()).size(theme::FS_M).font(crate::ui::MEDIUM).color(theme::text()).wrapping(text::Wrapping::None)].spacing(10).align_y(Alignment::Center);
     if let Some(n) = &k.note {
         line = line.push(text(n.clone()).size(theme::FS_S).color(theme::text_3()).wrapping(text::Wrapping::None));
     }
-    line = line.push(Space::new().width(Length::Fill)).push(text(k.info.algorithm.clone()).size(theme::FS_S).font(crate::fonts::MONO).color(theme::text_2()));
+    line = line.push(Space::new().width(Length::Fill)).push(text(k.info.algorithm.clone()).size(theme::FS_S).font(crate::fonts::mono()).color(theme::text_2()));
     if k.info.encrypted {
         line = line.push(text(tr("암호")).size(theme::FS_S).color(theme::warn()));
     }
@@ -85,24 +85,8 @@ fn label<'a>(s: &'a str) -> El<'a> {
 
 /// "Import key": name, private key (paste or file), derived public key, passphrase, note.
 pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
-    let private = text_editor(&k.private)
-        .placeholder(if composing { "" } else { tr("-----BEGIN OPENSSH PRIVATE KEY----- 로 시작하는 내용을 붙여 넣거나 파일을 선택하세요") })
-        .on_action(Message::KeyImportPrivate)
-        .font(crate::fonts::MONO)
-        .size(theme::FS_S)
-        .height(PRIVATE_H)
-        .padding(10)
-        .style(|_, st| text_editor::Style {
-            background: Background::Color(theme::bg_0()),
-            border: Border {
-                color: if matches!(st, text_editor::Status::Focused { .. }) { alpha(theme::accent(), 0.7) } else { theme::line_2() },
-                width: 1.0,
-                radius: R_CONTROL.into(),
-            },
-            placeholder: theme::text_3(),
-            value: theme::text(),
-            selection: alpha(theme::accent(), 0.35),
-        });
+    let hint = if composing { "" } else { tr("-----BEGIN OPENSSH PRIVATE KEY----- 로 시작하는 내용을 붙여 넣거나 파일을 선택하세요") };
+    let private = crate::controls::area(&k.private, hint, PRIVATE_H, Message::KeyImportPrivate);
     let (status, public): (El<'_>, El<'_>) = match &k.info {
         Some(Ok(i)) => {
             let mut s = tf("{0} 키", &[&i.algorithm]);
@@ -112,14 +96,10 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
             (
                 row![crate::icons::tinted(&CHECK, 12.0, theme::ok()), text(s).size(theme::FS_S).color(theme::ok())].spacing(6).align_y(Alignment::Center).into(),
                 match &i.public {
-                    Some(p) => container(text(p.clone()).size(theme::FS_S).font(crate::fonts::MONO).color(theme::text_2()))
-                        .padding([8, 10])
+                    Some(p) => container(text(p.clone()).size(theme::FS_S).font(crate::fonts::mono()).color(theme::text_2()))
+                        .padding([8, 11])
                         .width(Length::Fill)
-                        .style(|_| container::Style {
-                            background: Some(Background::Color(theme::bg_2())),
-                            border: Border { radius: R_CONTROL.into(), ..Default::default() },
-                            ..Default::default()
-                        })
+                        .style(crate::controls::inset)
                         .into(),
                     None => muted(tr("암호를 입력해야 공개 키를 볼 수 있는 형식입니다")),
                 },
@@ -130,10 +110,10 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
     };
     let ready = matches!(k.info, Some(Ok(_))) && !k.name.trim().is_empty();
     let mut col = column![
-        row![crate::icons::tinted(&KEY, 16.0, theme::text_2()), text(tr("키 가져오기")).size(theme::FS_L)].spacing(8).align_y(Alignment::Center),
+        row![crate::icons::tinted(&KEY, 16.0, theme::text_2()), text(tr("키 가져오기")).size(theme::FS_L).font(crate::ui::SEMIBOLD)].spacing(8).align_y(Alignment::Center),
         Space::new().height(2),
         label(tr("이름")),
-        text_input(tr("예: 회사 서버 키"), &k.name).on_input(Message::KeyImportName).size(theme::FS_M).padding([7, 10]).style(input_style),
+        crate::ui::field(tr("예: 회사 서버 키"), &k.name).on_input(Message::KeyImportName),
         Space::new().height(2),
         row![label(tr("개인 키")), Space::new().width(Length::Fill), btn(tr("파일 선택…"), Btn::Plain, Some(Message::KeyImportBrowse))]
             .align_y(Alignment::Center),
@@ -144,16 +124,11 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
         public,
         Space::new().height(2),
         label(tr("암호 (선택)")),
-        text_input(tr("키에 암호가 있을 때만 입력"), k.passphrase.as_str())
-            .on_input(Message::KeyImportPassphrase)
-            .secure(true)
-            .size(theme::FS_M)
-            .padding([7, 10])
-            .style(input_style),
+        crate::ui::field(tr("키에 암호가 있을 때만 입력"), k.passphrase.as_str()).on_input(Message::KeyImportPassphrase).secure(true),
         muted(tr("키체인에만 저장되고, 접속할 때 자동으로 쓰입니다. 비워 두면 접속할 때 물어봅니다.")),
         Space::new().height(2),
         label(tr("메모")),
-        text_input(tr("예: 운영 서버 배포용"), &k.note).on_input(Message::KeyImportNote).size(theme::FS_M).padding([7, 10]).style(input_style),
+        crate::ui::field(tr("예: 운영 서버 배포용"), &k.note).on_input(Message::KeyImportNote),
     ]
     .spacing(6);
     if let Some(e) = &k.error {
@@ -162,7 +137,7 @@ pub fn import_dialog(k: &KeyImport, composing: bool) -> El<'_> {
     col = col.push(Space::new().height(6)).push(
         row![
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(Message::KeyImportClose)),
+            btn(tr("취소"), Btn::Plain, Some(Message::KeyImportClose)),
             btn(tr("저장"), Btn::Primary, ready.then_some(Message::KeyImportSave)),
         ]
         .spacing(8),
@@ -217,11 +192,5 @@ pub(crate) fn chosen_key_label(app: &CoShell, current: Option<&str>) -> String {
 /// Server editor: which key to log in with.
 pub fn picker<'a>(app: &'a CoShell, current: Option<&'a str>) -> El<'a> {
     let (choices, selected) = key_choices(app, current);
-    pick_list(choices, Some(selected), |c: KeyChoice| Message::HostField(HostField::Identity, c.value))
-        .text_size(12)
-        .padding([7, 10])
-        .width(Length::Fill)
-        .style(crate::ui::pick_style)
-        .menu_style(crate::ui::menu_style)
-        .into()
+    crate::controls::picker(choices, Some(selected), |c: KeyChoice| Message::HostField(HostField::Identity, c.value)).width(Length::Fill).into()
 }

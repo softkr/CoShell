@@ -36,16 +36,18 @@ const SEARCH_BAR_TOP: f32 = 8.0;
 const EXITED_BANNER_BOTTOM: f32 = 18.0;
 /// Draggable strip between panes.
 const DIVIDER_W: f32 = 4.0;
+/// The sheet the session lies on, over the window's glass.
+const R_SHEET: f32 = 12.0;
 const TOAST_MAX_W: f32 = 560.0;
 /// Above the status bar and the "session ended" banner.
 const TOAST_BOTTOM: f32 = 44.0;
 
 pub(crate) type El<'a> = Element<'a, Message>;
+pub(crate) use crate::controls::{Btn, Size, bare_input_style, btn, close_btn, field, icon_btn, icon_face, icon_text_btn, labelled, notice, row_style, search, tag, tint_btn};
 
-/// Corner radii: controls, small cards, large cards and dialogs.
-pub(crate) const R_CONTROL: f32 = 8.0;
+/// Corner radii: cards and dialogs (a control's comes with its height, see `controls::Size`).
 pub(crate) const R_CARD: f32 = 12.0;
-pub(crate) const R_DIALOG: f32 = 12.0;
+pub(crate) const R_DIALOG: f32 = 14.0;
 /// Tabs, sidebar rows, search fields.
 pub(crate) const R_ROW: f32 = 8.0;
 /// The one shadow of what floats over the window (dialogs, menus, the toast, the end banner).
@@ -65,95 +67,15 @@ pub(crate) const SEMIBOLD: Font = Font { weight: iced::font::Weight::Semibold, .
 
 // ------------------------------------------------------------------ styles
 
-#[derive(Clone, Copy)]
-pub(crate) enum Btn {
-    Primary,
-    Plain,
-    Ghost,
-    Danger,
-}
-
-pub(crate) fn btn_style(kind: Btn) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (bg, fg, line) = match kind {
-            Btn::Primary => (if hover { alpha(theme::accent(), 0.88) } else { theme::accent() }, theme::on_accent(), Color::TRANSPARENT),
-            Btn::Danger => (theme::err(), theme::on_accent(), Color::TRANSPARENT),
-            Btn::Plain => (if hover { theme::wash(0.14) } else { theme::chip() }, theme::text(), Color::TRANSPARENT),
-            Btn::Ghost => (if hover { theme::bg_3() } else { Color::TRANSPARENT }, if hover { theme::text() } else { theme::text_2() }, Color::TRANSPARENT),
-        };
-        let disabled = matches!(status, button::Status::Disabled);
-        button::Style {
-            background: Some(Background::Color(if disabled { alpha(bg, bg.a * 0.4) } else { bg })),
-            text_color: if disabled { alpha(fg, 0.5) } else { fg },
-            border: Border { color: line, width: 1.0, radius: R_CONTROL.into() },
-            ..Default::default()
-        }
-    }
-}
-
-/// Tinted pill / chip: `c` at low opacity with a matching border (the mockup's `bg-x/10 border-x/30`).
-pub(crate) fn tint_style(c: Color, on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (bg, line, fg) = if on {
-            (alpha(c, if hover { 0.22 } else { 0.12 }), alpha(c, 0.32), c)
-        } else {
-            (if hover { theme::bg_3() } else { theme::bg_2() }, if hover { theme::line_2() } else { theme::line() }, theme::text_2())
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: fg,
-            border: Border { color: line, width: 1.0, radius: R_PILL.into() },
-            ..Default::default()
-        }
-    }
-}
-
-pub(crate) fn btn<'a>(label: impl Into<String>, kind: Btn, msg: Option<Message>) -> El<'a> {
-    button(text(label.into()).size(theme::FS_M)).padding([5, 12]).style(btn_style(kind)).on_press_maybe(msg).into()
-}
-
-const ICON_SIZE: f32 = 14.0;
-/// Icon beside a button's label.
-const LABEL_ICON_SIZE: f32 = 12.0;
-
-/// Colour of an icon on a `kind` button.
-fn icon_color(kind: Btn, enabled: bool) -> Color {
-    let color = match kind {
-        Btn::Primary => theme::on_accent(),
-        Btn::Danger => theme::on_accent(),
-        Btn::Plain => theme::text(),
-        Btn::Ghost => theme::text_2(),
-    };
-    if enabled { color } else { alpha(color, 0.4) }
-}
-
-/// A button with an icon before its label.
-pub(crate) fn icon_text_btn<'a>(icon: &std::sync::LazyLock<iced::widget::svg::Handle>, label: impl Into<String>, kind: Btn, msg: Option<Message>) -> El<'a> {
-    let color = icon_color(kind, msg.is_some());
-    button(row![crate::icons::tinted(icon, LABEL_ICON_SIZE, color), text(label.into()).size(theme::FS_M)].spacing(6).align_y(Alignment::Center))
-        .padding([5, 12])
-        .style(btn_style(kind))
-        .on_press_maybe(msg)
-        .into()
-}
-
-/// A button showing only an icon; `label` appears on hover.
-pub(crate) fn icon_btn<'a>(icon: &std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, kind: Btn, msg: Option<Message>) -> El<'a> {
-    let color = icon_color(kind, msg.is_some());
-    let b = button(crate::icons::tinted(icon, ICON_SIZE, color)).padding(6).style(btn_style(kind)).on_press_maybe(msg);
-    tip(b, label, tooltip::Position::Top)
-}
-
 /// Small label shown on hover.
 pub(crate) fn tip<'a>(content: impl Into<El<'a>>, label: impl text::IntoFragment<'a>, pos: tooltip::Position) -> El<'a> {
     let bubble = container(text(label).size(theme::FS_S).color(theme::text())).padding([4, 8]).style(|_| container::Style {
         background: Some(Background::Color(theme::bg_2())),
-        border: Border { color: theme::line_2(), width: 1.0, radius: R_CONTROL.into() },
+        border: Border { color: theme::line_2(), width: 1.0, radius: Size::S.radius().into() },
+        shadow: iced::Shadow { color: alpha(Color::BLACK, 0.22), offset: iced::Vector::new(0.0, 2.0), blur_radius: 8.0 },
         ..Default::default()
     });
-    tooltip(content, bubble, pos).gap(4).into()
+    tooltip(content, bubble, pos).gap(5).into()
 }
 
 /// The scroll area that moved last (0: none lately). Its scrollbar shows until the app
@@ -245,58 +167,10 @@ pub(crate) fn check_style(_: &Theme, status: iced::widget::checkbox::Status) -> 
         Status::Hovered { is_checked } => (is_checked, true),
     };
     iced::widget::checkbox::Style {
-        background: Background::Color(if checked { theme::accent() } else if hover { theme::bg_3() } else { theme::bg_2() }),
+        background: Background::Color(if checked { theme::accent() } else if hover { theme::raised_hover() } else { theme::field() }),
         icon_color: theme::on_accent(),
-        border: Border { color: if checked { theme::accent() } else { theme::line_2() }, width: 1.0, radius: theme::R_S.into() },
+        border: Border { color: if checked { theme::accent() } else { theme::line_2() }, width: 1.0, radius: 4.5.into() },
         text_color: Some(theme::text()),
-    }
-}
-
-/// Drop-down in the app's colours (the stock one is grey with a heavy arrow).
-pub(crate) fn pick_style(_: &Theme, status: iced::widget::pick_list::Status) -> iced::widget::pick_list::Style {
-    use iced::widget::pick_list::Status;
-    let hover = matches!(status, Status::Hovered | Status::Opened { .. });
-    iced::widget::pick_list::Style {
-        text_color: theme::text(),
-        placeholder_color: theme::text_3(),
-        handle_color: theme::text_2(),
-        background: Background::Color(if hover { theme::bg_3() } else { theme::bg_2() }),
-        border: Border { color: if hover { theme::line_2() } else { theme::line() }, width: 1.0, radius: R_CONTROL.into() },
-    }
-}
-
-pub(crate) fn menu_style(_: &Theme) -> iced::overlay::menu::Style {
-    iced::overlay::menu::Style {
-        background: Background::Color(theme::bg_2()),
-        border: Border { color: theme::line_2(), width: 1.0, radius: R_CONTROL.into() },
-        text_color: theme::text_2(),
-        selected_text_color: theme::text(),
-        selected_background: Background::Color(theme::bg_3()),
-        shadow: float_shadow(),
-    }
-}
-
-pub(crate) fn input_style(_: &Theme, status: text_input::Status) -> text_input::Style {
-    let focused = matches!(status, text_input::Status::Focused { .. });
-    text_input::Style {
-        background: Background::Color(theme::bg_0()),
-        border: Border { color: if focused { alpha(theme::accent(), 0.6) } else { theme::line() }, width: 1.0, radius: R_CONTROL.into() },
-        icon: theme::text_3(),
-        placeholder: theme::text_3(),
-        value: theme::text(),
-        selection: alpha(theme::accent(), 0.35),
-    }
-}
-
-/// Text field without a box (the palette's and the terminal search's).
-pub(crate) fn bare_input_style(_: &Theme, _: text_input::Status) -> text_input::Style {
-    text_input::Style {
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
-        icon: theme::text_3(),
-        placeholder: theme::text_3(),
-        value: theme::text(),
-        selection: alpha(theme::accent(), 0.35),
     }
 }
 
@@ -322,9 +196,9 @@ pub(crate) fn dot<'a>(c: Color, size: f32) -> El<'a> {
 
 /// Keyboard hint (`⌘K`, `Return ↵`).
 pub(crate) fn kbd<'a>(s: impl Into<String>) -> El<'a> {
-    container(mono(s, theme::FS_XS, theme::text_2())).padding([1, 5]).style(|_| container::Style {
-        background: Some(Background::Color(theme::bg_0())),
-        border: Border { color: theme::line(), width: 1.0, radius: theme::R_S.into() },
+    container(mono(s, theme::FS_XS, theme::text_2())).padding([0, 6]).center_y(18).style(|_| container::Style {
+        background: Some(Background::Color(theme::hover())),
+        border: Border { color: theme::edge(), width: 1.0, radius: 5.0.into() },
         ..Default::default()
     })
     .into()
@@ -333,11 +207,11 @@ pub(crate) fn kbd<'a>(s: impl Into<String>) -> El<'a> {
 /// The face of a field whose content is a command, a path or an address: fixed width once
 /// something is typed, the text face while it only shows its placeholder (that is prose).
 pub(crate) fn typed_font(value: &str) -> Font {
-    if value.is_empty() { crate::fonts::SANS } else { crate::fonts::MONO }
+    if value.is_empty() { crate::fonts::SANS } else { crate::fonts::mono() }
 }
 
 pub(crate) fn mono<'a>(s: impl Into<String>, size: f32, color: Color) -> El<'a> {
-    text(s.into()).size(size).font(crate::fonts::MONO).color(color).into()
+    text(s.into()).size(size).font(crate::fonts::mono()).color(color).into()
 }
 
 pub(crate) fn muted<'a>(s: impl Into<String>) -> El<'a> {
@@ -352,19 +226,28 @@ fn divider<'a>(on_press: Message, line_right: bool, color: Color) -> El<'a> {
     // The hairline is translucent: give it an opaque base, or beside the see-through
     // sidebar it shows the desktop behind the window (a bright white line over a light one).
     let line = || container(rule(false)).height(Length::Fill).style(fill(theme::bg_0()));
-    let content: El<'a> = if line_right { row![strip, line()].into() } else { row![line(), strip].into() };
+    let _ = (line, line_right);
+    let content: El<'a> = strip.into();
     mouse_area(content).on_press(on_press).interaction(iced::mouse::Interaction::ResizingHorizontally).into()
+}
+
+/// The sheet's own ground, for what covers it whole: its corners stay round.
+pub(crate) fn sheet_fill(_: &Theme) -> container::Style {
+    container::Style { background: Some(Background::Color(theme::bg_0())), border: Border { radius: (R_SHEET - 1.0).into(), ..Default::default() }, ..Default::default() }
 }
 
 pub fn view(app: &CoShell) -> El<'_> {
     // One bar across the top (tabs and tools), then dock · side panel · terminal, then the status bar.
-    // Everything but the sidebar is opaque: the window itself is see-through on macOS.
-    let work = container(body(app)).width(Length::Fill).height(Length::Fill).style(fill(theme::bg_0()));
-    let mut cols = row![crate::ui_sidebar::dock(app)].height(Length::Fill);
-    // The server page lists every server itself: the side panel's list beside it would be the
-    // same thing twice, with a second search field.
-    let servers_twice = (app.host_view || app.tabs.is_empty()) && app.sidebar_tab == crate::app::SidebarTab::Servers;
-    if app.settings.sidebar_open && !servers_twice {
+    // Only the sheet is opaque: round it the window's glass shows through the tint (macOS).
+    let sheet = |_: &Theme| container::Style {
+        background: Some(Background::Color(theme::bg_0())),
+        border: Border { color: theme::line(), width: 1.0, radius: R_SHEET.into() },
+        shadow: iced::Shadow { color: alpha(Color::BLACK, if theme::is_light() { 0.10 } else { 0.30 }), offset: iced::Vector::new(0.0, 2.0), blur_radius: 10.0 },
+        ..Default::default()
+    };
+    let work = container(container(body(app)).width(Length::Fill).height(Length::Fill).clip(true).padding(1).style(sheet)).padding(Padding { top: 0.0, right: 8.0, bottom: if app.settings.statusbar_open { 0.0 } else { 8.0 }, left: if app.settings.sidebar_open { 0.0 } else { 8.0 } }).style(fill(theme::sidebar()));
+    let mut cols = row![].height(Length::Fill);
+    if app.settings.sidebar_open {
         cols = cols.push(crate::ui_sidebar::sidebar(app)).push(divider(Message::DividerDragStart, true, theme::sidebar()));
     }
     let mut main = column![header(app), cols.push(work)];
@@ -512,11 +395,7 @@ fn layout_icon<'a>(kind: LayoutIcon, on: bool, color: Color) -> El<'a> {
 }
 
 fn layout_btn<'a>(kind: LayoutIcon, on: bool, label: &'a str, msg: Message) -> El<'a> {
-    let b = button(container(layout_icon(kind, on, theme::slate_300())).center(28)).padding(0).on_press(msg).style(|_, st| button::Style {
-        background: matches!(st, button::Status::Hovered | button::Status::Pressed).then_some(Background::Color(theme::bg_3())),
-        border: Border { radius: theme::R_M.into(), ..Default::default() },
-        ..Default::default()
-    });
+    let b = button(container(layout_icon(kind, on, theme::text_2())).center(Size::M.height())).padding(0).on_press(msg).style(row_style(false, Size::M.radius()));
     tip(b, label, tooltip::Position::Bottom)
 }
 
@@ -526,17 +405,14 @@ const TRAFFIC_LIGHTS_W: f32 = if cfg!(target_os = "macos") { 72.0 } else { 0.0 }
 /// The production safety lock, as a chip: on, it is the environment's colour.
 pub(crate) fn guard_chip<'a>(app: &CoShell) -> El<'a> {
     let guard_on = app.prod_guard;
-    let chip = button(
-        row![
-            crate::icons::tinted(if guard_on { &LOCK } else { &LOCK_OPEN }, 12.0, if guard_on { theme::env_prod() } else { theme::text_2() }),
-            text(if guard_on { tr("운영 안전 잠금 ON") } else { tr("운영 안전 잠금 OFF") }).size(theme::FS_S).font(MEDIUM),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([2, 8])
-    .on_press(Message::ProdGuard)
-    .style(tint_style(theme::env_prod(), guard_on));
+    let c = if guard_on { theme::env_prod() } else { theme::text_2() };
+    let label = row![
+        crate::icons::tinted(if guard_on { &LOCK } else { &LOCK_OPEN }, 11.0, c),
+        text(if guard_on { tr("운영 안전 잠금 켜짐") } else { tr("운영 안전 잠금 꺼짐") }).size(theme::FS_S).font(MEDIUM),
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center);
+    let chip = tint_btn(label, c, BAR_H, Message::ProdGuard);
     tip(chip, tr("운영 서버 위험 명령어 실행 보호 모드"), tooltip::Position::Top)
 }
 
@@ -548,44 +424,21 @@ fn header(app: &CoShell) -> El<'_> {
     let left = layout_btn(LayoutIcon::Left, side, if side { tr("서버 사이드바 숨기기 (⌘B)") } else { tr("서버 사이드바 보기 (⌘B)") }, Message::SidebarToggle);
 
     let mut tabs = row(app.tabs.iter().map(|t| tab_item(app, t)).collect::<Vec<_>>()).spacing(4).height(h).align_y(Alignment::Center);
-    tabs = tabs.push(tip(
-        button(container(crate::icons::tinted(&crate::icons::PLUS, 14.0, theme::text_2())).center(TAB_H))
-            .padding(0)
-            .on_press(Message::OpenPalette)
-            .style(|_, st| button::Style {
-                background: matches!(st, button::Status::Hovered).then_some(Background::Color(theme::hover())),
-                border: Border { radius: R_CONTROL.into(), ..Default::default() },
-                ..Default::default()
-            }),
-        tr("새 세션 열기"),
-        tooltip::Position::Bottom,
-    ));
+    tabs = tabs.push(icon_btn(&crate::icons::PLUS, tr("새 세션 열기"), Btn::Ghost, Size::M, Some(Message::OpenPalette)));
     let strip = scrollable(tabs).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::hidden())).width(Length::Fill).height(h);
 
     let live = app.live_tab().is_some() && !app.host_view;
-    let tool = |icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'static str, msg: Option<Message>| -> El<'static> {
-        let b = button(crate::icons::tinted(icon, 14.0, theme::text_2())).padding(6).on_press_maybe(msg).style(|_, st| button::Style {
-            background: matches!(st, button::Status::Hovered).then_some(Background::Color(theme::hover())),
-            border: Border { radius: R_CONTROL.into(), ..Default::default() },
-            ..Default::default()
-        });
-        tip(b, label, tooltip::Position::Bottom)
-    };
     let mut tools = row![].spacing(2).align_y(Alignment::Center);
     if app.active_tab().is_some() && !app.host_view {
         tools = tools
-            .push(tool(&SEARCH, tr("터미널 출력 검색 (⌘F)"), live.then_some(Message::Shortcut(crate::app::Shortcut::Find))))
-            .push(tool(&ERASER, tr("터미널 화면 지우기 (clear)"), live.then_some(Message::TermClear)));
+            .push(icon_btn(&SEARCH, tr("터미널 출력 검색 (⌘F)"), Btn::Ghost, Size::M, live.then_some(Message::Shortcut(crate::app::Shortcut::Find))))
+            .push(icon_btn(&ERASER, tr("터미널 화면 지우기 (clear)"), Btn::Ghost, Size::M, live.then_some(Message::TermClear)));
     }
-    let palette = button(mono("⌘K", theme::FS_XS, theme::text_2())).padding([3, 7]).on_press(Message::OpenPalette).style(|_, st| button::Style {
-        background: Some(Background::Color(if matches!(st, button::Status::Hovered | button::Status::Pressed) { theme::selected() } else { theme::hover() })),
-        border: Border { radius: R_CONTROL.into(), ..Default::default() },
-        ..Default::default()
-    });
+    let palette = labelled(None, "⌘K", Btn::Ghost, Size::S, Some(Message::OpenPalette)).style(|t, st| button::Style { text_color: theme::text_2(), ..row_style(true, Size::S.radius())(t, st) });
     tools = tools.push(Space::new().width(4)).push(tip(palette, tr("서버 검색 · 명령 (⌘K)"), tooltip::Position::Bottom));
 
     let bar = row![Space::new().width(12.0 + TRAFFIC_LIGHTS_W), left, Space::new().width(10), strip, tools, Space::new().width(10)].height(h).align_y(Alignment::Center);
-    let bar = container(column![bar, rule(true)]).width(Length::Fill).style(fill(theme::bg_1()));
+    let bar = container(bar).height(HEADER_H).width(Length::Fill).style(fill(theme::sidebar()));
     // Buttons capture their clicks; only empty space reaches this.
     mouse_area(bar).on_press(Message::WindowDrag).on_double_click(Message::WindowZoom).into()
 }
@@ -599,18 +452,18 @@ fn tab_group(t: &Tab) -> Option<&'static str> {
     }
 }
 
-/// Dot colour of a tab, by session state: connected green, running a command blue,
-/// disconnected red (grey while still connecting).
+/// Dot colour of a tab, by session state: connected green, blue while running a command
+/// and while connecting, disconnected red.
 pub(crate) fn tab_color(t: &Tab) -> Color {
     match (&t.phase, t.exited) {
         (Phase::Failed(_), _) | (Phase::Live(_), true) => theme::err_tx(),
-        (Phase::Connecting, _) => theme::text_3(),
+        (Phase::Connecting, _) => theme::info(),
         _ if t.metas.last().is_some_and(|m| m.took.is_none()) => theme::info(),
         _ => theme::ok(),
     }
 }
 
-/// One session tab: a grey ground when active, `env · name`, close.
+/// One session tab: a grey ground when active, the environment and the name, close.
 fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
     let active = Some(t.id) == app.active && !app.host_view;
     let attention = t.prompt.is_some() && !active;
@@ -622,14 +475,13 @@ fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
             .size(theme::FS_S)
             .padding([1, 5])
             .width(TAB_RENAME_W)
-            .style(input_style)
+            .style(crate::controls::input_style)
             .into(),
         _ => {
-            let mut r = row![].align_y(Alignment::Center);
+            let mut r = row![].spacing(6).align_y(Alignment::Center);
             if active && let Some(g) = tab_group(t) {
                 // The environment in its own colour: the one hue on the bar.
                 r = r.push(text(g).size(theme::FS_S).font(MEDIUM).color(theme::env(t.env).unwrap_or(theme::text_2())).wrapping(text::Wrapping::None));
-                r = r.push(text(" · ").size(theme::FS_S).font(MEDIUM).color(theme::text_2()).wrapping(text::Wrapping::None));
             }
             r.push(
                 text(t.display_name().to_string())
@@ -642,39 +494,58 @@ fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
         }
     };
     let c = tab_color(t);
-    let mut label = row![dot(if active { c } else { alpha(c, 0.6) }, 8.0), container(title).max_width(TAB_MAX_W - TAB_CHROME_W).clip(true)].spacing(8).align_y(Alignment::Center);
+    let mut label = row![dot(if active { c } else { alpha(c, 0.6) }, 7.0), container(title).max_width(TAB_MAX_W - TAB_CHROME_W).clip(true)].spacing(8).align_y(Alignment::Center);
     if attention {
         label = label.push(text("!").size(theme::FS_S).color(theme::warn()));
     }
     if app.tabs.len() > 1 {
         label = label.push(tip(
-            button(crate::icons::tinted(&X, 12.0, theme::text_3())).padding(2).style(btn_style(Btn::Ghost)).on_press(Message::Close(t.id)),
+            close_btn(Message::Close(t.id)),
             tr("탭 닫기"),
             tooltip::Position::Bottom,
         ));
     }
-    let content = container(label).padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 10.0 }).height(Length::Fill).center_y(Length::Fill);
+    let content = container(label).padding(Padding { top: 0.0, right: if app.tabs.len() > 1 { 5.0 } else { 10.0 }, bottom: 0.0, left: 10.0 }).height(Length::Fill).center_y(Length::Fill);
     let edge = theme::env(t.env).map_or(theme::line(), |c| alpha(c, 0.45));
-    let tab = button(content).padding(0).height(TAB_H).on_press(Message::Activate(t.id)).style(move |_, status| {
-        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: Some(Background::Color(if active {
-                theme::selected()
-            } else if hover {
-                theme::hover()
-            } else {
-                Color::TRANSPARENT
-            })),
-            text_color: theme::text(),
-            border: Border { color: if active { edge } else { Color::TRANSPARENT }, width: 1.0, radius: R_ROW.into() },
-            ..Default::default()
-        }
+    let tab = button(content).padding(0).height(TAB_H).on_press(Message::Activate(t.id)).style(move |t, st| {
+        let s = row_style(active, Size::M.radius())(t, st);
+        button::Style { border: Border { color: if active { edge } else { Color::TRANSPARENT }, width: 1.0, ..s.border }, ..s }
     });
     container(tab).max_width(TAB_MAX_W).into()
 }
 
+/// What can be pressed in the status bar is this tall.
+pub(crate) const BAR_H: f32 = 20.0;
+
 /// Width of a load figure's bar in the status bar.
 const LOAD_BAR_W: f32 = 28.0;
+
+/// A figure that keeps changing: `chars` wide whatever it says, so nothing beside it moves.
+fn figure<'a>(s: String, chars: u8, color: Color) -> El<'a> {
+    container(mono(s, theme::FS_S, color)).width(f32::from(chars) * theme::FS_S * 0.61).align_x(Alignment::End).into()
+}
+
+/// How a session is doing right now, in a word or two, and the colour of its dot.
+fn state_of(t: &Tab) -> (String, Color) {
+    let running = t.metas.last().filter(|m| m.took.is_none()).map(|m| m.started.elapsed()).filter(|d| d.as_secs() >= 1);
+    match (&t.phase, t.exited) {
+        (Phase::Connecting, _) => (tr("연결 중").into(), theme::info()),
+        (Phase::Failed(_), _) => (tr("연결 실패").into(), theme::err_tx()),
+        (Phase::Live(_), true) => (tr("연결 종료됨").into(), theme::err_tx()),
+        (Phase::Live(_), false) => match (t.silent_for(), running) {
+            (Some(d), _) => (tf("{0}초째 응답 없음", &[&d.as_secs()]), theme::warn()),
+            (None, Some(d)) => (tf("실행 중 {0}", &[&clock(d)]), theme::info()),
+            _ if t.is_local() => (tr("로컬 셸").into(), theme::ok()),
+            _ => (tr("SSH 연결됨").into(), theme::ok()),
+        },
+    }
+}
+
+/// `0:07`, `12:30`, `1:02:09`.
+fn clock(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
+}
 
 /// One load figure in the status bar: what it is, how much, and a small bar of it. Only a
 /// high value (85 % and up) is coloured.
@@ -682,8 +553,7 @@ fn load_figure<'a>(label: String, v: u8) -> El<'a> {
     let high = v >= 85;
     let colour = if high { crate::ui_sidebar::load_colour(v) } else { theme::text_3() };
     row![
-        text(label).size(theme::FS_S).color(theme::text_3()),
-        text(format!("{v}%")).size(theme::FS_S).font(crate::fonts::MONO).color(if high { colour } else { theme::slate_300() }),
+        row![text(label).size(theme::FS_S).color(theme::text_2()), figure(format!("{v}%"), 4, if high { colour } else { theme::slate_300() })].spacing(2).align_y(Alignment::Center),
         container(crate::ui_sidebar::meter(v, colour)).height(3).width(LOAD_BAR_W).clip(true).style(|_| container::Style {
             background: Some(Background::Color(theme::wash(0.09))),
             border: Border { radius: 2.0.into(), ..Default::default() },
@@ -695,22 +565,28 @@ fn load_figure<'a>(label: String, v: u8) -> El<'a> {
     .into()
 }
 
+/// Something in the status bar that opens more about itself.
+pub(crate) fn bar_btn<'a>(content: impl Into<El<'a>>, msg: Message) -> El<'a> {
+    button(container(content).center_y(Length::Fill)).height(BAR_H).padding([0, 6]).on_press(msg).style(row_style(false, 5.0)).into()
+}
+
 fn status_bar(app: &CoShell) -> El<'_> {
     let small = |s: String, c: Color| -> El<'_> { text(s).size(theme::FS_S).color(c).into() };
     let mut left: Vec<El<'_>> = Vec::new();
     let mut right: Vec<El<'_>> = Vec::new();
-    match app.active_tab() {
+    // Over the server page there is no session to speak of: how many there are.
+    let open = app.tabs.iter().filter(|t| matches!(t.phase, Phase::Live(_)) && !t.exited).count();
+    match app.active_tab().filter(|_| !app.host_view) {
+        None if open > 0 => left.push(row![dot(theme::ok(), 7.0), text(tf("{0}개 연결됨", &[&open])).size(theme::FS_S).font(MEDIUM).color(theme::text_2())].spacing(6).align_y(Alignment::Center).into()),
         Some(t) => {
-            let (state, color) = match (&t.phase, t.exited) {
-                (Phase::Connecting, _) => (tr("연결 중"), theme::info()),
-                (Phase::Failed(_), _) => (tr("연결 실패"), theme::err_tx()),
-                (Phase::Live(_), true) => (tr("연결 종료됨"), theme::err_tx()),
-                (Phase::Live(_), false) if t.is_local() => (tr("로컬 셸"), theme::ok()),
-                (Phase::Live(_), false) => (tr("SSH 연결됨"), theme::ok()),
-            };
+            let (state, color) = state_of(t);
             // The dot carries the state's colour; the words stay quiet unless something is wrong.
-            let words = if color == theme::ok() { theme::text_2() } else { color };
+            let words = if color == theme::ok() || color == theme::info() { theme::text_2() } else { color };
             left.push(row![dot(color, 7.0), text(state).size(theme::FS_S).font(MEDIUM).color(words)].spacing(6).align_y(Alignment::Center).into());
+            // For how long, once that is worth saying.
+            if let Some(d) = t.live_since.map(|at| at.elapsed()).filter(|d| !t.is_local() && !t.exited && d.as_secs() >= 60) {
+                left.push(small(span(d), theme::text_2()));
+            }
             // Where a line typed here goes: the environment (production's lock) and the route.
             left.extend(crate::ui_ai::where_to(app, t, true));
             // Which server it is, the tab and the sidebar say already.
@@ -724,7 +600,7 @@ fn status_bar(app: &CoShell) -> El<'_> {
                     if failed > 0 {
                         content = content.push(text(tf("오류 {0}", &[&failed])).size(theme::FS_S).color(theme::err()));
                     }
-                    left.push(button(content).padding([1, 6]).style(btn_style(Btn::Ghost)).on_press(Message::TunnelPanel).into());
+                    left.push(bar_btn(content, Message::TunnelPanel));
                 }
                 // Files on their way, whichever sidebar page is showing.
                 if t.files.running() > 0 {
@@ -735,12 +611,8 @@ fn status_bar(app: &CoShell) -> El<'_> {
             right.extend(crate::ui_ai::ai_picks(app, t, true));
             // Rings on the server's row in the sidebar already give its load and its latency.
             let in_sidebar = crate::ui_sidebar::shows_load(app, t);
-            if !t.is_local() && !(in_sidebar && t.stats.as_ref().is_some_and(|s| s.latency_ms.is_some())) {
-                let ms = t.stats.as_ref().and_then(|s| s.latency_ms).map(|ms| format!("{ms}ms")).unwrap_or_else(|| {
-                    let total: std::time::Duration = t.steps.iter().filter_map(|s| if let Step::Done(d) = s { Some(*d) } else { None }).sum();
-                    format!("{}ms", total.as_millis())
-                });
-                right.push(text(ms).size(theme::FS_S).font(crate::fonts::MONO).color(theme::slate_300()).into());
+            if let Some(ms) = t.stats.as_ref().and_then(|s| s.latency_ms).filter(|_| !in_sidebar && !t.exited) {
+                right.push(figure(format!("{ms}ms"), 5, if ms < 150 { theme::slate_300() } else { theme::warn() }));
             }
             // The session's load, wherever the sidebar is: the latest CPU, memory and disk.
             if let Some(st) = t.stats.as_ref().filter(|_| matches!(t.phase, Phase::Live(_)) && !t.exited && !in_sidebar) {
@@ -749,29 +621,26 @@ fn status_bar(app: &CoShell) -> El<'_> {
                     right.push(load_figure(label, v));
                 }
             }
-            right.push(small("UTF-8".into(), theme::text_2()));
             if let Some(os) = t.stats.as_ref().and_then(|s| s.os.clone()) {
                 right.push(small(os, theme::slate_300()));
             }
         }
-        None => left.push(small(tr("세션 없음").into(), theme::text_3())),
+        None => left.push(small(tr("세션 없음").into(), theme::text_2())),
     }
     if let Some(u) = &app.update {
         right.push(
-            button(
-                row![crate::icons::tinted(&ARROW_UP, 11.0, theme::accent_tx()), text(tf("{0} 업데이트", &[&u.version])).size(theme::FS_S).color(theme::accent_tx())]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
+            tint_btn(
+                row![crate::icons::tinted(&ARROW_UP, 11.0, theme::focus()), text(tf("{0} 업데이트", &[&u.version])).size(theme::FS_S).font(MEDIUM)].spacing(4).align_y(Alignment::Center),
+                theme::info(),
+                BAR_H,
+                Message::UpdateAsk,
             )
-                .padding([1, 6])
-                .style(btn_style(Btn::Ghost))
-                .on_press(Message::UpdateAsk)
-                .into(),
+            .into(),
         );
     }
     // The sidebar lists the servers while it is open.
     if !app.settings.sidebar_open {
-        right.push(small(tf("서버 {0}", &[&app.hosts.len()]), theme::text_3()));
+        right.push(small(tf("서버 {0}", &[&app.hosts.len()]), theme::text_2()));
     }
     let bar = row![
         row(left).spacing(12).align_y(Alignment::Center),
@@ -779,9 +648,9 @@ fn status_bar(app: &CoShell) -> El<'_> {
         row(right).spacing(16).align_y(Alignment::Center),
     ]
     .align_y(Alignment::Center);
-    container(column![rule(true), container(bar).padding([0, 16]).height(STATUSBAR_H - 1.0).center_y(STATUSBAR_H - 1.0)])
+    container(container(bar).padding([0, 16]).height(STATUSBAR_H).center_y(STATUSBAR_H))
         .width(Length::Fill)
-        .style(fill(theme::bg_0()))
+        .style(fill(theme::sidebar()))
         .into()
 }
 
@@ -797,7 +666,7 @@ fn body(app: &CoShell) -> El<'_> {
             let id = tab.id;
             let term: El<'_> =
                 TerminalView::new(s.term(), s.size(), theme::term_palette(app.settings.scheme), move |b| Message::Input(id, b), move |g| Message::Resize(id, g))
-                    .font(app.term_font, app.settings.font_size)
+                    .font(crate::fonts::mono(), crate::fonts::code_size())
                     .option_as_meta(app.settings.option_as_meta)
                     .on_link(Message::OpenLink)
                     .active(app.terminal_active(tab))
@@ -870,7 +739,7 @@ fn exited_banner(tab: &Tab) -> El<'_> {
             icon_disc(icon, theme::err(), 32.0),
             words,
             Space::new().width(16),
-            btn(tr("탭 닫기"), Btn::Ghost, Some(Message::Close(tab.id))),
+            btn(tr("탭 닫기"), Btn::Plain, Some(Message::Close(tab.id))),
             btn(again, Btn::Primary, Some(Message::Retry(tab.id))),
         ]
         .spacing(10)
@@ -909,9 +778,9 @@ fn search_bar(s: &Search) -> El<'_> {
                 .width(Length::Fill)
                 .style(bare_input_style),
             status,
-            icon_btn(&ARROW_UP, tr("이전 결과"), Btn::Ghost, has_query.then_some(Message::SearchNext(false))),
-            icon_btn(&ARROW_DOWN, tr("다음 결과"), Btn::Ghost, has_query.then_some(Message::SearchNext(true))),
-            icon_btn(&X, tr("닫기"), Btn::Ghost, Some(Message::SearchClose)),
+            icon_btn(&ARROW_UP, tr("이전 결과"), Btn::Ghost, Size::M, has_query.then_some(Message::SearchNext(false))),
+            icon_btn(&ARROW_DOWN, tr("다음 결과"), Btn::Ghost, Size::M, has_query.then_some(Message::SearchNext(true))),
+            icon_btn(&X, tr("닫기"), Btn::Ghost, Size::M, Some(Message::SearchClose)),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -939,7 +808,7 @@ fn full_allow_dialog(tab: &Tab) -> El<'_> {
         .push(line(tr("명령 출력에 섞인 글이 AI를 속여 명령을 실행시킬 수 있습니다.")))
         .push(line(tr("이 탭에만 적용되고, 탭을 닫거나 앱을 다시 켜면 꺼집니다.")))
         .push(Space::new().height(4))
-        .push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8));
+        .push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Plain, Some(Message::FullAllowCancel)), btn(tr("켜기"), Btn::Danger, Some(Message::FullAllowConfirm))].spacing(8));
     container(col).padding(20).width(MODAL_W - 60.0).style(card_style()).into()
 }
 
@@ -955,13 +824,9 @@ fn close_dialog(tab: &Tab) -> El<'_> {
     if tab.env == Env::Prod {
         col = col.push(
             container(row![crate::icons::tinted(&LOCK, 12.0, theme::env_prod()), text(tr("운영 서버입니다. 실행 중인 작업을 한 번 더 확인하세요.")).size(theme::FS_S).color(theme::text())].spacing(8).align_y(Alignment::Center))
-                .padding([7, 10])
+                .padding([8, 11])
                 .width(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(alpha(theme::env_prod(), 0.12))),
-                    border: Border { radius: R_CONTROL.into(), ..Default::default() },
-                    ..Default::default()
-                }),
+                .style(notice(theme::env_prod())),
         );
     }
     col = col.push(muted(tr("서버에서 실행 중이던 작업이 중단될 수 있습니다.")));
@@ -971,7 +836,7 @@ fn close_dialog(tab: &Tab) -> El<'_> {
     col = col.push(Space::new().height(4)).push(
         row![
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(Message::CloseCancel)),
+            btn(tr("취소"), Btn::Plain, Some(Message::CloseCancel)),
             btn(tr("연결 닫기"), Btn::Danger, Some(Message::CloseConfirmed(tab.id))),
         ]
         .spacing(8),
@@ -982,12 +847,12 @@ fn close_dialog(tab: &Tab) -> El<'_> {
 /// "Delete this server?", asked from the sidebar's right-click menu.
 fn delete_dialog<'a>(app: &CoShell, alias: &'a str) -> El<'a> {
     let col = column![
-        text(tf("{0} 서버를 삭제할까요?", &[&app.display_of(alias)])).size(theme::FS_L),
+        text(tf("{0} 서버를 삭제할까요?", &[&app.display_of(alias)])).size(theme::FS_L).font(crate::ui::SEMIBOLD),
         muted(tr("저장된 접속 정보가 지워지며 되돌릴 수 없습니다.")),
         Space::new().height(8),
         row![
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(Message::HostDeleteCancel)),
+            btn(tr("취소"), Btn::Plain, Some(Message::HostDeleteCancel)),
             btn(tr("삭제"), Btn::Danger, Some(Message::HostDeleteConfirmed(alias.to_string()))),
         ]
         .spacing(8),
@@ -997,11 +862,7 @@ fn delete_dialog<'a>(app: &CoShell, alias: &'a str) -> El<'a> {
 }
 
 pub(crate) fn dark<'a>(content: impl Into<El<'a>>) -> El<'a> {
-    container(content).width(Length::Fill).height(Length::Fill).style(|_| container::Style {
-        background: Some(Background::Color(theme::bg_0())),
-        ..Default::default()
-    })
-    .into()
+    container(content).width(Length::Fill).height(Length::Fill).style(sheet_fill).into()
 }
 
 fn step_status(st: Step) -> (&'static str, Color, String) {
@@ -1009,7 +870,7 @@ fn step_status(st: Step) -> (&'static str, Color, String) {
         Step::Wait => ("○", theme::text_3(), tr("대기").to_string()),
         Step::Connecting => ("◌", theme::accent(), tr("연결 중…").into()),
         Step::Authenticating => ("◌", theme::accent(), tr("인증 중…").into()),
-        Step::Done(d) => ("✓", theme::ok(), tf("완료 · {0}ms", &[&d.as_millis()])),
+        Step::Done(d) => ("✓", theme::ok(), tf("완료 {0}ms", &[&d.as_millis()])),
     }
 }
 
@@ -1030,11 +891,7 @@ fn connect_card(tab: &Tab) -> El<'_> {
     ]
     .align_y(Alignment::Center);
     if let Some(c) = env_color(tab.env) {
-        title = title.push(container(text(tab.env.label()).size(theme::FS_S).font(MEDIUM).color(c)).padding([2, 8]).style(move |_| container::Style {
-            background: Some(Background::Color(alpha(c, 0.14))),
-            border: Border { color: alpha(c, 0.4), width: 1.0, radius: R_PILL.into() },
-            ..Default::default()
-        }));
+        title = title.push(tag(tab.env.label(), c));
     }
     let states: Vec<Step> = (0..tab.route.len()).map(|i| tab.steps.get(i).copied().unwrap_or(Step::Wait)).collect();
     let route = Route { names: std::iter::once(tr("내 컴퓨터").to_string()).chain(tab.route.iter().cloned()).collect(), states: states.clone(), t };
@@ -1052,7 +909,7 @@ fn connect_card(tab: &Tab) -> El<'_> {
         let jump = i + 1 < tab.route.len() && hops > 0;
         col = col.push(step_row(states[i], label.clone(), jump, t));
     }
-    col = col.push(Space::new().height(6)).push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Ghost, Some(Message::Close(tab.id)))]);
+    col = col.push(Space::new().height(6)).push(row![Space::new().width(Length::Fill), btn(tr("취소"), Btn::Plain, Some(Message::Close(tab.id)))]);
     container(col).padding(22).width(CONNECT_W).style(move |_| container::Style {
         background: Some(Background::Color(theme::bg_1())),
         border: Border { color: theme::line_2(), width: 1.0, radius: R_CARD.into() },
@@ -1180,15 +1037,11 @@ impl<M> iced::widget::canvas::Program<M> for StepMark {
 
 fn failed_card<'a>(tab: &'a Tab, err: &'a str) -> El<'a> {
     let reason = container(
-        column![text(tr("오류 내용")).size(theme::FS_S).font(MEDIUM).color(theme::text_3()), text(err.to_string()).size(theme::FS_S).font(crate::fonts::MONO).color(theme::err_tx())].spacing(4),
+        column![text(tr("오류 내용")).size(theme::FS_S).font(MEDIUM).color(theme::text_3()), text(err.to_string()).size(theme::FS_S).font(crate::fonts::mono()).color(theme::err_tx())].spacing(4),
     )
     .padding([10, 12])
     .width(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(Background::Color(theme::bg_0())),
-        border: Border { color: theme::line(), width: 1.0, radius: R_CONTROL.into() },
-        ..Default::default()
-    });
+    .style(crate::controls::inset);
     container(
         column![
             row![
@@ -1205,7 +1058,7 @@ fn failed_card<'a>(tab: &'a Tab, err: &'a str) -> El<'a> {
             Space::new().height(4),
             row![
                 Space::new().width(Length::Fill),
-                btn(tr("탭 닫기"), Btn::Ghost, Some(Message::Close(tab.id))),
+                btn(tr("탭 닫기"), Btn::Plain, Some(Message::Close(tab.id))),
                 btn(tr("다시 시도"), Btn::Primary, Some(Message::Retry(tab.id))),
             ]
             .spacing(8),
@@ -1226,11 +1079,7 @@ fn about_dialog(app: &CoShell) -> El<'_> {
     use crate::app::AboutCheck;
     let status: El<'_> = match (&app.about_check, &app.update) {
         (Some(AboutCheck::Checking), _) => text(tr("업데이트 확인 중…")).size(theme::FS_S).color(theme::text_3()).into(),
-        (_, Some(u)) => button(text(tf("{0} 버전으로 업데이트", &[&u.version])).size(theme::FS_S).color(theme::accent()))
-            .padding([2, 8])
-            .style(btn_style(Btn::Ghost))
-            .on_press(Message::UpdateAsk)
-            .into(),
+        (_, Some(u)) => labelled(None, tf("{0} 버전으로 업데이트", &[&u.version]), Btn::Plain, Size::S, Some(Message::UpdateAsk)).into(),
         (Some(AboutCheck::Done), None) => text(tr("최신 버전입니다")).size(theme::FS_S).color(theme::text_3()).into(),
         (Some(AboutCheck::Failed(e)), None) => text(tf("업데이트를 확인하지 못했습니다: {0}", &[e])).size(theme::FS_S).color(theme::err()).into(),
         (None, None) => Space::new().into(),
@@ -1265,14 +1114,14 @@ fn update_dialog(u: &crate::update::Release, busy: bool) -> El<'_> {
     let now = if busy { tr("내려받는 중…") } else if bundled { tr("지금 업데이트") } else { tr("릴리스 페이지 열기") };
     container(
         column![
-            row![crate::icons::icon(&crate::icons::APP, 28.0), text(tf("CoShell {0}", &[&u.version])).size(theme::FS_L)].spacing(10).align_y(Alignment::Center),
+            row![crate::icons::icon(&crate::icons::APP, 28.0), text(tf("CoShell {0}", &[&u.version])).size(theme::FS_L).font(crate::ui::SEMIBOLD)].spacing(10).align_y(Alignment::Center),
             text(tf("지금 쓰는 버전은 {0}입니다.", &[&crate::VERSION])).size(theme::FS_S).color(theme::text_2()),
             muted(what),
             Space::new().height(6),
             row![
                 btn(tr("릴리스 노트"), Btn::Ghost, (!u.page.is_empty()).then(|| Message::OpenLink(u.page.clone()))),
                 Space::new().width(Length::Fill),
-                btn(tr("나중에"), Btn::Ghost, (!busy).then_some(Message::UpdateCancel)),
+                btn(tr("나중에"), Btn::Plain, (!busy).then_some(Message::UpdateCancel)),
                 btn(now, Btn::Primary, (!busy).then_some(Message::UpdateInstall)),
             ]
             .spacing(8)
@@ -1315,13 +1164,9 @@ fn palette(app: &CoShell) -> El<'_> {
                     let e = &app.hosts[*h];
                     let user = e.user.as_deref().map(|u| format!("{u}@")).unwrap_or_default();
                     let port = e.port.filter(|p| *p != coshell_ssh::DEFAULT_PORT).map(|p| format!(":{p}")).unwrap_or_default();
-                    let via = e.proxy_jump.as_deref().map(|j| format!("  ·  via {}", j.replace(',', " › "))).unwrap_or_default();
+                    let via = e.proxy_jump.as_deref().map(|j| format!("   {}", tf("{0} 경유", &[&j.replace(',', " › ")]))).unwrap_or_default();
                     let name = app.display_of(&e.alias);
-                    let title = match app.env_of(&e.alias) {
-                        Env::None => name,
-                        env => format!("{} · {name}", env.label()),
-                    };
-                    (title, format!("{user}{}{port}{via}", e.host()))
+                    (name, format!("{user}{}{port}{via}", e.host()))
                 }
                 PaletteItem::Direct(q) => (tf("직접 접속: {0}", &[&q]), tr("~/.ssh/config 규칙 적용").into()),
                 PaletteItem::NewLocal => (tr("새 로컬 셸").into(), "⌘T".into()),
@@ -1335,6 +1180,10 @@ fn palette(app: &CoShell) -> El<'_> {
                 PaletteItem::Tunnels => (tr("포트 터널 열기").into(), tr("터널").into()),
                 PaletteItem::ClearTerm => (tr("현재 터미널 화면 지우기").into(), "clear".into()),
             };
+            let env = match item {
+                PaletteItem::Host(h) => Some(app.env_of(&app.hosts[*h].alias)).and_then(|e| theme::env(e).map(|c| crate::ui::tag(e.label(), c))),
+                _ => None,
+            };
             let kind = match item {
                 PaletteItem::Host(_) | PaletteItem::Direct(_) => tr("서버 전환"),
                 PaletteItem::AiCheck | PaletteItem::AiAttach | PaletteItem::NewChat => tr("AI 코파일럿"),
@@ -1343,48 +1192,36 @@ fn palette(app: &CoShell) -> El<'_> {
                 PaletteItem::Settings | PaletteItem::About => "CoShell",
             };
             let selected = i == p.selected;
-            let tag = container(text(kind).size(theme::FS_XS).color(theme::text_2())).padding([2, 8]).style(|_| container::Style {
-                background: Some(Background::Color(theme::bg_0())),
-                border: Border { color: theme::line(), width: 1.0, radius: theme::R_S.into() },
-                ..Default::default()
-            });
             button(
                 row![
                     column![
-                        text(title).size(theme::FS_S).font(MEDIUM).color(if selected { theme::accent_hi() } else { theme::slate_100() }),
+                        row![crate::controls::found(&title, &p.query, theme::FS_M, MEDIUM, if selected { theme::accent_hi() } else { theme::slate_100() })].push(env).spacing(8).align_y(Alignment::Center),
                         text(sub).size(theme::FS_S).color(theme::text_3())
                     ]
                     .spacing(2)
                     .width(Length::Fill),
-                    tag,
+                    text(kind).size(theme::FS_XS).color(theme::text_3()),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
             )
             .width(Length::Fill)
-            .padding([10, 12])
+            .padding([8, 10])
             .on_press(Message::PalettePick(item.clone()))
-            .style(move |_, status| button::Style {
-                background: Some(Background::Color(
-                    if selected { theme::selected() } else if matches!(status, button::Status::Hovered) { theme::hover() } else { Color::TRANSPARENT },
-                )),
-                text_color: theme::text(),
-                border: Border { radius: R_ROW.into(), ..Default::default() },
-                ..Default::default()
-            })
+            .style(row_style(selected, R_DIALOG - 6.0))
             .into()
         })
         .collect();
     let list: El<'_> = if rows.is_empty() {
         container(text(tr("검색 결과가 없습니다")).size(theme::FS_S).color(theme::text_3())).center_x(Length::Fill).padding([24, 0]).into()
     } else {
-        scroll(column(rows).spacing(4).padding(8)).height(Length::Shrink).into()
+        scroll(column(rows).spacing(2).padding(6)).height(Length::Shrink).into()
     };
     let card = container(
         column![
             container(
                 row![
-                    crate::icons::tinted(&SEARCH, 16.0, theme::accent_tx()),
+                    crate::icons::tinted(&SEARCH, 16.0, theme::text_2()),
                     text_input(tr("서버 전환, 빠른 명령어 실행, AI 진단…"), &p.query)
                         .id(PALETTE_INPUT)
                         .on_input(Message::PaletteQuery)
@@ -1423,14 +1260,14 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
     match &q.kind {
         HostKeyKind::Unknown => container(
             column![
-                row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::text_2()), text(tr("처음 접속하는 서버입니다")).size(theme::FS_L)].spacing(8).align_y(Alignment::Center),
+                row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::text_2()), text(tr("처음 접속하는 서버입니다")).size(theme::FS_L).font(crate::ui::SEMIBOLD)].spacing(8).align_y(Alignment::Center),
                 mono(hop, theme::FS_S, theme::text_2()),
                 muted(tr("서버가 보낸 호스트 키 지문입니다. 서버 관리자에게 받은 지문과 같은지 확인하세요.")),
                 fingerprint_box(format!("{}  {}", q.algorithm, q.fingerprint), theme::line_2(), theme::text()),
                 muted(tr("저장하면 known_hosts에 추가되고 다음부터는 묻지 않습니다.")),
                 Space::new().height(6),
                 row![
-                    btn(tr("취소"), Btn::Ghost, Some(Message::HostKeyAnswer(id, HostKeyDecision::Reject))),
+                    btn(tr("취소"), Btn::Plain, Some(Message::HostKeyAnswer(id, HostKeyDecision::Reject))),
                     Space::new().width(Length::Fill),
                     btn(tr("이번만 접속"), Btn::Plain, Some(Message::HostKeyAnswer(id, HostKeyDecision::AcceptOnce))),
                     btn(tr("신뢰하고 저장"), Btn::Primary, Some(Message::HostKeyAnswer(id, HostKeyDecision::AcceptAndSave))),
@@ -1447,7 +1284,7 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
             let matches = confirm == q.host;
             container(
                 column![
-                    row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::err_tx()), text(tr("서버 호스트 키가 변경되었습니다")).size(theme::FS_L).color(theme::err_tx())]
+                    row![crate::icons::tinted(&crate::icons::SHIELD_CHECK, 18.0, theme::err_tx()), text(tr("서버 호스트 키가 변경되었습니다")).size(theme::FS_L).font(crate::ui::SEMIBOLD).color(theme::err_tx())]
                         .spacing(8)
                         .align_y(Alignment::Center),
                     container(
@@ -1455,25 +1292,15 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
                         .size(theme::FS_S)
                         .color(theme::err_tx())
                     )
-                    .padding(10)
-                    .style(|_| container::Style {
-                        background: Some(Background::Color(alpha(theme::err(), 0.08))),
-                        border: Border { color: alpha(theme::err(), 0.35), width: 1.0, radius: R_CONTROL.into() },
-                        ..Default::default()
-                    }),
+                    .padding([8, 11])
+                    .style(notice(theme::err())),
                     text(tr("지금 받은 키")).size(theme::FS_S).color(theme::text_2()),
                     fingerprint_box(format!("{}  {}", q.algorithm, q.fingerprint), alpha(theme::err(), 0.5), theme::err_tx()),
                     muted(tr("서버 관리자에게 키 변경 여부를 확인하기 전에는 접속하지 마세요.")),
                     text(tf("교체하려면 서버 주소 \"{0}\"을(를) 입력하세요 (기존 파일은 known_hosts.old로 백업)", &[&q.host]))
                         .size(theme::FS_S)
                         .color(theme::text_2()),
-                    text_input(tr("서버 주소 입력"), confirm)
-                        .id(CONFIRM_INPUT)
-                        .on_input(move |s| Message::HostKeyConfirm(id, s))
-                        .font(typed_font(confirm))
-                        .size(theme::FS_S)
-                        .padding([7, 10])
-                        .style(input_style),
+                    crate::controls::code_field(tr("서버 주소 입력"), confirm).id(CONFIRM_INPUT).on_input(move |s| Message::HostKeyConfirm(id, s)),
                     Space::new().height(6),
                     row![
                         btn(tr("키 교체 후 접속"), Btn::Danger, matches.then_some(Message::HostKeyAnswer(id, HostKeyDecision::ReplaceAndSave))),
@@ -1493,12 +1320,11 @@ fn hostkey_dialog<'a>(tab: &'a Tab, q: &'a HostKeyQuery, confirm: &'a str) -> El
 
 fn fingerprint_box<'a>(s: String, line: Color, color: Color) -> El<'a> {
     container(mono(s, theme::FS_S, color))
-        .padding([9, 12])
+        .padding([8, 11])
         .width(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(theme::bg_0())),
-            border: Border { color: line, width: 1.0, radius: R_CONTROL.into() },
-            ..Default::default()
+        .style(move |t| {
+            let s = crate::controls::inset(t);
+            container::Style { border: Border { color: line, ..s.border }, ..s }
         })
         .into()
 }
@@ -1506,21 +1332,18 @@ fn fingerprint_box<'a>(s: String, line: Color, color: Color) -> El<'a> {
 fn interactive_dialog<'a>(tab: &'a Tab, q: &'a InteractiveQuery, answers: &'a [Zeroizing<String>], save: bool) -> El<'a> {
     let id = tab.id;
     let title = if q.name.is_empty() { tr("인증 필요").to_string() } else { q.name.clone() };
-    let mut col = column![text(title).size(theme::FS_L), mono(q.label.clone(), theme::FS_S, theme::text_2())].spacing(8);
+    let mut col = column![text(title).size(theme::FS_L).font(crate::ui::SEMIBOLD), mono(q.label.clone(), theme::FS_S, theme::text_2())].spacing(8);
     if !q.instructions.is_empty() {
         col = col.push(muted(q.instructions.clone()));
     }
     let last = q.prompts.len().saturating_sub(1);
     for (i, p) in q.prompts.iter().enumerate() {
         let value = answers.get(i).map(|z| z.as_str()).unwrap_or("");
-        let mut input = text_input("", value)
+        let mut input = field("", value)
             .id(prompt_input_id(i))
             .on_input(move |s| Message::PromptInput(id, i, s))
             .secure(!p.echo)
-            .font(crate::fonts::MONO)
-            .size(theme::FS_M)
-            .padding([8, 10])
-            .style(input_style);
+            .font(crate::fonts::mono());
         if i == last {
             input = input.on_submit(Message::PromptSubmit(id));
         }
@@ -1539,7 +1362,7 @@ fn interactive_dialog<'a>(tab: &'a Tab, q: &'a InteractiveQuery, answers: &'a [Z
     col = col.push(Space::new().height(6)).push(
         row![
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(Message::PromptCancel(id))),
+            btn(tr("취소"), Btn::Plain, Some(Message::PromptCancel(id))),
             btn(tr("확인"), Btn::Primary, Some(Message::PromptSubmit(id))),
         ]
         .spacing(8),

@@ -31,7 +31,7 @@ svg_handle!(ERASER, "icons/eraser.svg");
 // The dock's own icons.
 svg_handle!(DOCK_TERMINAL, "icons/dock-terminal.svg");
 svg_handle!(CHAT, "icons/chat.svg");
-svg_handle!(GRID, "icons/grid.svg");
+svg_handle!(GRID, "icons/sliders.svg");
 svg_handle!(SEARCH, "icons/search.svg");
 svg_handle!(LOCK, "icons/lock.svg");
 svg_handle!(LOCK_OPEN, "icons/lock-open.svg");

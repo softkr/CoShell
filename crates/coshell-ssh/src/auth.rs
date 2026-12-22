@@ -122,7 +122,7 @@ pub(crate) async fn authenticate(
             keyboard_interactive(handle, &cx, &mut saved).await?
         } else if remaining.contains(&MethodKind::Password) {
             let prompt = InteractivePrompt {
-                text: if crate::english() { format!("Password for {}", cx.label) } else { format!("{} 비밀번호", cx.label) },
+                text: if crate::english() { "Password" } else { "비밀번호" }.to_string(),
                 echo: false,
             };
             let pw = cx.ask("", "", vec![prompt], true).await?;

@@ -5,7 +5,7 @@ use coshell_ai::profile::KeySource;
 use coshell_ai::{AuthStyle, Format, Role, chat_url, models_url};
 use iced::widget::text::Span;
 use iced::widget::text_editor;
-use iced::widget::{Space, button, column, container, pick_list, row, span, text, text_input};
+use iced::widget::{Space, button, column, container, row, span, text};
 use iced::{Alignment, Background, Border, Color, Font, Length, Padding};
 
 use crate::ai::{Exec, ExecState, Settings, Turn};
@@ -15,7 +15,8 @@ use crate::context_menu::ContextMenu;
 use crate::theme::{self, alpha};
 use crate::icons::{CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, COPY, PAPERCLIP, PENCIL, PLUS, X};
 use crate::selectable::Selectable;
-use crate::ui::{Btn, El, SEMIBOLD, btn, input_style, mono, muted, tip};
+use crate::controls::{Size, code_field, picker};
+use crate::ui::{Btn, El, SEMIBOLD, btn, mono, muted, tip};
 
 /// The first code block's run button (tests click it by this id).
 pub const RUN_BTN: &str = "ai-run";
@@ -70,14 +71,13 @@ pub(crate) fn profile_pick(app: &CoShell, bare: bool) -> El<'_> {
     rows.push(pick_row(tr("AI 설정").into(), None, theme::text_2(), false, Message::AiSettingsOpen));
     let chip = pick_chip(active.name.clone(), if bare { theme::text_2() } else { theme::text() }, open, AiPick::Profile);
     ContextMenu::new(chip, Message::AiPickMenu(Some(AiPick::Profile)), Message::AiPickMenu(None))
-        .menu(open.then(|| pick_menu(rows)))
+        .menu(open.then(|| crate::controls::menu_card(PICK_MENU_W, rows)))
         .drop_down()
         .into()
 }
 
 /// The status bar's pickers' text and room around it.
 const PICK_TEXT: f32 = theme::FS_S;
-const PICK_PAD: [u16; 2] = [2, 6];
 /// Every picker's menu is the same width, whatever its choices are called.
 const PICK_MENU_W: f32 = 236.0;
 
@@ -90,29 +90,7 @@ fn pick_chip<'a>(label: String, ink: Color, open: bool, pick: AiPick) -> El<'a> 
     ]
     .spacing(3)
     .align_y(Alignment::Center);
-    button(face).padding(PICK_PAD).on_press(Message::AiPickMenu(Some(pick))).style(move |_, st| {
-        let hover = open || matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: hover.then_some(Background::Color(theme::chip())),
-            border: Border { radius: 4.0.into(), ..Default::default() },
-            ..Default::default()
-        }
-    })
-    .into()
-}
-
-/// The card a picker's choices sit on.
-fn pick_menu<'a>(rows: Vec<El<'a>>) -> El<'a> {
-    container(iced::widget::Column::with_children(rows).spacing(2))
-        .padding(6)
-        .width(PICK_MENU_W)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::bg_2())),
-            border: Border { color: theme::line_2(), width: 1.0, radius: crate::ui::R_CONTROL.into() },
-            shadow: crate::ui::float_shadow(),
-            ..Default::default()
-        })
-        .into()
+    button(container(face).center_y(Length::Fill)).height(crate::ui::BAR_H).padding([0, 6]).on_press(Message::AiPickMenu(Some(pick))).style(crate::ui::row_style(open, 5.0)).into()
 }
 
 /// One choice in a picker's menu: its name, one line of what it means, and a check
@@ -130,15 +108,7 @@ fn pick_row<'a>(label: String, hint: Option<String>, ink: Color, current: bool, 
         .width(Length::Fill)
         .padding([6, 10])
         .on_press(msg)
-        .style(move |_, st| {
-            let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: hover.then_some(Background::Color(theme::bg_3())),
-                text_color: ink,
-                border: Border { radius: 6.0.into(), ..Default::default() },
-                ..Default::default()
-            }
-        })
+        .style(crate::controls::menu_row_style)
         .into()
 }
 
@@ -172,14 +142,14 @@ pub(crate) fn mode_pick<'a>(app: &CoShell, tab: &Tab, bare: bool) -> El<'a> {
     let mode = app.agent_mode(tab);
     let full = mode == Agent::Full;
     let open = app.pick_menu == Some(AiPick::Mode);
-    let rows = agent_choices()
+    let rows: Vec<El<'a>> = agent_choices()
         .into_iter()
         .map(|m| pick_row(m.to_string(), Some(mode_hint(m).to_string()), if m == Agent::Full { theme::warn() } else { theme::text() }, m == mode, Message::AiMode(id, m)))
         .collect();
     let chip = pick_chip(mode.to_string(), if full { theme::warn() } else if bare { theme::text_2() } else { theme::text() }, open, AiPick::Mode);
     container(
         ContextMenu::new(chip, Message::AiPickMenu(Some(AiPick::Mode)), Message::AiPickMenu(None))
-            .menu(open.then(|| pick_menu(rows)))
+            .menu(open.then(|| crate::controls::menu_card(PICK_MENU_W, rows)))
             .drop_down(),
     )
     .id(iced::widget::Id::new(MODE_PICK))
@@ -214,7 +184,7 @@ pub(crate) fn where_to<'a>(app: &'a CoShell, tab: &'a Tab, compact: bool) -> Vec
             crate::ui::tip(text(count).size(theme::FS_S).color(theme::text_2()), way, iced::widget::tooltip::Position::Top)
         } else {
             crate::ui::tip(
-                text(way).size(theme::FS_XS).font(crate::fonts::MONO).color(theme::text_3()).wrapping(iced::widget::text::Wrapping::None),
+                text(way).size(theme::FS_XS).font(crate::fonts::mono()).color(theme::text_3()).wrapping(iced::widget::text::Wrapping::None),
                 count,
                 iced::widget::tooltip::Position::Top,
             )
@@ -247,7 +217,7 @@ pub(crate) fn dock_tools<'a>(app: &'a CoShell, tab: &'a Tab) -> Option<El<'a>> {
         tools = tools.push(
             row![
                 chip(format!("{}{masked}", a.label)),
-                button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(3).style(crate::ui::btn_style(Btn::Ghost)).on_press(Message::AiDetach(id)),
+                crate::ui::close_btn(Message::AiDetach(id)),
             ]
             .align_y(Alignment::Center),
         );
@@ -415,7 +385,7 @@ fn plain<'a>(s: &str, font: Font, size: f32, line_height: f32, color: Color) -> 
 
 /// Monospace output, selectable.
 fn mono_sel<'a>(s: &str, size: f32, color: Color) -> El<'a> {
-    plain(s, crate::fonts::MONO, size, (size * 1.4).round(), color)
+    plain(s, crate::fonts::mono(), size, crate::ui_term::output_line_h(), color)
 }
 
 fn user_turn(t: &Turn) -> El<'_> {
@@ -425,7 +395,7 @@ fn user_turn(t: &Turn) -> El<'_> {
     }
     col = col.push(plain(&t.text, BOLD, QUESTION_TEXT, (QUESTION_TEXT * 1.55).round(), theme::slate_100()));
     // A question: the `#` that asked it in the margin, the words in the interface's face.
-    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold)).color(theme::accent_hi())).center_y((QUESTION_TEXT * 1.55).round());
+    let mark = container(text("#").size(QUESTION_TEXT).font(crate::fonts::code(iced::font::Weight::Bold)).color(theme::accent_hi())).center_y((QUESTION_TEXT * 1.55).round());
     container(crate::ui::gutter_row(mark, Color::TRANSPARENT, col)).padding(Padding::ZERO.top(8.0)).into()
 }
 
@@ -444,7 +414,7 @@ fn inline<'a>(s: &str, size: f32, bold_all: bool) -> El<'a> {
     let mut spans: Vec<Span<'a, (), Font>> = Vec::new();
     for (i, part) in s.split('`').enumerate() {
         if i % 2 == 1 {
-            spans.push(span(format!(" {part} ")).font(crate::fonts::MONO).size(size - 1.0).color(theme::slate_100()).background(theme::chip()));
+            spans.push(span(format!(" {part} ")).font(crate::fonts::mono()).size(size - 1.0).color(theme::slate_100()).background(theme::chip()).border(Border { radius: theme::R_S.into(), ..Default::default() }));
             continue;
         }
         for (j, piece) in part.split("**").enumerate() {
@@ -541,7 +511,7 @@ fn prose<'a>(s: &str) -> El<'a> {
 fn cmd_card_style(line: Color) -> impl Fn(&iced::Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(theme::card())),
-        border: Border { color: line, width: 1.0, radius: crate::ui::R_CONTROL.into() },
+        border: Border { color: line, width: 1.0, radius: crate::ui::R_CARD.into() },
         ..Default::default()
     }
 }
@@ -550,24 +520,11 @@ fn cmd_card_style(line: Color) -> impl Fn(&iced::Theme) -> container::Style {
 /// to run is never cut short.
 fn cmd_line<'a>(cmd: &str) -> El<'a> {
     row![
-        text("$").size(theme::FS_M).font(crate::fonts::MONO).color(theme::text_3()),
-        container(text(cmd.to_string()).size(theme::FS_M).font(crate::fonts::MONO).color(theme::text()).wrapping(text::Wrapping::WordOrGlyph)).width(Length::Fill),
+        text("$").size(crate::fonts::code_size()).font(crate::fonts::mono()).color(theme::text_3()),
+        container(text(cmd.to_string()).size(crate::fonts::code_size()).font(crate::fonts::mono()).color(theme::text()).wrapping(text::Wrapping::WordOrGlyph)).width(Length::Fill),
     ]
     .spacing(8)
     .into()
-}
-
-/// Small bordered button on a command card (해석, ✎).
-fn card_btn<'a>(content: impl Into<El<'a>>, msg: Option<Message>) -> button::Button<'a, Message> {
-    button(content).padding([4, 8]).on_press_maybe(msg).style(|_, st| {
-        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: Some(Background::Color(if hover { theme::bg_3() } else { theme::bg_2() })),
-            text_color: if hover { theme::accent_hi() } else { theme::slate_300() },
-            border: Border { color: theme::line(), width: 1.0, radius: theme::R_M.into() },
-            ..Default::default()
-        }
-    })
 }
 
 /// A saved run keeps the command in IN and its status in the heading.
@@ -582,21 +539,21 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     let interpret = tf("방금 실행한 `{0}` 결과를 해석하고 다음 단계를 알려줘.", &[&e.cmd]);
     // Who ran it; the command itself is said once, under IN.
     let mut head = row![
-        container(text(status).size(theme::FS_S).font(crate::ui::MEDIUM).color(color)).center_y(22),
+        container(text(status).size(theme::FS_S).font(crate::ui::MEDIUM).color(color)).center_y(RUN_HEAD_H),
         Space::new().width(Length::Fill),
     ]
     .spacing(10)
     .align_y(Alignment::Center);
     if done {
         head = head.push(tip(
-            card_btn(text(tr("해석")).size(theme::FS_XS), (!tab.chat.is_working()).then(|| Message::AiSuggest(tab.id, interpret))),
+            crate::ui::labelled(None, tr("해석"), Btn::Plain, Size::S, (!tab.chat.is_working()).then(|| Message::AiSuggest(tab.id, interpret))),
             tr("AI에게 결과 해석 요청"),
             iced::widget::tooltip::Position::Top,
         ));
     }
     // What went in and what came out, each under a small grey label; both can be selected.
-    let label = |s: &'static str| container(text(s).size(theme::FS_S).font(crate::fonts::MONO).color(theme::text_3())).width(crate::ui::IO_LABEL_W).center_y(17);
-    let input = row![label("IN"), container(mono_sel(&e.cmd, theme::FS_S, theme::text())).width(Length::Fill)];
+    let label = |s: &'static str| container(text(s).size(theme::FS_S).font(crate::fonts::mono()).color(theme::text_3())).width(crate::ui::IO_LABEL_W).center_y(crate::ui_term::output_line_h());
+    let input = row![label("IN"), container(mono_sel(&e.cmd, crate::fonts::code_size(), theme::slate_100())).width(Length::Fill)];
     let out_text = match &e.state {
         ExecState::Done { output, .. } if output.trim().is_empty() => tr("(출력 없음)").to_string(),
         ExecState::Done { output, .. } => output.trim_end().to_string(),
@@ -608,9 +565,9 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
     let more = lines > OUT_PREVIEW;
     let shown = if e.open || !more { out_text } else { out_text.lines().take(OUT_PREVIEW).collect::<Vec<_>>().join("\n") };
     let mut out_body = column![if e.open {
-        container(crate::ui::scroll(container(mono_sel(&shown, theme::FS_S, theme::slate_300())).width(Length::Fill)).height(Length::Shrink)).max_height(EXEC_OUTPUT_MAX_H).into()
+        container(crate::ui::scroll(container(mono_sel(&shown, crate::fonts::code_size(), alpha(theme::text(), 0.9))).width(Length::Fill)).height(Length::Shrink)).max_height(EXEC_OUTPUT_MAX_H).into()
     } else {
-        mono_sel(&shown, theme::FS_S, theme::slate_300())
+        mono_sel(&shown, crate::fonts::code_size(), alpha(theme::text(), 0.9))
     }]
     .spacing(4);
     // Opening and closing is its own link, so dragging over the output only selects.
@@ -622,14 +579,17 @@ fn exec_panel<'a>(tab: &'a Tab, index: usize, run: usize, e: &'a Exec) -> El<'a>
         }));
     }
     let output = row![label("OUT"), container(out_body).width(Length::Fill)].width(Length::Fill);
-    let mut col = column![head, input].spacing(6);
+    let mut col = column![head, input].spacing(2);
     if !matches!(e.state, ExecState::Running | ExecState::Typed) {
         col = col.push(output);
     }
     let (actor, ink) = if e.manual { (tr("수동"), theme::text_2()) } else { ("AI", theme::accent_hi()) };
-    let mark = container(text(actor).size(theme::FS_XS).font(SEMIBOLD).color(ink)).center_y(22);
+    let mark = container(text(actor).size(theme::FS_XS).font(SEMIBOLD).color(ink)).center_y(RUN_HEAD_H);
     crate::ui::gutter_row(mark, alpha(theme::accent(), 0.8), col)
 }
+
+/// Height of a run's heading: as tall as the small button that can be in it.
+pub(crate) const RUN_HEAD_H: f32 = Size::S.height();
 
 /// Lines of output shown before expansion.
 const OUT_PREVIEW: usize = 6;
@@ -640,14 +600,7 @@ fn risk_badge<'a>(r: Risk) -> El<'a> {
         Risk::Mid => (theme::warn(), tr("주의")),
         Risk::High => (theme::err_tx(), tr("위험")),
     };
-    container(text(label).size(theme::FS_XS).font(crate::ui::MEDIUM).color(c))
-        .padding([1, 6])
-        .style(move |_| container::Style {
-            background: Some(Background::Color(alpha(c, 0.15))),
-            border: Border { color: alpha(c, 0.25), width: 1.0, radius: theme::R_S.into() },
-            ..Default::default()
-        })
-        .into()
+    crate::ui::tag(label, c).into()
 }
 
 /// A leading `# …` comment line describes the command.
@@ -689,19 +642,12 @@ fn command_card<'a>(tab: &'a Tab, index: usize, lang: String, code: String, clos
     }
     actions = actions.push(Space::new().width(Length::Fill));
     if confirming {
-        actions = actions.push(
-            button(text(tr("취소")).size(theme::FS_S)).padding([4, 8]).on_press(Message::AiRunCancel(tab.id)).style(|_, st| button::Style {
-                background: Some(Background::Color(theme::bg_3())),
-                text_color: if matches!(st, button::Status::Hovered) { theme::text() } else { theme::slate_300() },
-                border: Border { radius: theme::R_M.into(), ..Default::default() },
-                ..Default::default()
-            }),
-        );
+        actions = actions.push(crate::ui::labelled(None, tr("취소"), Btn::Ghost, Size::M, Some(Message::AiRunCancel(tab.id))));
     } else {
         actions = actions
-            .push(tip(card_btn(crate::icons::tinted(&COPY, 12.0, theme::text_2()), Some(Message::AiCopy(cmd.clone()))).padding(6), tr("복사"), iced::widget::tooltip::Position::Top))
+            .push(tip(crate::ui::icon_face(&COPY, Btn::Ghost, Size::M, Some(Message::AiCopy(cmd.clone()))), tr("복사"), iced::widget::tooltip::Position::Top))
             .push(tip(
-                card_btn(crate::icons::tinted(&PENCIL, 12.0, theme::text_2()), insert.then(|| Message::TermInsert(cmd.clone()))).padding(6),
+                crate::ui::icon_face(&PENCIL, Btn::Ghost, Size::M, insert.then(|| Message::TermInsert(cmd.clone()))),
                 tr("터미널 입력창에 붙여넣기 (수정 후 실행)"),
                 iced::widget::tooltip::Position::Top,
             ));
@@ -714,15 +660,11 @@ fn command_card<'a>(tab: &'a Tab, index: usize, lang: String, code: String, clos
         } else {
             tr("되돌리기 어려운 명령어입니다. 실행하시겠습니까?").to_string()
         };
-        col = col.push(container(text(msg).size(theme::FS_S).color(alpha(theme::warn(), 0.9))).padding([6, 10]).width(Length::Fill).style(|_| container::Style {
-            background: Some(Background::Color(alpha(theme::warn(), 0.1))),
-            border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
-            ..Default::default()
-        }));
+        col = col.push(container(text(msg).size(theme::FS_S).color(theme::warn())).padding([8, 11]).width(Length::Fill).style(crate::ui::notice(theme::warn())));
     }
     // Asking is said by the notice inside; the card only firms its edge.
     let border = if confirming { theme::line_2() } else { theme::line() };
-    container(col).padding([10, 12]).width(Length::Fill).style(cmd_card_style(border)).into()
+    container(col).padding(Padding { top: 10.0, right: 8.0, bottom: 8.0, left: 14.0 }).width(Length::Fill).style(cmd_card_style(border)).into()
 }
 
 /// Run = insert + Enter. A risky command first turns the button into "click again to run".
@@ -736,11 +678,10 @@ fn run_button<'a>(tab: &'a Tab, index: usize, cmd: &str, enabled: bool, multilin
     let msg = enabled.then(|| Message::AiRun(tab.id, index, cmd.to_string()));
     if enabled && tab.chat.run_confirm.as_deref() == Some(cmd) {
         let label = if tab.env == crate::hosts::Env::Prod { tr("운영 실행") } else { tr("한 번 더 눌러 실행") };
-        let b = button(text(label).size(theme::FS_S).font(SEMIBOLD)).padding([4, 8]).on_press_maybe(msg).style(|_, st| button::Style {
-            background: Some(Background::Color(if matches!(st, button::Status::Hovered) { theme::warn() } else { theme::alpha(theme::warn(), 0.88) })),
-            text_color: theme::on_accent(),
-            border: Border { radius: theme::R_M.into(), ..Default::default() },
-            ..Default::default()
+        let b = crate::ui::labelled(None, label, Btn::Plain, Size::M, msg).style(|t, st| {
+            let s = crate::controls::btn_style(Btn::Primary, Size::M)(t, st);
+            let deep = matches!(st, button::Status::Hovered | button::Status::Pressed);
+            button::Style { background: Some(Background::Color(if deep { alpha(theme::warn(), 0.85) } else { theme::warn() })), ..s }
         });
         return container(b).id(RUN_BTN).into();
     }
@@ -753,21 +694,9 @@ fn run_button<'a>(tab: &'a Tab, index: usize, cmd: &str, enabled: bool, multilin
     } else {
         tr("실행")
     };
-    let on = msg.is_some();
-    let b = button(
-        row![iced::widget::text("▶").size(theme::FS_XS), text(tr("실행")).size(theme::FS_S).font(crate::ui::MEDIUM)].spacing(4).align_y(Alignment::Center),
-    )
-    .padding([4, 10])
-    .on_press_maybe(msg)
-    .style(move |_, st| {
-        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed) && on;
-        button::Style {
-            background: Some(Background::Color(if hover { theme::accent() } else { alpha(theme::accent(), if on { 0.15 } else { 0.06 }) })),
-            text_color: if hover { theme::on_accent() } else if on { theme::accent_tx() } else { alpha(theme::accent_tx(), 0.4) },
-            border: Border { color: alpha(theme::accent(), 0.3), width: 1.0, radius: theme::R_M.into() },
-            ..Default::default()
-        }
-    });
+    // The newest suggestion is what the eye is after; older ones step back.
+    let newest = tab.chat.turns.iter().rposition(|t| !t.hidden && t.role == Role::Assistant) == Some(index);
+    let b = crate::ui::labelled(Some(&crate::icons::PLAY), tr("실행"), if newest { Btn::Primary } else { Btn::Plain }, Size::M, msg);
     container(tip(b, tip_text, iced::widget::tooltip::Position::Top)).id(RUN_BTN).into()
 }
 
@@ -780,7 +709,7 @@ fn error_card<'a>(id: TabId, e: &'a str) -> El<'a> {
         ]
         .spacing(8),
     )
-    .padding(12)
+    .padding(14)
     .style(|_| container::Style {
         background: Some(Background::Color(alpha(theme::err(), 0.06))),
         border: Border { color: theme::line(), width: 1.0, radius: crate::ui::R_CARD.into() },
@@ -808,25 +737,7 @@ impl std::fmt::Display for AuthChoice {
 
 /// Multi-line field of the advanced section.
 fn adv_editor<'a>(content: &'a text_editor::Content, placeholder: &'a str, on: fn(text_editor::Action) -> Message) -> El<'a> {
-    iced::widget::text_editor(content)
-        .placeholder(placeholder)
-        .on_action(on)
-        .font(crate::fonts::MONO)
-        .size(theme::FS_S)
-        .height(ADV_EDITOR_H)
-        .padding(8)
-        .style(|_, st| text_editor::Style {
-            background: Background::Color(theme::bg_0()),
-            border: Border {
-                color: if matches!(st, text_editor::Status::Focused { .. }) { alpha(theme::accent(), 0.7) } else { theme::line_2() },
-                width: 1.0,
-                radius: crate::ui::R_CONTROL.into(),
-            },
-            placeholder: theme::text_3(),
-            value: theme::text(),
-            selection: alpha(theme::accent(), 0.35),
-        })
-        .into()
+    crate::controls::area(content, placeholder, ADV_EDITOR_H, on)
 }
 
 /// Paths, auth, headers and parameters for proxies and compatible services (both formats).
@@ -843,25 +754,13 @@ fn advanced(s: &Settings) -> El<'_> {
         + usize::from(!a.anthropic_version.is_empty())
         + usize::from(!a.extra_body.is_empty());
     let title = if count > 0 { tf("고급 설정 ({0})", &[&count]) } else { tr("고급 설정").to_string() };
-    let toggle = button(
-        row![crate::icons::tinted(if s.advanced_open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT }, 10.0, theme::text_3()), text(title).size(theme::FS_S).color(theme::text_2())]
-            .spacing(6)
-            .align_y(Alignment::Center),
-    )
-    .padding([4, 0])
-    .style(crate::ui::btn_style(Btn::Ghost))
-    .on_press(Message::AiSettingsAdvanced);
+    let toggle = crate::ui::labelled(Some(if s.advanced_open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT }), title, Btn::Link, Size::M, Some(Message::AiSettingsAdvanced));
     if !s.advanced_open {
         return column![toggle, muted(tr("프록시·호환 서버용: 요청 경로, 키 전달 방식, 추가 헤더, 최대 토큰, temperature, 추가 JSON"))].spacing(2).into();
     }
     let label = |t: &str| text(t.to_string()).size(theme::FS_S).color(theme::text_2());
     let input = |placeholder: &str, value: &str, f: AdvField| {
-        text_input(placeholder, value)
-            .on_input(move |v| Message::AiSettingsAdv(f, v))
-            .font(crate::fonts::MONO)
-            .size(theme::FS_S)
-            .padding([6, 10])
-            .style(input_style)
+        code_field(placeholder, value).on_input(move |v| Message::AiSettingsAdv(f, v))
     };
     let default_chat = match p.format {
         Format::Anthropic => "/v1/messages",
@@ -869,11 +768,7 @@ fn advanced(s: &Settings) -> El<'_> {
     };
     let auths: Vec<AuthChoice> = AuthStyle::ALL.iter().map(|&x| AuthChoice(x, p.format)).collect();
     let mut auth_row = row![
-        pick_list(auths, Some(AuthChoice(a.auth, p.format)), |c: AuthChoice| Message::AiSettingsAuth(c.0))
-            .text_size(12)
-            .padding([7, 10])
-            .style(crate::ui::pick_style)
-            .menu_style(crate::ui::menu_style)
+        picker(auths, Some(AuthChoice(a.auth, p.format)), |c: AuthChoice| Message::AiSettingsAuth(c.0))
     ]
     .spacing(8);
     if a.auth == AuthStyle::Header {
@@ -941,25 +836,15 @@ pub fn settings_page(s: &Settings) -> El<'_> {
         col.push(
             button(
                 column![
-                    row![text(prof.name.clone()).size(theme::FS_M), if using { text(tr("사용 중")).size(theme::FS_XS).color(theme::ok()) } else { text("") }]
-                        .spacing(6),
+                    row![text(prof.name.clone()).size(theme::FS_M).font(crate::ui::MEDIUM)].extend(using.then(|| text(tr("사용 중")).size(theme::FS_XS).color(theme::ok()).into())).spacing(6).align_y(Alignment::Center),
                     text(prof.format.label()).size(theme::FS_S).color(theme::text_3()),
                 ]
-                .spacing(1),
+                .spacing(2),
             )
             .width(Length::Fill)
             .padding([7, 10])
             .on_press(Message::AiSettingsSelect(i))
-            .style(move |_, st| iced::widget::button::Style {
-                background: Some(Background::Color(if sel || matches!(st, iced::widget::button::Status::Hovered) {
-                    theme::bg_3()
-                } else {
-                    Color::TRANSPARENT
-                })),
-                text_color: theme::text(),
-                border: Border { radius: crate::ui::R_CONTROL.into(), ..Default::default() },
-                ..Default::default()
-            }),
+            .style(crate::ui::row_style(sel, crate::ui::R_ROW)),
         )
     });
     let list = list.push(crate::ui::icon_text_btn(&PLUS, tr("프로필 추가"), Btn::Ghost, Some(Message::AiSettingsAdd)));
@@ -967,13 +852,13 @@ pub fn settings_page(s: &Settings) -> El<'_> {
     let (key_text, key_color) = key_status_text(s);
     let formats = [FormatChoice(Format::Anthropic), FormatChoice(Format::OpenAi)];
     let mut model_row = row![
-        text_input("model id", &p.model).on_input(Message::AiSettingsModel).font(crate::fonts::MONO).size(theme::FS_S).padding([6, 10]).style(input_style),
+        code_field("model id", &p.model).on_input(Message::AiSettingsModel),
         btn(if s.busy { tr("불러오는 중…") } else { tr("목록 불러오기") }, Btn::Plain, (!s.busy).then_some(Message::AiSettingsFetch(false))),
     ]
     .spacing(8);
     if !s.models.is_empty() {
         let sel = s.models.iter().find(|m| **m == p.model).cloned();
-        model_row = model_row.push(pick_list(s.models.clone(), sel, Message::AiSettingsModel).text_size(12).padding([7, 10]).style(crate::ui::pick_style).menu_style(crate::ui::menu_style));
+        model_row = model_row.push(picker(s.models.clone(), sel, Message::AiSettingsModel));
     }
     let status: El<'_> = match &s.status {
         Some(Ok(m)) => row![crate::icons::tinted(&CHECK, 12.0, theme::ok()), text(m.clone()).size(theme::FS_S).color(theme::ok())].spacing(6).align_y(Alignment::Center).into(),
@@ -981,16 +866,10 @@ pub fn settings_page(s: &Settings) -> El<'_> {
         None => Space::new().into(),
     };
     let form = column![
-        field(tr("이름"), text_input("", &p.name).on_input(Message::AiSettingsName).size(theme::FS_M).padding([6, 10]).style(input_style).into()),
+        field(tr("이름"), crate::ui::field("", &p.name).on_input(Message::AiSettingsName).into()),
         field(
             tr("API 형식"),
-            pick_list(formats, Some(FormatChoice(p.format)), |f: FormatChoice| Message::AiSettingsFormat(f.0))
-                .text_size(12)
-                .padding([7, 10])
-                .width(Length::Fill)
-                .style(crate::ui::pick_style)
-                .menu_style(crate::ui::menu_style)
-                .into()
+            picker(formats.to_vec(), Some(FormatChoice(p.format)), |f: FormatChoice| Message::AiSettingsFormat(f.0)).width(Length::Fill).into()
         ),
         note(muted(match p.format {
             Format::Anthropic => tr("Claude와 Anthropic 호환 서버 (DeepSeek, 프록시 등)"),
@@ -998,17 +877,11 @@ pub fn settings_page(s: &Settings) -> El<'_> {
         })),
         field(
             "Base URL",
-            text_input(p.format.default_base(), &p.base_url).on_input(Message::AiSettingsBase).font(crate::fonts::MONO).size(theme::FS_S).padding([6, 10]).style(input_style).into()
+            code_field(p.format.default_base(), &p.base_url).on_input(Message::AiSettingsBase).into()
         ),
         note(mono(format!("POST {}", chat_url(p)), theme::FS_XS, theme::text_3())),
         field(tr("API 키"), row![
-            text_input(tr("새 키 입력 (화면에 다시 표시되지 않음)"), s.key_input.as_str())
-                .on_input(Message::AiSettingsKey)
-                .on_submit(Message::AiSettingsSaveKey)
-                .secure(true)
-                .size(theme::FS_S)
-                .padding([6, 10])
-                .style(input_style),
+            crate::ui::field(tr("새 키 입력"), s.key_input.as_str()).on_input(Message::AiSettingsKey).on_submit(Message::AiSettingsSaveKey).secure(true),
             btn(tr("키 저장"), Btn::Plain, (!s.key_input.is_empty()).then_some(Message::AiSettingsSaveKey)),
             btn(tr("키 삭제"), Btn::Ghost, (s.key_status.get(s.selected) == Some(&KeySource::Keychain)).then_some(Message::AiSettingsDeleteKey)),
         ]

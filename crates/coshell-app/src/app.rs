@@ -36,6 +36,9 @@ pub const ASK_INPUT: &str = "term-ask";
 /// Input for the program running in a block-view tab (no shell prompt on screen).
 pub const RUN_INPUT: &str = "term-run";
 pub const RENAME_INPUT: &str = "tab-rename";
+pub const SERVERS_SEARCH_INPUT: &str = "servers-search";
+pub const FONT_SEARCH_INPUT: &str = "font-search";
+pub const FONT_LIST: &str = "font-list";
 pub const SIDEBAR_SEARCH_INPUT: &str = "sidebar-search";
 /// Two clicks on the active tab within this time start a rename.
 const TAB_DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -47,6 +50,7 @@ const TERMINAL_MIN_W: f32 = 320.0;
 /// Remembered state (window size, zoom, panel) is written this long after it last changed.
 const PERSIST_DELAY: Duration = Duration::from_secs(2);
 /// How often running block commands are checked for being done.
+const STATS_STEP: Duration = Duration::from_millis(40);
 const BLOCK_TICK: Duration = Duration::from_millis(100);
 /// How often transfer progress is redrawn.
 const TRANSFER_TICK: Duration = Duration::from_millis(150);
@@ -246,6 +250,8 @@ pub struct Tab {
     pub exited_at: Option<std::time::Instant>,
     /// Live resource figures (CPU, memory, disk) and the server's OS, polled while connected.
     pub stats: Option<crate::metrics::Stats>,
+    /// The latest reading, which `stats` is on its way to, and when it came.
+    pub reading: Option<(crate::metrics::Stats, std::time::Instant)>,
     /// Remote files (SFTP), opened when the file panel is first shown for this tab.
     pub files: crate::files::Files,
     /// The git branch of the folder the prompt is in, for the prompt's segments.
@@ -253,6 +259,12 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// How long a server has been silent, once that is longer than it should be.
+    pub fn silent_for(&self) -> Option<Duration> {
+        let (_, at) = self.reading.as_ref().filter(|_| !self.is_local() && self.watch.is_some() && !self.exited)?;
+        Some(at.elapsed()).filter(|d| *d > crate::metrics::SILENCE)
+    }
+
     /// Note a command starting here; returns its number.
     pub fn push_meta(&mut self, cmd: &str, source: crate::blocks::Source) -> u64 {
         let seq = self.next_seq;
@@ -314,6 +326,8 @@ pub struct SettingsDraft {
     pub s: Settings,
     pub scrollback: String,
     pub attach_lines: String,
+    /// The list of fonts, while it is open: what is typed to find one.
+    pub fonts: Option<String>,
     pub error: Option<String>,
 }
 
@@ -454,14 +468,13 @@ pub struct CoShell {
     /// Its update check (`None` while closed).
     pub about_check: Option<AboutCheck>,
     pub host_filter: String,
+    /// Which of the servers found Enter opens (↑ and ↓ move it).
+    pub host_pick: usize,
     /// Prod output waiting for the user's OK before it can go to the AI.
     pub attach_confirm: Option<(TabId, Attachment)>,
     pub settings: Settings,
     pub(crate) settings_path: Option<PathBuf>,
     pub settings_draft: Option<SettingsDraft>,
-    /// Terminal font for `settings.font_family` (and the name it was built from).
-    pub term_font: iced::Font,
-    term_font_name: String,
     /// Remembered state changed since the last write.
     pub(crate) state_dirty: bool,
     pub search: Option<Search>,
@@ -622,8 +635,8 @@ pub enum Message {
     DividerDragEnd,
     /// Show / hide the left sidebar.
     SidebarToggle,
-    /// A panel's button on the dock.
-    DockTab(SidebarTab),
+    /// Settings, on the SSH keys page.
+    SettingsKeys,
     /// Show / hide the status bar.
     StatusBarToggle,
     SidebarTab(SidebarTab),
@@ -631,9 +644,6 @@ pub enum Message {
     GroupToggle(String),
     /// Type a command into the active terminal without running it.
     TermInsert(String),
-    /// A connected server's button in the dock: that server in front with its files, or the
-    /// side panel closed when they are already showing.
-    DockServer(TabId),
     /// Clear the active terminal screen (Ctrl+L).
     TermClear,
     /// Ask the AI for a quick health check of the active session.
@@ -644,6 +654,7 @@ pub enum Message {
     AiRunCancel(TabId),
     /// Poll the active session's resource figures.
     StatsTick,
+    StatsStep,
     Stats(TabId, Result<crate::metrics::Stats, String>),
     /// Check whether running block commands are back at a prompt.
     BlockTick,
@@ -710,6 +721,9 @@ pub enum Message {
     SettingsLanguage(settings::Language),
     SettingsFontSize(i8),
     SettingsFontFamily(String),
+    SettingsFonts,
+    SettingsFontQuery(String),
+    SettingsFontDone,
     SettingsScheme(Scheme),
     SettingsCursor(CursorKind),
     SettingsScrollback(String),
@@ -754,6 +768,7 @@ pub enum Message {
     HostTab(HostTab),
     HostGroupPick(String),
     HostFilter(String),
+    HostPick,
     HostEditorClose,
     HostField(HostField, String),
     HostEnv(Env),
@@ -837,7 +852,7 @@ pub enum AdvField {
     Temperature,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shortcut {
     Palette,
     NewLocal,
@@ -915,7 +930,7 @@ impl CoShell {
             }
         };
         let check = if app.settings.update_check { Task::done(Message::UpdateCheck) } else { Task::none() };
-        (app, Task::batch([task, Task::done(Message::InstallMenu), check]))
+        (app, Task::batch([task, Task::done(Message::InstallMenu), check, crate::glass::apply()]))
     }
 
     /// State without touching user files (also used by tests).
@@ -963,12 +978,11 @@ impl CoShell {
             about: false,
             about_check: None,
             host_filter: String::new(),
+            host_pick: 0,
             attach_confirm: None,
             settings: Settings::default(),
             settings_path: None,
             settings_draft: None,
-            term_font: crate::fonts::MONO,
-            term_font_name: String::new(),
             state_dirty: false,
             search: None,
             close_confirm: None,
@@ -1028,6 +1042,41 @@ impl CoShell {
         self.open_target(alias, display)
     }
 
+    /// Whether a search for `query` finds this server: by its name, alias, address, user or group.
+    pub fn host_matches(&self, e: &coshell_ssh::config::HostEntry, query: &str) -> bool {
+        let group = self.host_store.get(&e.alias).and_then(|d| d.group.as_deref()).unwrap_or_default();
+        let port = e.port.map(|p| format!(":{p}")).unwrap_or_default();
+        let address = format!("{}@{}{port}", e.user.as_deref().unwrap_or_default(), e.host());
+        crate::hangul::matches(&[&self.display_of(&e.alias), &e.alias, &address, group, self.env_of(&e.alias).label()], query)
+    }
+
+    /// The server Enter opens while searching: the first one listed, unless ↑ or ↓ moved on.
+    pub fn picked_host(&self) -> Option<String> {
+        let found = self.found_hosts();
+        found.get(self.host_pick.min(found.len().saturating_sub(1))).cloned()
+    }
+
+    /// The servers a search found, in the order they are on screen. Empty when not searching.
+    fn found_hosts(&self) -> Vec<String> {
+        if self.host_filter.trim().is_empty() {
+            Vec::new()
+        } else if self.server_page() {
+            crate::ui_servers::board(self).into_iter().flat_map(|(_, v)| v).map(|c| c.alias).collect()
+        } else {
+            crate::ui_sidebar::listed(self).into_iter().flat_map(|(.., v)| v).map(|e| e.alias.clone()).collect()
+        }
+    }
+
+    /// Whether the server page fills the window: opened, or with no session to show.
+    fn server_page(&self) -> bool {
+        self.host_view || self.tabs.is_empty()
+    }
+
+    /// The search field on screen.
+    fn host_search(&self) -> &'static str {
+        if self.server_page() { SERVERS_SEARCH_INPUT } else { SIDEBAR_SEARCH_INPUT }
+    }
+
     /// Existing groups (store order), for suggestions.
     pub fn groups(&self) -> Vec<String> {
         let mut g: Vec<String> = Vec::new();
@@ -1085,6 +1134,7 @@ impl CoShell {
             watch: None,
             exited_at: None,
             stats: None,
+            reading: None,
             files: crate::files::Files::default(),
             spec: Some((vec![host], app_opts(PathBuf::from("/nonexistent")))),
         });
@@ -1564,6 +1614,7 @@ impl CoShell {
             watch: None,
             exited_at: None,
             stats: None,
+            reading: None,
             files: crate::files::Files::default(),
             spec: None,
         });
@@ -1608,6 +1659,7 @@ impl CoShell {
             watch: None,
             exited_at: None,
             stats: None,
+            reading: None,
             files: crate::files::Files::default(),
             spec: Some((chain, opts)),
         });
@@ -1664,13 +1716,7 @@ impl CoShell {
             .hosts
             .iter()
             .enumerate()
-            .filter(|(_, h)| {
-                q.is_empty()
-                    || h.alias.to_lowercase().contains(&q)
-                    || self.display_of(&h.alias).to_lowercase().contains(&q)
-                    || h.host().to_lowercase().contains(&q)
-                    || h.user.as_deref().is_some_and(|u| u.to_lowercase().contains(&q))
-            })
+            .filter(|(_, h)| self.host_matches(h, &q))
             .map(|(i, _)| PaletteItem::Host(i))
             .collect();
         let exact = self.hosts.iter().any(|h| h.alias.eq_ignore_ascii_case(&q));
@@ -1960,11 +2006,8 @@ impl CoShell {
                 if !self.resizing {
                     return Task::none();
                 }
-                // The panel starts where the dock ends.
-                let dock = crate::ui_sidebar::DOCK_W;
-                let room = (self.settings.window.width - dock - TERMINAL_MIN_W).max(settings::SIDEBAR_W_MIN);
-                let max = settings::SIDEBAR_W_MAX.min(room);
-                self.settings.sidebar_width = (x - dock).clamp(settings::SIDEBAR_W_MIN, max);
+                let room = (self.settings.window.width - TERMINAL_MIN_W).max(settings::SIDEBAR_W_MIN);
+                self.settings.sidebar_width = x.clamp(settings::SIDEBAR_W_MIN, settings::SIDEBAR_W_MAX.min(room));
                 self.state_dirty = true;
                 Task::none()
             }
@@ -1986,15 +2029,6 @@ impl CoShell {
                 self.sidebar_tab = t;
                 Task::none()
             }
-            // The dock: a panel's button opens it, and closes it when it is the one showing.
-            Message::DockTab(t) => {
-                if self.settings.sidebar_open && self.sidebar_tab == t {
-                    return self.update(Message::SidebarToggle);
-                }
-                self.settings.sidebar_open = true;
-                self.state_dirty = true;
-                self.update(Message::SidebarTab(t))
-            }
             Message::GroupToggle(g) => {
                 let opening = match self.collapsed_groups.iter().position(|x| *x == g) {
                     Some(i) => {
@@ -2010,16 +2044,6 @@ impl CoShell {
                 Task::none()
             }
             Message::TermInsert(cmd) => self.type_into_terminal(&cmd, false),
-            Message::DockServer(id) => {
-                if self.active == Some(id) && self.settings.sidebar_open && self.sidebar_tab == SidebarTab::Files {
-                    return self.update(Message::SidebarToggle);
-                }
-                let front = self.update(Message::Activate(id));
-                self.settings.sidebar_open = true;
-                self.state_dirty = true;
-                self.sidebar_tab = SidebarTab::Files;
-                front
-            }
             Message::TermClear => {
                 let Some(id) = self.active else { return Task::none() };
                 if let Some(t) = self.tab_mut(id)
@@ -2072,7 +2096,18 @@ impl CoShell {
                     // The OS name is read once; keep it when a later poll misses it.
                     let os = st.os.clone().or_else(|| t.stats.as_ref().and_then(|o| o.os.clone()));
                     let st = crate::metrics::Stats { os, ..st };
-                    t.stats = Some(st);
+                    let shown = t.stats.get_or_insert_with(|| st.clone());
+                    *shown = crate::metrics::Stats { cpu: shown.cpu, mem: shown.mem, disk: shown.disk, ..st.clone() };
+                    shown.step_to(&st);
+                    t.reading = Some((st, std::time::Instant::now()));
+                }
+                Task::none()
+            }
+            Message::StatsStep => {
+                for t in &mut self.tabs {
+                    if let (Some(shown), Some((to, _))) = (&mut t.stats, &t.reading) {
+                        shown.step_to(to);
+                    }
                 }
                 Task::none()
             }
@@ -2360,6 +2395,10 @@ impl CoShell {
                 Task::none()
             }
             Message::Shortcut(s) => self.on_shortcut(s),
+            Message::SettingsKeys => {
+                self.open_settings(SettingsTab::Keys);
+                Task::none()
+            }
             Message::SettingsOpen => {
                 self.open_settings(SettingsTab::General);
                 Task::none()
@@ -2415,9 +2454,20 @@ impl CoShell {
             }
             Message::SettingsSave => {
                 self.save_settings();
-                if self.settings_draft.is_none() { self.focus_terminal() } else { Task::none() }
+                if self.settings_draft.is_some() {
+                    return Task::none();
+                }
+                // The appearance may have changed, and the glass under the window with it.
+                Task::batch([self.focus_terminal(), crate::glass::apply()])
+            }
+            Message::SettingsFonts => {
+                let Some(d) = &mut self.settings_draft else { return Task::none() };
+                d.fonts = if d.fonts.is_some() { None } else { Some(String::new()) };
+                if d.fonts.is_some() { Task::batch([iced::widget::operation::focus(FONT_SEARCH_INPUT), self.show_font()]) } else { Task::none() }
             }
             m @ (Message::SettingsLanguage(_)
+            | Message::SettingsFontQuery(_)
+            | Message::SettingsFontDone
             | Message::SettingsFontSize(_)
             | Message::SettingsFontFamily(_)
             | Message::SettingsScheme(_)
@@ -2577,8 +2627,19 @@ impl CoShell {
                 t
             }
             Message::HostFilter(f) => {
+                // Emptied with its ✕: the keyboard stays in the field.
+                let cleared = f.is_empty() && self.settings_draft.is_none();
                 self.host_filter = f;
-                Task::none()
+                self.host_pick = 0;
+                if cleared { iced::widget::operation::focus(self.host_search()) } else { Task::none() }
+            }
+            Message::HostPick => {
+                let Some(alias) = self.picked_host() else { return Task::none() };
+                self.host_filter.clear();
+                match self.tabs.iter().find(|t| t.alias.as_ref() == Some(&alias) && !t.exited).map(|t| t.id) {
+                    Some(id) => self.update(Message::Activate(id)),
+                    None => self.connect_alias(&alias),
+                }
             }
             m @ (Message::HostEditorClose
             | Message::HostField(..)
@@ -2673,6 +2734,9 @@ impl CoShell {
             }
             Shortcut::Escape if self.rename.is_some() => self.update(Message::TabRenameCancel),
             Shortcut::Find => {
+                if self.server_page() && self.overlay().is_none() {
+                    return iced::widget::operation::focus(SERVERS_SEARCH_INPUT);
+                }
                 if self.live_session().is_none() || self.host_view {
                     return Task::none();
                 }
@@ -2686,6 +2750,7 @@ impl CoShell {
                     0 => settings::FONT_SIZE_DEFAULT,
                     n => (self.settings.font_size + f32::from(n)).clamp(settings::FONT_SIZE_MIN, settings::FONT_SIZE_MAX),
                 };
+                crate::fonts::set_code(&self.settings.font_family, self.settings.font_size);
                 self.state_dirty = true;
                 Task::none()
             }
@@ -2696,6 +2761,7 @@ impl CoShell {
             },
             Shortcut::Escape if self.pick_menu.is_some() => self.update(Message::AiPickMenu(None)),
             Shortcut::Escape if self.host_menu.is_some() => self.update(Message::HostMenu(None)),
+            Shortcut::Escape if self.settings_draft.as_ref().is_some_and(|d| d.fonts.is_some()) => self.update(Message::SettingsFonts),
             // Escape closes what is in front, whatever is open under it.
             Shortcut::Escape if self.overlay().is_some() => {
                 let close = match (self.overlay(), self.active) {
@@ -2724,6 +2790,7 @@ impl CoShell {
             Shortcut::Sidebar => self.update(Message::SidebarToggle),
             Shortcut::StatusBar => self.update(Message::StatusBarToggle),
             Shortcut::Servers => self.update(Message::HostView),
+            Shortcut::Escape if self.server_page() && !self.host_filter.is_empty() => self.update(Message::HostFilter(String::new())),
             Shortcut::Escape if self.host_view && !self.tabs.is_empty() && self.editor.is_none() && self.palette.is_none() => {
                 self.update(Message::HostView)
             }
@@ -2738,6 +2805,12 @@ impl CoShell {
             },
             Shortcut::Up if self.palette.is_some() => self.update(Message::PaletteMove(-1)),
             Shortcut::Down if self.palette.is_some() => self.update(Message::PaletteMove(1)),
+            s @ (Shortcut::Up | Shortcut::Down) if self.settings_draft.as_ref().is_some_and(|d| d.fonts.is_some()) => self.step_font(if s == Shortcut::Up { -1 } else { 1 }),
+            s @ (Shortcut::Up | Shortcut::Down) if self.server_page() && self.overlay().is_none() => {
+                let last = self.found_hosts().len().saturating_sub(1);
+                self.host_pick = if s == Shortcut::Up { self.host_pick.min(last).saturating_sub(1) } else { (self.host_pick + 1).min(last) };
+                Task::none()
+            }
             Shortcut::Up | Shortcut::Down => Task::none(),
         }
     }
@@ -2878,6 +2951,12 @@ impl CoShell {
         } else {
             Subscription::none()
         };
+        // Figures on their way to a new reading; still again within half a second.
+        let easing = if self.tabs.iter().any(|t| t.stats.as_ref().zip(t.reading.as_ref()).is_some_and(|(s, (to, _))| s != to)) {
+            iced::time::every(STATS_STEP).map(|_| Message::StatsStep)
+        } else {
+            Subscription::none()
+        };
         let blocks = if self.tabs.iter().any(|t| t.metas.last().is_some_and(|m| m.took.is_none())) {
             iced::time::every(BLOCK_TICK).map(|_| Message::BlockTick)
         } else {
@@ -2937,7 +3016,7 @@ impl CoShell {
             Some(_) => iced::time::every(SCROLLBAR_TICK).map(|_| Message::ScrollbarTick),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, starting, motion])
+        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, easing, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, starting, motion])
     }
 }
 

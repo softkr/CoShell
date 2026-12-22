@@ -124,7 +124,8 @@ mod tests {
     }
 
     /// Strings that are not shown translated: a language's own name, and search keywords.
-    const NOT_TRANSLATED: [&str; 11] = [
+    const NOT_TRANSLATED: [&str; 12] = [
+        "drwxr-xr-x  8 deploy  256 로그 폴더",
         "ai 새 대화 new chat",
         "ai 출력 첨부 attach output",
         "ai 코파일럿 헬스체크 진단 health check",

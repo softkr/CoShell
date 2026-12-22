@@ -243,6 +243,13 @@ impl Connection {
         &self.0.routes
     }
 
+    /// How long the server takes to answer, over the connection itself (no channel, no command).
+    pub async fn ping(&self) -> Option<Duration> {
+        let start = std::time::Instant::now();
+        self.target().send_ping().await.ok()?;
+        Some(start.elapsed())
+    }
+
     /// Close every hop, target first.
     pub async fn disconnect(&self) {
         for h in self.0.handles.iter().rev() {

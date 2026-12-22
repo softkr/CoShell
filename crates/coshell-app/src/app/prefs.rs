@@ -11,15 +11,7 @@ impl CoShell {
         // So is the appearance: a light colour scheme turns the whole app light, not only the terminal.
         #[cfg(not(test))]
         crate::theme::set_light(self.settings.scheme == settings::Scheme::Light);
-        if self.settings.font_family != self.term_font_name {
-            self.term_font_name = self.settings.font_family.clone();
-            self.term_font = if self.term_font_name.is_empty() {
-                crate::fonts::MONO
-            } else {
-                // iced wants a 'static family name; this leaks one short string per font change.
-                iced::Font::with_name(Box::leak(self.term_font_name.clone().into_boxed_str()))
-            };
-        }
+        crate::fonts::set_code(&self.settings.font_family, self.settings.font_size);
         for tab in &self.tabs {
             if let Phase::Live(s) = &tab.phase {
                 self.configure_session(s);
@@ -49,6 +41,7 @@ impl CoShell {
             s: self.settings.clone(),
             scrollback: self.settings.scrollback.to_string(),
             attach_lines: self.settings.ai_attach_lines.to_string(),
+            fonts: None,
             error: None,
         });
         self.settings_tab(tab);
@@ -64,6 +57,26 @@ impl CoShell {
         if tab == SettingsTab::Ai && self.ai.settings.is_none() {
             self.ai.open_settings();
         }
+    }
+
+    /// ↑ and ↓ in the list of fonts: the next one is chosen, and the sample drawn in it.
+    pub(super) fn step_font(&mut self, by: isize) -> Task<Message> {
+        let Some(d) = &mut self.settings_draft else { return Task::none() };
+        let shown = crate::ui_settings::fonts_listed(d.fonts.as_deref().unwrap_or_default());
+        let at = shown.iter().position(|f| f.name == d.s.font_family);
+        let to = at.map_or(0, |i| i.saturating_add_signed(by).min(shown.len().saturating_sub(1)));
+        if let Some(f) = shown.get(to) {
+            d.s.font_family = f.name.to_string();
+        }
+        self.show_font()
+    }
+
+    /// Scroll the list of fonts to the chosen one.
+    pub(super) fn show_font(&self) -> Task<Message> {
+        let Some(d) = &self.settings_draft else { return Task::none() };
+        let at = crate::ui_settings::fonts_listed(d.fonts.as_deref().unwrap_or_default()).iter().position(|f| f.name == d.s.font_family);
+        let y = at.map_or(0.0, |i| (i as f32 - 2.0).max(0.0) * crate::ui_settings::FONT_ROW_H);
+        iced::widget::operation::scroll_to(crate::app::FONT_LIST, iced::widget::scrollable::AbsoluteOffset { x: 0.0, y })
     }
 
     pub(super) fn close_settings(&mut self) {
@@ -210,6 +223,17 @@ impl CoShell {
             }
             Message::SettingsLanguage(v) => d.s.language = v,
             Message::SettingsFontFamily(v) => d.s.font_family = v,
+            Message::SettingsFontQuery(q) => d.fonts = Some(q),
+            // Enter in the search: the one in use if it is listed, else the first found.
+            Message::SettingsFontDone => {
+                let shown = crate::ui_settings::fonts_listed(d.fonts.as_deref().unwrap_or_default());
+                if !shown.iter().any(|f| f.name == d.s.font_family)
+                    && let Some(f) = shown.first()
+                {
+                    d.s.font_family = f.name.to_string();
+                }
+                d.fonts = None;
+            }
             Message::SettingsScheme(v) => d.s.scheme = v,
             Message::SettingsCursor(v) => d.s.cursor = v,
             Message::SettingsScrollback(v) => d.scrollback = v,

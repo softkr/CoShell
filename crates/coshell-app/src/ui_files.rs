@@ -1,6 +1,6 @@
 //! Sidebar file panel: the active SSH tab's remote folder, transfers and edits.
 
-use iced::widget::{Space, button, column, container, progress_bar, row, text, text_input};
+use iced::widget::{Space, button, column, container, progress_bar, row, text};
 use iced::{Alignment, Background, Border, Color, Length, Padding};
 
 use coshell_ssh::{FileEntry, FileKind};
@@ -9,9 +9,10 @@ use crate::app::{CoShell, Message, Tab, TabId};
 use crate::context_menu::ContextMenu;
 use crate::files::{FileConfirm, FileInput, Files, FilesMsg, Link, Transfer, TransferState};
 use crate::i18n::{tf, tr};
-use crate::icons::{ARROW_UP, CHECK, CHEVRON_RIGHT, DOWNLOAD, EXTERNAL_LINK, FILE, FILE_ARCHIVE, FILE_CODE, FILE_CONFIG, FILE_IMAGE, FILE_TERMINAL, FILE_TEXT, FOLDER, FOLDER_COG, FOLDER_PLUS, KEY, PENCIL, REFRESH, UPLOAD, X};
+use crate::icons::{ARROW_UP, CHECK, CHEVRON_RIGHT, DOWNLOAD, EXTERNAL_LINK, FILE, FILE_ARCHIVE, FILE_CODE, FILE_CONFIG, FILE_IMAGE, FILE_TERMINAL, FILE_TEXT, FOLDER, FOLDER_COG, FOLDER_PLUS, KEY, PENCIL, REFRESH, UPLOAD};
 use crate::theme::{self, alpha};
-use crate::ui::{Btn, El, R_CARD, R_CONTROL, SEMIBOLD, btn, btn_style, card_style, input_style, muted};
+use crate::controls::{Size, menu_card};
+use crate::ui::{Btn, El, R_CARD, SEMIBOLD, btn, card_style};
 
 /// Width of an entry's right-click menu.
 const MENU_W: f32 = 150.0;
@@ -25,6 +26,11 @@ const BYTES_PER_UNIT: f64 = 1024.0;
 const DROP_GLOW_W: f32 = 1.5;
 
 type Icon = &'static std::sync::LazyLock<iced::widget::svg::Handle>;
+
+/// A quiet line. The panel lies on the glass, where the faintest text would not read.
+fn muted<'a>(s: impl Into<String>) -> El<'a> {
+    text(s.into()).size(theme::FS_S).color(theme::text_2()).into()
+}
 
 /// How an entry is drawn: its icon and colour by what it is (a folder, code, settings, a key…).
 pub fn file_look(e: &FileEntry) -> (Icon, Color) {
@@ -75,18 +81,10 @@ fn breadcrumb(id: TabId, f: &Files) -> El<'_> {
             r = r.push(crate::icons::tinted(&CHEVRON_RIGHT, 10.0, theme::text_3()));
         }
         let here = i == last;
-        let step = button(text(label).size(theme::FS_S).font(if here { crate::fonts::weight(crate::fonts::MONO, iced::font::Weight::Bold) } else { crate::fonts::MONO }).wrapping(text::Wrapping::None))
+        let step = button(text(label).size(theme::FS_S).font(if here { crate::fonts::code(iced::font::Weight::Bold) } else { crate::fonts::mono() }).wrapping(text::Wrapping::None))
             .padding([2, 5])
             .on_press_maybe((!here).then(|| msg(id, FilesMsg::Go(to))))
-            .style(move |_, st| {
-                let hover = !here && matches!(st, button::Status::Hovered | button::Status::Pressed);
-                button::Style {
-                    background: hover.then_some(Background::Color(theme::wash(0.08))),
-                    text_color: if here { theme::text() } else if hover { theme::accent_tx() } else { theme::text_2() },
-                    border: Border { radius: theme::R_M.into(), ..Default::default() },
-                    ..Default::default()
-                }
-            });
+            .style(move |t, st| button::Style { text_color: if here || !matches!(st, button::Status::Active) { theme::text() } else { theme::text_2() }, ..crate::ui::row_style(false, 5.0)(t, st) });
         r = r.push(step);
     }
     // A deep folder keeps its end in view: the steps scroll, starting at the right.
@@ -113,32 +111,17 @@ fn msg(id: TabId, m: FilesMsg) -> Message {
     Message::Files(id, m)
 }
 
+/// The panel's own tools are the quiet kind: the list is what is looked at.
 fn icon_btn<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, on_press: Option<Message>) -> El<'a> {
-    let color = if on_press.is_some() { theme::text_2() } else { theme::text_3() };
-    let b = button(container(crate::icons::tinted(icon, 14.0, color)).center(26)).padding(0).on_press_maybe(on_press).style(|_, st| button::Style {
-        background: Some(Background::Color(if matches!(st, button::Status::Hovered) { theme::bg_3() } else { theme::bg_2() })),
-        border: Border { color: theme::line(), width: 1.0, radius: R_CONTROL.into() },
-        ..Default::default()
-    });
-    crate::ui::tip(b, label, iced::widget::tooltip::Position::Bottom)
+    crate::ui::icon_btn(icon, label, Btn::Ghost, Size::M, on_press)
 }
 
-fn small_btn<'a>(label: &'a str, primary: bool, on_press: Option<Message>) -> El<'a> {
-    button(text(label).size(theme::FS_S))
-        .padding([2, 9])
-        .on_press_maybe(on_press)
-        .style(crate::ui::tint_style(if primary { theme::accent_tx() } else { theme::text_2() }, primary))
-        .into()
+fn small_btn<'a>(label: &'a str, kind: Btn, on_press: Option<Message>) -> El<'a> {
+    crate::ui::labelled(None, label, kind, Size::S, on_press).into()
 }
 
-/// A `small_btn` with an icon before its label.
-fn small_icon_btn<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, primary: bool, on_press: Option<Message>) -> El<'a> {
-    let color = if primary { theme::accent_tx() } else { theme::text_2() };
-    button(row![crate::icons::tinted(icon, 10.0, color), text(label).size(theme::FS_S)].spacing(4).align_y(Alignment::Center))
-        .padding([2, 9])
-        .on_press_maybe(on_press)
-        .style(crate::ui::tint_style(color, primary))
-        .into()
+fn small_icon_btn<'a>(icon: &'static std::sync::LazyLock<iced::widget::svg::Handle>, label: &'a str, kind: Btn, on_press: Option<Message>) -> El<'a> {
+    crate::ui::labelled(Some(icon), label, kind, Size::S, on_press).into()
 }
 
 fn centered<'a>(content: impl Into<El<'a>>) -> El<'a> {
@@ -207,7 +190,7 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
     } else if shown.is_empty() {
         list = list.push(centered(muted(tr("숨김 파일만 있습니다"))));
     } else {
-        list = list.push(container(muted(tr("파일·폴더를 끌어다 놓으면 올라갑니다 · 오른쪽 클릭으로 이름 변경·권한·삭제"))).padding([8, 6]));
+        list = list.push(container(muted(tr("파일·폴더를 끌어다 놓으면 올라갑니다. 이름 변경, 권한, 삭제는 오른쪽 클릭으로 합니다."))).padding([8, 6]));
     }
 
     let mut col = column![
@@ -246,30 +229,12 @@ fn ready<'a>(app: &'a CoShell, id: TabId, f: &'a Files) -> El<'a> {
 
 /// "Follow the terminal": the panel shows the folder the shell is in.
 fn follow_toggle<'a>(id: TabId, on: bool) -> El<'a> {
-    let glyph = crate::icons::tinted(&crate::icons::FOLDER_LINK, 15.0, if on { theme::accent_tx() } else { theme::text_2() });
-    let b = button(container(glyph).center(26)).padding(0).on_press(msg(id, FilesMsg::Follow(!on))).style(move |_, st| {
-        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        let (bg, line) = match (on, hover) {
-            (true, _) => (alpha(theme::accent_tx(), if hover { 0.22 } else { 0.12 }), alpha(theme::accent_tx(), 0.32)),
-            (false, true) => (theme::bg_3(), theme::line_2()),
-            (false, false) => (theme::bg_2(), theme::line()),
-        };
-        button::Style { background: Some(Background::Color(bg)), border: Border { color: line, width: 1.0, radius: R_CONTROL.into() }, ..Default::default() }
-    });
-    crate::ui::tip(b, tr("터미널에서 폴더를 옮기면 이 목록도 따라갑니다"), iced::widget::tooltip::Position::Bottom)
+    crate::controls::icon_toggle(&crate::icons::FOLDER_LINK, tr("터미널에서 폴더를 옮기면 이 목록도 따라갑니다"), on, Size::M, msg(id, FilesMsg::Follow(!on)))
 }
 
 /// Folder options: a menu dropped down from a button.
 fn options_button<'a>(id: TabId, open: bool, show_hidden: bool) -> El<'a> {
-    let color = if open { theme::accent_tx() } else { theme::text_2() };
-    let b = button(container(crate::icons::tinted(&FOLDER_COG, 15.0, color)).center(26)).padding(0).on_press(msg(id, FilesMsg::Options(!open))).style(move |_, st| {
-        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: Some(Background::Color(if open { alpha(theme::accent_tx(), 0.12) } else if hover { theme::bg_3() } else { theme::bg_2() })),
-            border: Border { color: if open { alpha(theme::accent_tx(), 0.32) } else { theme::line() }, width: 1.0, radius: R_CONTROL.into() },
-            ..Default::default()
-        }
-    });
+    let b = crate::ui::icon_face(&FOLDER_COG, Btn::Ghost, Size::M, Some(msg(id, FilesMsg::Options(!open)))).style(crate::ui::row_style(open, Size::M.radius()));
     let item = button(
         row![
             if show_hidden { crate::icons::tinted(&CHECK, 12.0, theme::text()) } else { Space::new().width(12).into() },
@@ -281,10 +246,10 @@ fn options_button<'a>(id: TabId, open: bool, show_hidden: bool) -> El<'a> {
     .width(Length::Fill)
     .padding([5, 10])
     .on_press(msg(id, FilesMsg::ShowHidden(!show_hidden)))
-    .style(menu_item_style(theme::text()));
+    .style(crate::controls::menu_row_style);
     let anchor = if open { b.into() } else { crate::ui::tip(b, tr("폴더 설정"), iced::widget::tooltip::Position::Bottom) };
     ContextMenu::new(anchor, msg(id, FilesMsg::Options(true)), msg(id, FilesMsg::Options(false)))
-        .menu(open.then(|| menu_card(column![item])))
+        .menu(open.then(|| menu_card(MENU_W, [El::from(item)])))
         .drop_down()
         .into()
 }
@@ -298,16 +263,13 @@ fn input_row<'a>(id: TabId, input: &'a FileInput) -> El<'a> {
     column![
         container(text(label).size(theme::FS_S).color(theme::text_2())).clip(true),
         row![
-            text_input(placeholder, value)
+ crate::controls::code_field(placeholder, value)
                 .id(FILE_INPUT)
                 .on_input(move |v| msg(id, FilesMsg::InputChanged(v)))
                 .on_submit(msg(id, FilesMsg::InputSubmit))
-                .font(crate::ui::typed_font(value))
-                .size(theme::FS_S)
-                .padding([5, 8])
-                .style(input_style),
-            small_btn(tr("확인"), true, Some(msg(id, FilesMsg::InputSubmit))),
-            small_btn(tr("취소"), false, Some(msg(id, FilesMsg::InputCancel))),
+                .padding([4, 8]),
+            small_btn(tr("확인"), Btn::Primary, Some(msg(id, FilesMsg::InputSubmit))),
+            small_btn(tr("취소"), Btn::Plain, Some(msg(id, FilesMsg::InputCancel))),
         ]
         .spacing(6)
         .align_y(Alignment::Center),
@@ -339,10 +301,10 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
     .spacing(8)
     .align_y(Alignment::Center);
     if e.link {
-        line = line.push(crate::icons::tinted(&EXTERNAL_LINK, 10.0, theme::text_3()));
+        line = line.push(crate::icons::tinted(&EXTERNAL_LINK, 10.0, theme::text_2()));
     }
     if !folder {
-        line = line.push(text(human_size(e.size)).size(theme::FS_XS).font(crate::fonts::MONO).color(theme::text_3()));
+        line = line.push(text(human_size(e.size)).size(theme::FS_XS).font(crate::fonts::mono()).color(theme::text_2()));
     }
     // A folder opens; a file shows what can be done with it.
     let on_press = if folder { FilesMsg::Go(crate::files::join(&f.path, &e.name)) } else { FilesMsg::Select(e.name.clone()) };
@@ -370,55 +332,27 @@ fn entry_row<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
     }
     let actions = row![
         Space::new().width(Length::Fill),
-        small_icon_btn(&PENCIL, tr("편집"), false, Some(msg(id, FilesMsg::Edit(e.name.clone())))),
-        small_icon_btn(&DOWNLOAD, tr("다운로드"), true, Some(msg(id, FilesMsg::Download(e.name.clone())))),
+        small_icon_btn(&PENCIL, tr("편집"), Btn::Plain, Some(msg(id, FilesMsg::Edit(e.name.clone())))),
+        small_icon_btn(&DOWNLOAD, tr("다운로드"), Btn::Primary, Some(msg(id, FilesMsg::Download(e.name.clone())))),
     ]
     .spacing(6);
     column![with_menu, container(actions).padding(Padding { top: 2.0, right: 8.0, bottom: 6.0, left: 8.0 })].into()
 }
 
 fn entry_menu<'a>(id: TabId, f: &'a Files, e: &'a FileEntry) -> El<'a> {
-    let item = |label: &'a str, color: Color, m: FilesMsg| button(text(label).size(theme::FS_M)).width(Length::Fill).padding([5, 10]).on_press(msg(id, m)).style(menu_item_style(color));
+    let item = |label: &'a str, color: Color, m: FilesMsg| crate::controls::menu_item(label, color, Some(msg(id, m)));
     let name = e.name.clone();
-    let mut col = column![].spacing(2);
+    let mut col = Vec::new();
     if e.kind == FileKind::Dir {
-        col = col.push(item(tr("열기"), theme::text(), FilesMsg::Go(crate::files::join(&f.path, &name))));
+        col.push(item(tr("열기"), theme::text(), FilesMsg::Go(crate::files::join(&f.path, &name))));
     } else {
-        col = col.push(item(tr("다운로드"), theme::text(), FilesMsg::Download(name.clone())));
-        col = col.push(item(tr("편집"), theme::text(), FilesMsg::Edit(name.clone())));
+        col.push(item(tr("다운로드"), theme::text(), FilesMsg::Download(name.clone())));
+        col.push(item(tr("편집"), theme::text(), FilesMsg::Edit(name.clone())));
     }
-    col = col
-        .push(item(tr("이름 변경"), theme::text(), FilesMsg::RenameAsk(name.clone())))
-        .push(item(tr("권한 변경"), theme::text(), FilesMsg::ChmodAsk(name.clone())))
-        .push(item(tr("삭제"), theme::err_tx(), FilesMsg::DeleteAsk(name)));
-    menu_card(col)
-}
-
-/// A menu row: a grey ground under the pointer, as in the app's other menus.
-fn menu_item_style(color: Color) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, st| {
-        let hover = matches!(st, button::Status::Hovered | button::Status::Pressed);
-        button::Style {
-            background: hover.then_some(Background::Color(theme::bg_3())),
-            text_color: color,
-            border: Border { radius: theme::R_M.into(), ..Default::default() },
-            ..Default::default()
-        }
-    }
-}
-
-/// The card a menu's rows sit on.
-fn menu_card<'a>(rows: iced::widget::Column<'a, Message>) -> El<'a> {
-    container(rows.spacing(2))
-        .padding(4)
-        .width(MENU_W)
-        .style(|_| container::Style {
-            background: Some(Background::Color(theme::bg_2())),
-            border: Border { color: theme::line_2(), width: 1.0, radius: R_CONTROL.into() },
-            shadow: crate::ui::float_shadow(),
-            ..Default::default()
-        })
-        .into()
+    col.push(item(tr("이름 변경"), theme::text(), FilesMsg::RenameAsk(name.clone())));
+    col.push(item(tr("권한 변경"), theme::text(), FilesMsg::ChmodAsk(name.clone())));
+    col.push(item(tr("삭제"), theme::err_tx(), FilesMsg::DeleteAsk(name)));
+    menu_card(MENU_W, col)
 }
 
 /// Transfers (with progress) and files being edited locally.
@@ -428,9 +362,9 @@ fn activity(id: TabId, f: &Files) -> El<'_> {
         let finished = f.transfers.iter().any(|t| t.state != TransferState::Running);
         col = col.push(
             row![
-                text(tr("전송")).size(theme::FS_S).font(SEMIBOLD).color(theme::text_3()),
+                text(tr("전송")).size(theme::FS_S).font(SEMIBOLD).color(theme::text_2()),
                 Space::new().width(Length::Fill),
-                if finished { small_btn(tr("지우기"), false, Some(msg(id, FilesMsg::TransfersClear))) } else { Space::new().into() },
+                if finished { small_btn(tr("지우기"), Btn::Ghost, Some(msg(id, FilesMsg::TransfersClear))) } else { Space::new().into() },
             ]
             .align_y(Alignment::Center),
         );
@@ -440,18 +374,18 @@ fn activity(id: TabId, f: &Files) -> El<'_> {
         }
     }
     if !f.edits.is_empty() {
-        col = col.push(text(tr("편집 중")).size(theme::FS_S).font(SEMIBOLD).color(theme::text_3()));
+        col = col.push(text(tr("편집 중")).size(theme::FS_S).font(SEMIBOLD).color(theme::text_2()));
         for (i, e) in f.edits.iter().enumerate() {
             let mut line = row![container(text(e.name().to_string()).size(theme::FS_S).color(theme::text()).wrapping(text::Wrapping::None)).width(Length::Fill).clip(true)]
                 .spacing(6)
                 .align_y(Alignment::Center);
             if e.changed {
-                line = line.push(small_icon_btn(&UPLOAD, tr("서버에 올리기"), true, Some(msg(id, FilesMsg::EditUpload(i)))));
+                line = line.push(small_icon_btn(&UPLOAD, tr("서버에 올리기"), Btn::Primary, Some(msg(id, FilesMsg::EditUpload(i)))));
             } else {
-                line = line.push(text(tr("저장하면 표시됩니다")).size(theme::FS_XS).color(theme::text_3()));
+                line = line.push(text(tr("저장하면 표시됩니다")).size(theme::FS_XS).color(theme::text_2()));
             }
             line = line.push(
-                button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(2).style(btn_style(Btn::Ghost)).on_press(msg(id, FilesMsg::EditClose(i))),
+                crate::ui::close_btn(msg(id, FilesMsg::EditClose(i))),
             );
             col = col.push(line);
         }
@@ -463,7 +397,7 @@ fn transfer_row(id: TabId, t: &Transfer) -> El<'_> {
     let (status, color): (String, Color) = match &t.state {
         TransferState::Running => (format!("{:.0}%", t.fraction() * 100.0), theme::accent_tx()),
         TransferState::Done => (tr("완료").into(), theme::ok()),
-        TransferState::Cancelled => (tr("취소됨").into(), theme::text_3()),
+        TransferState::Cancelled => (tr("취소됨").into(), theme::text_2()),
         TransferState::Failed(_) => (tr("실패").into(), theme::err_tx()),
     };
     let mut line = row![
@@ -475,7 +409,7 @@ fn transfer_row(id: TabId, t: &Transfer) -> El<'_> {
     .align_y(Alignment::Center);
     if t.state == TransferState::Running {
         line = line.push(crate::ui::tip(
-            button(crate::icons::tinted(&X, 11.0, theme::text_3())).padding(2).style(btn_style(Btn::Ghost)).on_press(msg(id, FilesMsg::TransferCancel(t.id))),
+            crate::ui::close_btn(msg(id, FilesMsg::TransferCancel(t.id))),
             tr("전송 취소"),
             iced::widget::tooltip::Position::Left,
         ));
@@ -522,13 +456,13 @@ pub fn confirm_dialog<'a>(tab: &'a Tab, c: &'a FileConfirm) -> El<'a> {
         }
     };
     let col = column![
-        text(title).size(theme::FS_L),
+        text(title).size(theme::FS_L).font(crate::ui::SEMIBOLD),
         muted(tf("{0} · {1}", &[&tab.display_name(), &tab.files.path])),
         text(detail).size(theme::FS_S).color(theme::text_2()),
         Space::new().height(4),
         row![
             Space::new().width(Length::Fill),
-            btn(tr("취소"), Btn::Ghost, Some(msg(id, FilesMsg::ConfirmNo))),
+            btn(tr("취소"), Btn::Plain, Some(msg(id, FilesMsg::ConfirmNo))),
             btn(action, Btn::Danger, Some(msg(id, FilesMsg::ConfirmYes))),
         ]
         .spacing(8),

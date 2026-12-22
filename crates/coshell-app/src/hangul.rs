@@ -5,6 +5,9 @@
 //! the following vowel on its own: `한` arrives as `ㅎ`, `ㅏ`, `ㄴ`. Apple's own reports call
 //! it a system quirk (Qt and others see it too). [`join_split`] puts such pieces back
 //! together as they are typed.
+//!
+//! Also how a name is searched for ([`find`]): initials are enough, as in every Korean
+//! contact list (`ㄹㅈ` finds 라즈베리파이).
 
 /// Initial consonants in syllable order.
 const INITIAL: [char; 19] = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
@@ -54,6 +57,26 @@ pub fn join_split(old: &str, new: &str, joined: &mut bool) -> Option<String> {
     None
 }
 
+/// The initial consonant of a syllable.
+fn initial(c: char) -> Option<char> {
+    (SYLLABLE_FIRST..=SYLLABLE_LAST).contains(&(c as u32)).then(|| INITIAL[((c as u32 - SYLLABLE_FIRST) / 28 / 21) as usize])
+}
+
+/// Where `word` is in `text`, whatever the case; a bare initial stands for any syllable that
+/// begins with it.
+pub fn find(text: &str, word: &str) -> Option<std::ops::Range<usize>> {
+    let same = |c: char, w: char| c == w || c.to_lowercase().eq(w.to_lowercase()) || initial(c) == Some(w);
+    text.char_indices().map(|(i, _)| i).find_map(|from| {
+        let mut rest = text[from..].chars();
+        word.chars().all(|w| rest.next().is_some_and(|c| same(c, w))).then(|| from..text.len() - rest.as_str().len())
+    })
+}
+
+/// Whether each word of `query` is somewhere in `texts`.
+pub fn matches(texts: &[&str], query: &str) -> bool {
+    query.split_whitespace().all(|w| texts.iter().any(|t| find(t, w).is_some()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +109,15 @@ mod tests {
         let mut joined = true;
         assert_eq!(join_split("#하", "#", &mut joined), None, "deleting is not typing");
         assert!(!joined);
+    }
+
+    #[test]
+    fn a_name_is_found_by_its_initials_and_whatever_the_case() {
+        assert_eq!(find("라즈베리파이", "ㅂㄹ"), Some(6..12));
+        assert_eq!(find("집 라즈베리", "라즈ㅂ"), Some(4..13), "initials and syllables together");
+        assert_eq!(find("Mac-Server", "SERV"), Some(4..8));
+        assert_eq!(find("웹", "웹서버"), None);
+        assert!(matches(&["mac-server", "Devora"], "dev MAC") && !matches(&["mac-server", "Devora"], "dev win"));
+        assert!(matches(&[], "  "), "nothing asked for: everything");
     }
 }

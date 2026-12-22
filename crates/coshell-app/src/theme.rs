@@ -29,8 +29,6 @@ palette! {
     bg_1,
     /// Elevated controls.
     bg_2,
-    /// Hovered controls.
-    bg_3,
     /// Cards on the canvas (command blocks, chat bubbles): a faint lift.
     card,
     /// Chips and quiet buttons inside cards.
@@ -40,6 +38,21 @@ palette! {
     selected,
     /// The row under the pointer.
     hover,
+    /// A button standing on a surface: at rest, under the pointer, pressed.
+    raised,
+    raised_hover,
+    raised_press,
+    /// The hairline round a control.
+    edge,
+    /// The chosen part of a segmented control, and the trough the parts lie in.
+    segment,
+    trough,
+    /// Where something is typed.
+    field,
+    /// The ring round the field that has the keyboard: the system's blue.
+    focus,
+    /// The ground of a button that loses something, under white words.
+    danger,
     /// Under anything that floats over the window: dialogs, menus, the toast.
     shadow,
     /// Hairline.
@@ -98,20 +111,28 @@ palette! {
 
 /// Dark: neutral graphite, hues from the macOS dark system colours.
 pub const DARK: Palette = Palette {
-    bg_0: hex(0x0C0C0D),
-    bg_1: hex(0x131314),
-    bg_2: hex(0x1C1C1E),
-    bg_3: hex(0x262628),
-    card: alpha(WHITE, 0.035),
+    bg_0: hex(0x17181B),
+    bg_1: hex(0x1D1E22),
+    bg_2: hex(0x26272C),
+    card: alpha(WHITE, 0.055),
     chip: alpha(WHITE, 0.07),
     selected: alpha(WHITE, 0.10),
     hover: alpha(WHITE, 0.06),
+    raised: alpha(WHITE, 0.085),
+    raised_hover: alpha(WHITE, 0.13),
+    raised_press: alpha(WHITE, 0.055),
+    edge: alpha(WHITE, 0.10),
+    segment: alpha(WHITE, 0.15),
+    trough: alpha(BLACK, 0.22),
+    field: alpha(BLACK, 0.24),
+    focus: hex(0x3D9BFF),
+    danger: hex(0xD62F26),
     shadow: alpha(BLACK, 0.4),
-    line: alpha(WHITE, 0.085),
+    line: alpha(WHITE, 0.09),
     line_2: alpha(WHITE, 0.15),
     text: hex(0xF5F5F7),
-    text_2: hex(0xA1A1A6),
-    text_3: hex(0x8A8A8F),
+    text_2: hex(0xB4B5BB),
+    text_3: hex(0x94959C),
     slate_100: hex(0xFFFFFF),
     slate_300: hex(0xD1D1D6),
     slate_600: hex(0x545458),
@@ -124,30 +145,38 @@ pub const DARK: Palette = Palette {
     accent: hex(0xF5F5F7),
     accent_tx: hex(0xF5F5F7),
     accent_hi: WHITE,
-    on_accent: hex(0x0C0C0D),
+    on_accent: hex(0x17181B),
     ok: hex(0x30D158),
     warn: hex(0xFFD60A),
     err: hex(0xFF453A),
     err_tx: hex(0xFF6961),
-    info: hex(0x0A84FF),
+    info: hex(0x4DA3FF),
     env_prod: hex(0xFF9F0A),
     env_stage: hex(0x64D2FF),
-    env_dev: hex(0x30D158),
+    env_dev: hex(0xB79CFF),
     selection: hex(0x1F3A5F),
-    sidebar: if cfg!(target_os = "macos") { alpha(hex(0x131314), 0.92) } else { hex(0x111112) },
+    sidebar: if cfg!(target_os = "macos") { alpha(hex(0x1D1E22), 0.74) } else { hex(0x111112) },
     scrim: alpha(BLACK, 0.45),
 };
 
 /// Light: the same roles on paper. Hues are darkened until they read as text on it.
 pub const LIGHT: Palette = Palette {
-    bg_0: hex(0xF7F8FA),
-    bg_1: hex(0xEEEFF2),
-    bg_2: hex(0xE4E5E9),
-    bg_3: hex(0xD9DBE0),
-    card: alpha(BLACK, 0.03),
+    bg_0: hex(0xFCFCFD),
+    bg_1: hex(0xF1F2F4),
+    bg_2: hex(0xFFFFFF),
+    card: hex(0xFFFFFF),
     chip: alpha(BLACK, 0.06),
     selected: alpha(BLACK, 0.09),
     hover: alpha(BLACK, 0.05),
+    raised: WHITE,
+    raised_hover: hex(0xF4F5F7),
+    raised_press: hex(0xE8E9ED),
+    edge: alpha(BLACK, 0.13),
+    segment: WHITE,
+    trough: alpha(BLACK, 0.07),
+    field: WHITE,
+    focus: hex(0x2F80ED),
+    danger: hex(0xD62F26),
     shadow: alpha(BLACK, 0.18),
     line: alpha(BLACK, 0.10),
     line_2: alpha(BLACK, 0.20),
@@ -166,7 +195,7 @@ pub const LIGHT: Palette = Palette {
     accent: hex(0x1F2328),
     accent_tx: hex(0x1F2328),
     accent_hi: BLACK,
-    on_accent: hex(0xF7F8FA),
+    on_accent: hex(0xFCFCFD),
     ok: hex(0x17702F),
     warn: hex(0x8A5A00),
     err: hex(0xCF222E),
@@ -174,9 +203,9 @@ pub const LIGHT: Palette = Palette {
     info: hex(0x0A5FCB),
     env_prod: hex(0xA84400),
     env_stage: hex(0x176F75),
-    env_dev: hex(0x17702F),
+    env_dev: hex(0x6B3FD4),
     selection: hex(0xB6D7FF),
-    sidebar: if cfg!(target_os = "macos") { alpha(hex(0xEEEFF2), 0.92) } else { hex(0xECEDF0) },
+    sidebar: if cfg!(target_os = "macos") { alpha(hex(0xF1F2F4), 0.80) } else { hex(0xECEDF0) },
     scrim: alpha(BLACK, 0.25),
 };
 
@@ -227,8 +256,6 @@ pub const FS_XL: f32 = 20.0;
 pub const R_S: f32 = 4.0;
 pub const R_M: f32 = 6.0;
 pub const R_L: f32 = 8.0;
-/// Fully rounded: pills and counters.
-pub const R_PILL: f32 = 999.0;
 // spacing between things in a row or column comes from one scale: 2 4 6 8 10 12 16 20 24
 // (1 only between rows of a dense list).
 
@@ -332,7 +359,7 @@ pub const TERM_LIGHT: TermPalette = TermPalette {
         hex(0x8C959F), // bright white
     ],
     fg: hex(0x1F2328),
-    bg: hex(0xF7F8FA),
+    bg: hex(0xFCFCFD),
     cursor: hex(0x1F2328),
     selection: hex(0xB6D7FF),
 };
@@ -378,6 +405,7 @@ mod tests {
             for (ground, g) in [("accent", p.accent), ("warn", p.warn), ("err", p.err)] {
                 assert!(contrast(p.on_accent, g) >= 4.5, "{name}: label on {ground} is {:.2}", contrast(p.on_accent, g));
             }
+            assert!(contrast(Color::WHITE, p.danger) >= 4.5, "{name}: label on danger is {:.2}", contrast(Color::WHITE, p.danger));
             // The two that must never be confused: care (warn) and production.
             assert_ne!(p.warn, p.env_prod, "{name}");
         }

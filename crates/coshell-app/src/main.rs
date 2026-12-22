@@ -13,7 +13,9 @@ mod metrics;
 mod conn;
 mod files;
 mod form;
+mod glass;
 mod context_menu;
+mod controls;
 mod fonts;
 mod hangul;
 mod hosts;
@@ -64,7 +66,7 @@ fn window_settings(size: settings::WindowSize) -> iced::window::Settings {
         // The sidebar lets the blurred desktop show through, like Finder's; every other
         // part of the view paints an opaque background.
         transparent: cfg!(target_os = "macos"),
-        blur: cfg!(target_os = "macos"),
+        blur: false,
         ..Default::default()
     }
 }
