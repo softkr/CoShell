@@ -117,7 +117,7 @@ A production server's tab and input have an orange outline, and a **Production l
 
 ### Sidebar and status bar
 
-- At the top of the sidebar are Servers, AI conversation (⌘L), Tunnels and SSH Keys, with Settings at the bottom.
+- At the top of the sidebar are Manage Servers (⌘O), AI conversation (⌘L), Tunnels and SSH Keys, with Settings at the bottom.
   While you are connected to a server, you can switch between the **Servers** and **Files** panels below them.
 - **Servers** panel: grouped by environment (Production, Staging, Development, Other), with search by name or IP. Groups can be collapsed.
   Servers not in use are quiet lines with a name and address. Connected ones become cards with a green dot, CPU, MEM and DISK rings, and latency.
@@ -235,7 +235,7 @@ These are for macOS. On Windows and Linux, press Ctrl instead of ⌘.
 | Key | Action |
 |---|---|
 | ⌘K | Search servers and commands |
-| ⌘O | Server list |
+| ⌘O | Manage servers |
 | ⌘T / ⌘W | New local shell / close tab |
 | ⌘1–9, ⌘⇧[ / ⌘⇧] | Select a tab, previous / next tab |
 | ⌘⇧← / ⌘⇧→ | Move the tab |

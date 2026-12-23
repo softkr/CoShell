@@ -30,7 +30,7 @@ const CONTROL_H: f32 = Size::L.height();
 /// (keys, what they do). macOS glyphs; ⌘ is Ctrl on other systems.
 const SHORTCUTS: [(&str, &str); 15] = [
     ("⌘K", "서버 검색 · 명령"),
-    ("⌘O", "서버 목록"),
+    ("⌘O", "서버 관리"),
     ("⌘T", "새 로컬 셸"),
     ("⌘W", "탭 닫기"),
     ("⌘1–9", "탭 선택"),

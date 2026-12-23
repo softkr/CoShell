@@ -149,6 +149,10 @@ impl CoShell {
             // ⌘L: the conversation over the active tab's terminal, opened or closed.
             Message::AskToggle => {
                 let Some(id) = self.active else { return Task::none() };
+                // Over the server page the conversation is out of sight: show it, open already or not.
+                if std::mem::take(&mut self.host_view) {
+                    return self.open_chat(id);
+                }
                 if self.ask.as_ref().is_some_and(|(t, _)| *t == id) { self.update(Message::AskCancel) } else { self.open_chat(id) }
             }
             Message::AiPickMenu(which) => {

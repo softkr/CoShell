@@ -60,6 +60,7 @@ svg_handle!(REFRESH, "icons/refresh.svg");
 svg_handle!(ARROW_UP, "icons/arrow-up.svg");
 svg_handle!(ARROW_DOWN, "icons/arrow-down.svg");
 svg_handle!(MINUS, "icons/minus.svg");
+svg_handle!(CHEVRON_LEFT, "icons/chevron-left.svg");
 svg_handle!(CHEVRON_RIGHT, "icons/chevron-right.svg");
 svg_handle!(EXTERNAL_LINK, "icons/external-link.svg");
 svg_handle!(MORE, "icons/more.svg");
@@ -84,6 +85,8 @@ pub fn tinted<'a, Message: 'a>(handle: &LazyLock<Handle>, size: f32, color: iced
     svg::Svg::new(LazyLock::force(handle).clone())
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
+        // The renderer keeps only the colour of a tint, not how see-through it is.
+        .opacity(color.a)
         .style(move |_, _| svg::Style { color: Some(color) })
         .into()
 }

@@ -74,16 +74,28 @@ fn describe(e: &TunnelEntry) -> (&'static str, String) {
     describe_spec(&e.spec, bound_port(e))
 }
 
+/// Where a tunnel listens, as it is typed to reach it: `localhost` on loopback only, else the
+/// address it is open on, so one the network can reach never reads as if it were private.
+fn listens(spec: &ForwardSpec, port: u16) -> String {
+    let (ForwardSpec::Local { bind, .. } | ForwardSpec::Remote { bind, .. } | ForwardSpec::Dynamic { bind, .. }) = spec;
+    match bind.as_str() {
+        _ if !spec.is_exposed() => format!("localhost:{port}"),
+        "" => format!("*:{port}"),
+        v6 if v6.contains(':') && !v6.starts_with('[') => format!("[{v6}]:{port}"),
+        b => format!("{b}:{port}"),
+    }
+}
+
 /// Kind label and route; `b` is the port actually bound, when running.
 pub fn describe_spec(spec: &ForwardSpec, b: Option<u16>) -> (&'static str, String) {
     match spec {
         ForwardSpec::Local { port, host, host_port, .. } => {
-            (tr("서버 → 내 PC"), tf("localhost:{0}  →  서버 {1}:{2}", &[&(b.unwrap_or(*port)), &host, &host_port]))
+            (tr("서버 → 내 PC"), tf("{0}  →  서버 {1}:{2}", &[&listens(spec, b.unwrap_or(*port)), &host, &host_port]))
         }
         ForwardSpec::Remote { port, host_port, .. } => {
-            (tr("내 PC → 서버"), tf("서버 localhost:{0}  →  내 PC localhost:{1}", &[&(b.unwrap_or(*port)), &host_port]))
+            (tr("내 PC → 서버"), tf("서버 {0}  →  내 PC localhost:{1}", &[&listens(spec, b.unwrap_or(*port)), &host_port]))
         }
-        ForwardSpec::Dynamic { port, .. } => (tr("SOCKS 프록시"), format!("localhost:{} (SOCKS5)", b.unwrap_or(*port))),
+        ForwardSpec::Dynamic { port, .. } => (tr("SOCKS 프록시"), format!("{} (SOCKS5)", listens(spec, b.unwrap_or(*port)))),
     }
 }
 
@@ -179,7 +191,7 @@ pub fn builder(f: &TunnelForm) -> El<'_> {
             .into(),
     };
     let preview: El<'_> = match form_spec(f) {
-        Ok((ForwardSpec::Local { port, host, host_port, .. }, auto)) => muted(tf("이 PC에서 localhost:{0} 로 접속하면 서버의 {1}:{2} 로 연결됩니다{3}", &[&port, &host, &host_port, &(if auto { " (사용 중이면 빈 포트로 자동 변경)" } else { "" })])),
+        Ok((ForwardSpec::Local { port, host, host_port, .. }, auto)) => muted(tf("이 PC에서 localhost:{0} 로 접속하면 서버의 {1}:{2} 로 연결됩니다{3}", &[&port, &host, &host_port, &(if auto { tr(" (사용 중이면 빈 포트로 자동 변경)") } else { "" })])),
         Ok((ForwardSpec::Remote { port, host_port, .. }, _)) => {
             muted(tf("서버에서 localhost:{0} 로 접속하면 이 PC의 localhost:{1} 로 연결됩니다", &[&port, &host_port]))
         }
@@ -263,7 +275,19 @@ pub fn popover(app: &CoShell) -> El<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{human_bytes, web_port};
+    use super::{describe_spec, human_bytes, web_port};
+    use coshell_ssh::ForwardSpec;
+
+    #[test]
+    fn an_exposed_tunnel_says_the_address_it_is_open_on() {
+        let says = |kind, spec: &str| describe_spec(&ForwardSpec::parse(kind, spec).unwrap(), None).1;
+        assert_eq!(says('R', "0.0.0.0:9000:127.0.0.1:3000"), "서버 0.0.0.0:9000  →  내 PC localhost:3000");
+        assert_eq!(says('L', "192.168.0.5:3306:db:3306"), "192.168.0.5:3306  →  서버 db:3306");
+        assert_eq!(says('L', "3306:db:3306"), "localhost:3306  →  서버 db:3306");
+        assert_eq!(says('D', "1080"), "localhost:1080 (SOCKS5)");
+        let open = |bind: &str| describe_spec(&ForwardSpec::Dynamic { bind: bind.into(), port: 1080 }, None).1;
+        assert_eq!((open("::"), open("")), ("[::]:1080 (SOCKS5)".into(), "*:1080 (SOCKS5)".into()));
+    }
 
     #[test]
     fn bytes() {

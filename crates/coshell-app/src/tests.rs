@@ -3900,3 +3900,102 @@ fn a_loaded_model_list_takes_the_place_of_the_typed_id() {
     assert_eq!(app.ai.settings.as_ref().unwrap().profile().model, "my-proxy-model");
     snap(&mut ui, "ai-models-field");
 }
+
+/// Two sessions behind the server page: a local shell and a connected server that is on the list.
+fn behind_the_server_page() -> (CoShell, crate::app::TabId, crate::app::TabId) {
+    let mut store = HostStore::default();
+    for (alias, name, env) in [("web", "웹 서버", Env::Prod), ("db", "주 DB", Env::Stage)] {
+        store.upsert(None, HostDef { alias: alias.into(), name: Some(name.into()), hostname: Some(format!("{alias}.example.com")), user: Some("ops".into()), env, ..HostDef::default() });
+    }
+    // With somewhere to look host keys up, so a connection can start (nothing runs it here).
+    let mut app = CoShell::with_parts("/nonexistent".into(), String::new(), store, None, ai_with("ollama", &[]), "me".into(), Some("/nonexistent/known_hosts".into()), Arc::new(MemSecrets::default()));
+    let local = app.open_local();
+    let web = live_ssh(&mut app, "웹 서버", "Ubuntu 22.04 LTS");
+    tab_mut(&mut app, web).alias = Some("web".into());
+    let _ = app.update(Message::Activate(web));
+    let _ = app.update(Message::HostView);
+    assert!(app.host_view);
+    (app, local, web)
+}
+
+#[test]
+fn every_way_to_a_session_leaves_the_server_page() {
+    use crate::app::{PaletteItem, Shortcut};
+    type Way = (&'static str, fn(crate::app::TabId) -> Message);
+    let ways: [Way; 8] = [
+        ("its tab, its line in the side panel, its card", Message::Activate),
+        ("⌘1", |_| Message::Shortcut(Shortcut::Nth(0))),
+        ("⌘⇧]", |_| Message::Shortcut(Shortcut::TabStep(1))),
+        ("⌘L", |_| Message::Shortcut(Shortcut::Ask)),
+        ("⌘W puts the page away, not the session under it", |_| Message::Shortcut(Shortcut::CloseTab)),
+        ("a palette command about the session", |_| Message::PalettePick(PaletteItem::NewChat)),
+        ("the tunnels", |_| Message::TunnelPanel),
+        ("an address typed in the palette", |_| Message::PalettePick(PaletteItem::Direct("ops@10.0.0.1".into()))),
+    ];
+    for (way, msg) in ways {
+        let (mut app, _, web) = behind_the_server_page();
+        let _ = app.update(msg(web));
+        assert!(!app.host_view, "{way}");
+        assert!(app.tabs.iter().any(|t| t.id == web) && app.close_confirm.is_none(), "{way}: the session is still there");
+    }
+}
+
+#[test]
+fn the_server_page_shows_the_way_back() {
+    let press = |app: &mut CoShell, name: &'static str| {
+        let mut ui = simulator(ui::view(app));
+        ui.click(name).unwrap_or_else(|_| panic!("{name} on the page"));
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        for m in msgs {
+            let _ = app.update(m);
+        }
+    };
+    let (mut app, _, web) = behind_the_server_page();
+    press(&mut app, "터미널로 돌아가기");
+    assert!(!app.host_view && app.active == Some(web));
+    // A session's line in the side panel; pressing it twice does not start a rename.
+    let _ = app.update(Message::HostView);
+    press(&mut app, "zsh");
+    assert!(!app.host_view && app.active != Some(web));
+    let _ = app.update(Message::Activate(app.active.unwrap()));
+    assert!(app.rename.is_none());
+    // No session: nowhere to go back to.
+    simulator(ui::view(&app_with("", HostStore::default(), None, ai_with("ollama", &[])))).find("터미널로 돌아가기").expect_err("no session");
+}
+
+#[test]
+fn a_card_of_a_server_on_its_way_or_failed_leads_to_its_session() {
+    let (mut app, _, web) = behind_the_server_page();
+    for phase in [Phase::Connecting, Phase::Failed("no route".into())] {
+        tab_mut(&mut app, web).phase = phase;
+        let _ = app.update(Message::HostView);
+        app.host_view = true;
+        let mut ui = simulator(ui::view(&app));
+        ui.click("ops@web.example.com").expect("its card");
+        let msgs: Vec<Message> = ui.into_messages().collect();
+        assert!(msgs.iter().any(|m| matches!(m, Message::Activate(t) if *t == web)), "{msgs:?}");
+    }
+}
+
+#[test]
+fn the_server_page_over_sessions_looks() {
+    let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") else { return };
+    let (app, ..) = behind_the_server_page();
+    let _ = simulator(ui::view(&app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join("server-page-over-sessions"));
+}
+
+#[test]
+fn the_only_tab_can_be_closed_too() {
+    let mut app = app();
+    let id = app.open_local();
+    let mut ui = simulator(ui::view(&app));
+    ui.click(iced::widget::Id::new(ui::TAB_CLOSE)).expect("its close button");
+    let msgs: Vec<Message> = ui.into_messages().collect();
+    assert!(msgs.iter().any(|m| matches!(m, Message::Close(t) if *t == id)), "{msgs:?}");
+    for m in msgs {
+        let _ = app.update(m);
+    }
+    assert!(app.tabs.is_empty());
+    // The server page takes over, under the name its line in the side panel has.
+    simulator(ui::view(&app)).find("서버 관리").expect("the server page");
+}

@@ -1039,7 +1039,6 @@ impl CoShell {
     }
 
     fn connect_alias(&mut self, alias: &str) -> Task<Message> {
-        self.host_view = false;
         let display = self.display_of(alias);
         self.open_target(alias, display)
     }
@@ -1632,6 +1631,7 @@ impl CoShell {
         forwards: Vec<ForwardSpec>,
         alias_env: Env,
     ) -> Task<Message> {
+        self.host_view = false;
         let id = self.alloc_id();
         let env = alias_env;
         self.tabs.push(Tab {
@@ -1777,10 +1777,14 @@ impl CoShell {
                 self.connect_alias(&alias)
             }
             PaletteItem::Direct(q) => self.open_target(&q, q.clone()),
-            PaletteItem::AiCheck => self.update(Message::AiDiagnose),
-            PaletteItem::ClearTerm => self.update(Message::TermClear),
+            // About the session in front: it shows, even when picked over the server page.
+            PaletteItem::AiCheck | PaletteItem::ClearTerm => {
+                self.host_view = false;
+                self.update(if item == PaletteItem::AiCheck { Message::AiDiagnose } else { Message::TermClear })
+            }
             PaletteItem::Tunnels => self.update(Message::TunnelPanel),
             PaletteItem::AiAttach | PaletteItem::NewChat => {
+                self.host_view = false;
                 let Some(id) = self.active else { return Task::none() };
                 self.update(if item == PaletteItem::AiAttach { Message::AiAttach(id) } else { Message::AiNewChat(id) })
             }
@@ -1865,10 +1869,13 @@ impl CoShell {
                 if self.rename.as_ref().is_some_and(|(t, _)| *t == id) {
                     return Task::none();
                 }
+                // Going to a session puts the server page away. The click that does so is not the
+                // first of two that start a rename.
+                let from_page = std::mem::take(&mut self.host_view);
                 let now = std::time::Instant::now();
                 let again = self.active == Some(id)
                     && self.last_tab_click.is_some_and(|(t, at)| t == id && now.duration_since(at) < TAB_DOUBLE_CLICK);
-                self.last_tab_click = Some((id, now));
+                self.last_tab_click = (!from_page).then_some((id, now));
                 self.active = Some(id);
                 if again && let Some(name) = self.active_tab().map(|t| t.display_name().to_string()) {
                     self.rename = Some((id, name));
@@ -1876,7 +1883,9 @@ impl CoShell {
                 }
                 self.rename = None;
                 let stats = if self.tabs.iter().any(|t| t.id == id && t.stats.is_none()) { Task::done(Message::StatsTick) } else { Task::none() };
-                Task::batch([stats, self.focus_prompt()])
+                // The page's search field may have had the keyboard.
+                let focus = if from_page && self.active_tab().is_some_and(|t| t.prompt.is_none()) { self.focus_terminal() } else { self.focus_prompt() };
+                Task::batch([stats, focus])
             }
             Message::TabRename(text) => {
                 if let Some((_, name)) = &mut self.rename {
@@ -2499,6 +2508,8 @@ impl CoShell {
             Message::WindowZoom => iced::window::latest().and_then(iced::window::toggle_maximize),
             Message::TunnelPanel => {
                 self.tunnel_panel = !self.tunnel_panel;
+                // The tunnels are the session's in front: it shows behind them.
+                self.host_view &= !self.tunnel_panel;
                 self.tunnel_form.error = None;
                 if self.tunnel_panel { Task::none() } else { self.focus_terminal() }
             }
@@ -2703,6 +2714,8 @@ impl CoShell {
         match s {
             Shortcut::Palette => self.update(Message::OpenPalette),
             Shortcut::NewLocal => self.new_local(),
+            // Over the server page it puts the page away, not a session that is out of sight.
+            Shortcut::CloseTab if self.host_view && !self.tabs.is_empty() => self.update(Message::HostView),
             Shortcut::CloseTab => match self.active {
                 Some(id) => self.update(Message::Close(id)),
                 None => Task::none(),
@@ -2717,11 +2730,12 @@ impl CoShell {
             Shortcut::TabStep(d) => {
                 let n = self.tabs.len() as i32;
                 match self.active_index() {
-                    Some(i) if n > 1 => {
+                    Some(i) if n > 1 || self.host_view => {
                         let id = self.tabs[(i as i32 + d).rem_euclid(n) as usize].id;
-                        self.active = Some(id);
-                        self.rename = None;
-                        self.focus_prompt()
+                        let shown = self.update(Message::Activate(id));
+                        // Keys are not the first click of a rename.
+                        self.last_tab_click = None;
+                        shown
                     }
                     _ => Task::none(),
                 }

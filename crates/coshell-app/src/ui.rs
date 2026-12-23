@@ -26,6 +26,8 @@ const TAB_MAX_W: f32 = 240.0;
 const TAB_CHROME_W: f32 = 76.0;
 /// A tab's rounded fill, inside the bar.
 const TAB_H: f32 = 28.0;
+/// A tab's close button (tests).
+pub(crate) const TAB_CLOSE: &str = "tab-close";
 const TAB_RENAME_W: f32 = 140.0;
 const STATUSBAR_H: f32 = 28.0;
 const MODAL_W: f32 = 520.0;
@@ -498,14 +500,8 @@ fn tab_item<'a>(app: &'a CoShell, t: &'a Tab) -> El<'a> {
     if attention {
         label = label.push(text("!").size(theme::FS_S).color(theme::warn()));
     }
-    if app.tabs.len() > 1 {
-        label = label.push(tip(
-            close_btn(Message::Close(t.id)),
-            tr("탭 닫기"),
-            tooltip::Position::Bottom,
-        ));
-    }
-    let content = container(label).padding(Padding { top: 0.0, right: if app.tabs.len() > 1 { 5.0 } else { 10.0 }, bottom: 0.0, left: 10.0 }).height(Length::Fill).center_y(Length::Fill);
+    label = label.push(container(tip(close_btn(Message::Close(t.id)), tr("탭 닫기"), tooltip::Position::Bottom)).id(TAB_CLOSE));
+    let content = container(label).padding(Padding { top: 0.0, right: 5.0, bottom: 0.0, left: 10.0 }).height(Length::Fill).center_y(Length::Fill);
     let edge = theme::env(t.env).map_or(theme::line(), |c| alpha(c, 0.45));
     let tab = button(content).padding(0).height(TAB_H).on_press(Message::Activate(t.id)).style(move |t, st| {
         let s = row_style(active, Size::M.radius())(t, st);
@@ -526,7 +522,7 @@ fn figure<'a>(s: String, chars: u8, color: Color) -> El<'a> {
 }
 
 /// How a session is doing right now, in a word or two, and the colour of its dot.
-fn state_of(t: &Tab) -> (String, Color) {
+pub(crate) fn state_of(t: &Tab) -> (String, Color) {
     let running = t.metas.last().filter(|m| m.took.is_none()).map(|m| m.started.elapsed()).filter(|d| d.as_secs() >= 1);
     match (&t.phase, t.exited) {
         (Phase::Connecting, _) => (tr("연결 중").into(), theme::info()),
@@ -885,11 +881,10 @@ fn connect_card(tab: &Tab) -> El<'_> {
     let target = tab.route.last().cloned().unwrap_or_default();
     // Animated ellipsis: one, two, three dots.
     let dots = ".".repeat(1 + (t * 2.5) as usize % 3);
-    let mut title = row![
-        text(tf("{0}에 연결 중", &[&tab.name])).size(theme::FS_L).font(SEMIBOLD),
-        text(dots).size(theme::FS_L).font(SEMIBOLD).color(theme::text_2()).width(Length::Fill),
-    ]
-    .align_y(Alignment::Center);
+    let word = |s: String| text(s).size(theme::FS_L).font(SEMIBOLD).wrapping(text::Wrapping::None);
+    let says = row![word(tf("{0}에 연결 중", &[&tab.name])), word(dots).color(theme::text_2())];
+    // A long name is cut off before the environment's tag; the address is whole on the next line.
+    let mut title = row![container(says).width(Length::Fill).clip(true)].spacing(8).align_y(Alignment::Center);
     if let Some(c) = env_color(tab.env) {
         title = title.push(tag(tab.env.label(), c));
     }

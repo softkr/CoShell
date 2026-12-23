@@ -87,7 +87,7 @@ fn build() -> muda::Result<Menu> {
         &[
             &item("new-local", tr("새 로컬 셸"), Some((CMD, Code::KeyT))),
             &item("palette", tr("서버 열기…"), Some((CMD, Code::KeyK))),
-            &item("servers", tr("서버 목록"), Some((CMD, Code::KeyO))),
+            &item("servers", tr("서버 관리"), Some((CMD, Code::KeyO))),
             &sep(),
             &item("close-tab", tr("탭 닫기"), Some((CMD, Code::KeyW))),
         ],

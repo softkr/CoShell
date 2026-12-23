@@ -8,7 +8,7 @@ use iced::{Alignment, Background, Border, Font, Length, Padding};
 use crate::app::{CoShell, Message};
 use crate::hosts::Env;
 use crate::theme;
-use crate::icons::{MORE, PLUS};
+use crate::icons::{CHEVRON_LEFT, MORE, PLUS};
 use crate::ui::{Btn, El, Size, icon_text_btn, mono, muted};
 
 /// Widest the list gets: a line stays readable on a wide window.
@@ -129,7 +129,8 @@ fn tile(app: &CoShell, c: Card, picked: bool) -> El<'_> {
     let who = column![name, row![crate::controls::found(c.command.trim_start_matches("ssh "), &app.host_filter, theme::FS_S, crate::fonts::mono(), theme::text_2())].push(via).spacing(8)].spacing(3);
     let edit = crate::ui::icon_btn(&MORE, tr("편집"), Btn::Ghost, Size::S, Some(Message::HostEdit(c.alias.clone())));
     let mut head = row![badge, container(who).width(Length::Fill).clip(true)].spacing(10).align_y(Alignment::Center);
-    if live.is_none() {
+    // One on its way, or that failed, has its session already: the card leads there.
+    if tab.is_none() {
         let icon = if picked { &crate::icons::RETURN } else { &crate::icons::PLUG };
         head = head.push(crate::ui::icon_btn(icon, tr("연결"), Btn::Plain, Size::M, Some(Message::HostConnect(c.alias.clone()))));
     }
@@ -150,9 +151,12 @@ fn tile(app: &CoShell, c: Card, picked: bool) -> El<'_> {
             .into()
         }),
         (None, Some(_)) => Some(row![crate::ui::dot(theme::ok(), 7.0), muted(tr("연결됨"))].spacing(6).align_y(Alignment::Center).into()),
-        _ => None,
+        (None, None) => tab.map(|t| {
+            let (says, colour) = crate::ui::state_of(t);
+            row![crate::ui::dot(colour, 7.0), muted(says)].spacing(6).align_y(Alignment::Center).into()
+        }),
     };
-    let press = live.map_or(Message::HostConnect(c.alias.clone()), |t| Message::Activate(t.id));
+    let press = tab.map_or(Message::HostConnect(c.alias.clone()), |t| Message::Activate(t.id));
     // The ⋯ keeps its own room round it: the card gives that back, so its dots end where the foot does.
     let foot = foot.map(|f| container(f).height(52).align_y(Alignment::End).padding(Padding::ZERO.right(TILE_PAD - TILE_PAD_MORE)));
     button(column![head].push(foot).spacing(12))
@@ -195,7 +199,7 @@ pub fn page(app: &CoShell) -> El<'_> {
     let shown: usize = groups.iter().map(|(_, v)| v.len()).sum();
     let picked = app.picked_host();
     let header = row![
-        text(tr("서버")).size(theme::FS_XL).font(crate::ui::SEMIBOLD),
+        text(tr("서버 관리")).size(theme::FS_XL).font(crate::ui::SEMIBOLD),
         muted(if app.host_filter.trim().is_empty() { tf("{0}개", &[&total]) } else { tf("{0}개 중 {1}개", &[&total, &shown]) }),
         Space::new().width(Length::Fill),
         container(crate::ui::search(tr("이름, 주소, 그룹 검색"), &app.host_filter, Some(crate::app::SERVERS_SEARCH_INPUT), Size::L, Message::HostFilter, Some(Message::HostPick), Some("⌘F"))).width(SEARCH_W),
@@ -204,7 +208,17 @@ pub fn page(app: &CoShell) -> El<'_> {
     .spacing(12)
     .align_y(Alignment::Center);
 
-    let mut col = column![header].spacing(24).max_width(LIST_MAX_W);
+    // Opened over a session: the way back to it, first thing on the page.
+    let back = app.active_tab().map(|t| {
+        row![
+            crate::ui::labelled(Some(&CHEVRON_LEFT), tr("터미널로 돌아가기"), Btn::Plain, Size::M, Some(Message::HostView)),
+            crate::ui::kbd("Esc"),
+            container(muted(t.display_name())).width(Length::Fill).height(16).clip(true),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+    });
+    let mut col = column![].push(back).push(header).spacing(24).max_width(LIST_MAX_W);
     if groups.is_empty() {
         let (says, then): (String, El<'_>) = if total == 0 {
             (tr("저장된 서버가 없습니다").into(), muted(tr("‘새 서버’를 눌러 추가하세요.")))

@@ -44,7 +44,7 @@ fn nav(app: &CoShell) -> El<'_> {
     let chat = app.ask.as_ref().is_some_and(|(id, _)| Some(*id) == app.active);
     let ssh = app.active_tab().filter(|t| !t.is_local());
     column![
-        nav_item(&PLUG, tr("서버"), app.hosts.len(), home, (!home).then_some(Message::HostView)),
+        nav_item(&PLUG, tr("서버 관리"), app.hosts.len(), home, (!home).then_some(Message::HostView)),
         nav_item(&crate::icons::CHAT, tr("AI 대화"), 0, chat && !home, (!app.tabs.is_empty()).then_some(Message::AskToggle)),
         nav_item(&crate::icons::TUNNEL, tr("터널"), ssh.map_or(0, |t| t.tunnels.len()), false, ssh.map(|_| Message::TunnelPanel)),
         nav_item(&crate::icons::KEY, tr("SSH 키"), app.keys.len(), false, Some(Message::SettingsKeys)),
