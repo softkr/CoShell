@@ -1,9 +1,9 @@
-//! Settings › Backup: make an encrypted backup, or restore one.
+//! Settings › Sync and backup: keep computers in step, make an encrypted backup, or restore one.
 
 use iced::widget::{Space, column, row, text};
 use iced::{Alignment, Length};
 
-use crate::app::{BackupPage, CoShell, Message};
+use crate::app::{BackupPage, CoShell, Message, SyncPage};
 use crate::form::{field, group, hint, under};
 use crate::i18n::{tf, tr};
 use crate::theme;
@@ -39,7 +39,68 @@ fn warning<'a>(s: String) -> El<'a> {
     text(s).size(theme::FS_S).color(theme::warn()).into()
 }
 
+/// Sync over backup; while one of them is in the middle of something, only that.
 pub fn page(app: &CoShell) -> El<'_> {
+    match (&app.sync.page, &app.backup) {
+        (SyncPage::Idle, BackupPage::Idle) => column![sync(app), backup(app)].spacing(24).into(),
+        (SyncPage::Idle, _) => backup(app),
+        _ => sync(app),
+    }
+}
+
+fn ago(t: std::time::SystemTime) -> String {
+    match t.elapsed().map_or(0, |d| d.as_secs()) {
+        0..60 => tr("방금 전").into(),
+        s @ 60..3600 => tf("{0}분 전", &[&(s / 60)]),
+        s => tf("{0}시간 전", &[&(s / 3600)]),
+    }
+}
+
+fn sync(app: &CoShell) -> El<'_> {
+    let s = &app.sync;
+    if let SyncPage::Code { folder, code, busy, error } = &s.page {
+        let mut rows = vec![
+            field(LABEL_W, tr("공유 폴더"), text(folder.display().to_string()).size(theme::FS_M).color(theme::text())),
+            field(LABEL_W, tr("연결 코드"), password(code, *busy, Message::SyncCode, Message::SyncJoin)),
+            hint(LABEL_W, FIELD_W, tr("이 폴더로 이미 동기화하는 컴퓨터가 있습니다. 그 컴퓨터의 설정 › 동기화 · 백업에서 연결 코드를 복사해 붙여넣으세요.")),
+        ];
+        rows.extend(problem(error).map(|e| under(LABEL_W, e)));
+        let buttons = row![btn(tr("뒤로"), Btn::Plain, (!busy).then_some(Message::SyncCancel)), btn(tr("연결"), Btn::Primary, (!busy).then_some(Message::SyncJoin))].spacing(8).align_y(Alignment::Center);
+        rows.push(under(LABEL_W, if *busy { buttons.push(muted(tr("확인하는 중…"))) } else { buttons }));
+        return group(tr("동기화"), rows);
+    }
+    let Some(config) = &s.config else {
+        return group(
+            tr("동기화"),
+            vec![
+                muted(tr("서버, 설정, AI 프로필과 저장된 비밀번호·키를 다른 컴퓨터와 자동으로 맞춥니다. iCloud Drive나 Dropbox처럼 컴퓨터끼리 공유되는 폴더를 고르세요. 모든 내용은 암호화되어 저장됩니다.")),
+                btn(tr("동기화 켜기"), Btn::Primary, Some(Message::SyncTurnOn)),
+            ],
+        );
+    };
+    let state = match s.status.last {
+        Some(t) => tf("컴퓨터 {0}대 · {1}에 맞춤", &[&s.status.computers, &ago(t)]),
+        None => tr("아직 맞추지 않았습니다").into(),
+    };
+    let mut rows = vec![
+        text(tf("켜짐 · {0}", &[&config.folder.display()])).size(theme::FS_M).color(theme::text()).into(),
+        muted(state),
+    ];
+    rows.extend(problem(&s.status.error));
+    rows.push(
+        row![
+            btn(tr("연결 코드 복사"), Btn::Primary, Some(Message::SyncCopyCode)),
+            btn(tr("지금 동기화"), Btn::Plain, Some(Message::SyncNow)),
+            btn(tr("동기화 끄기"), Btn::Plain, Some(Message::SyncOff)),
+        ]
+        .spacing(8)
+        .into(),
+    );
+    rows.push(muted(tr("다른 컴퓨터에서 같은 폴더를 고르고 연결 코드를 한 번 붙여넣으면 이어집니다. 비밀번호가 든 파일을 여는 코드이니 다른 사람에게 보내지 마세요.")));
+    group(tr("동기화"), rows)
+}
+
+fn backup(app: &CoShell) -> El<'_> {
     match &app.backup {
         BackupPage::Idle => group(
             tr("백업"),

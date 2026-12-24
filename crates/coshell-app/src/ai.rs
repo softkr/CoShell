@@ -237,6 +237,21 @@ impl Ai {
         self.secrets.clone()
     }
 
+    /// Count changes to the API keys.
+    pub fn watch(&mut self, with: impl FnOnce(Arc<dyn SecretStore>) -> Arc<dyn SecretStore>) {
+        self.secrets = with(self.secrets.clone());
+    }
+
+    /// The AI page has something typed that is not saved.
+    pub fn is_edited(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| s.draft != self.store || !s.key_input.is_empty())
+    }
+
+    pub fn replace(&mut self, store: ProfileStore) -> Result<(), String> {
+        self.store = store;
+        self.save_store()
+    }
+
     /// Take in the profiles of a backup.
     pub fn merge(&mut self, other: ProfileStore) -> Result<(), String> {
         self.store.merge(other);

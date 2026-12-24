@@ -30,6 +30,7 @@ mod menu;
 mod motion;
 mod selectable;
 mod settings;
+mod sync;
 mod terminal;
 mod theme;
 mod ui;

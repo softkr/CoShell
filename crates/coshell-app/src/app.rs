@@ -82,10 +82,12 @@ mod assistant;
 mod backup;
 mod host_editor;
 mod prefs;
+mod sync;
 mod tunnels;
 
 pub use assistant::ScreenRun;
 pub use backup::{BackupPage, Summary};
+pub use sync::{Sync, SyncPage};
 #[cfg(test)]
 pub(crate) use assistant::watch_screen;
 
@@ -449,6 +451,8 @@ pub struct CoShell {
     pub backup: BackupPage,
     /// Counts its visits: results asked for on an earlier one are not for this one.
     pub backup_seq: u64,
+    /// Keeping in step with the user's other computers.
+    pub sync: Sync,
     /// An input method is composing text (placeholders of multi-line editors step aside).
     pub composing: bool,
     /// A newer release, once found.
@@ -724,6 +728,21 @@ pub enum Message {
     /// Secrets are restored: the backup with this computer's key paths, and what failed.
     BackupApplied(u64, Result<(Arc<crate::backup::Payload>, Vec<String>), String>),
     BackupCancel,
+    /// Choose the folder to share through.
+    SyncTurnOn,
+    SyncFolder(Option<PathBuf>),
+    SyncCode(String),
+    SyncJoin,
+    SyncChecked(u64, Result<(), String>),
+    SyncCancel,
+    SyncCopyCode,
+    SyncOff,
+    /// Exchange now, whether or not anything seems to have changed.
+    SyncNow,
+    SyncTick,
+    SyncLooked(Result<crate::sync::Print, String>),
+    SyncPlanned(Result<Arc<crate::sync::Plan>, String>),
+    SyncDone(Result<(), String>),
     KeyImportOpen,
     Composing(bool),
     KeyImportClose,
@@ -911,7 +930,7 @@ fn app_opts(known_hosts: PathBuf) -> ConnectOptions {
 impl CoShell {
     pub fn boot(launch: Launch, prefs: Settings, settings_path: Option<PathBuf>, prefs_warning: Option<String>) -> (Self, Task<Message>) {
         let home = std::env::home_dir().unwrap_or_default();
-        let mut warnings: Vec<String> = prefs_warning.into_iter().collect();
+        let mut warnings: Vec<String> = prefs_warning.clone().into_iter().collect();
         let user_config = match std::fs::read_to_string(home.join(".ssh").join("config")) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -920,16 +939,21 @@ impl CoShell {
                 String::new()
             }
         };
+        // Of the files kept in step, those that could not be read.
+        let mut unreadable = prefs_warning.clone();
         let hosts_path = HostStore::default_path();
         let store = match hosts_path.as_deref().map(HostStore::load) {
             Some(Ok(s)) => s,
             Some(Err(e)) => {
-                warnings.push(tf("hosts.toml 읽기 실패: {0}", &[&e]));
+                let e = tf("hosts.toml 읽기 실패: {0}", &[&e]);
+                unreadable.get_or_insert(e.clone());
+                warnings.push(e);
                 HostStore::default()
             }
             None => HostStore::default(),
         };
         let (ai, ai_warn) = Ai::load();
+        unreadable = unreadable.or(ai_warn.clone());
         warnings.extend(ai_warn);
         let mut app = Self::with_parts(
             home,
@@ -945,6 +969,7 @@ impl CoShell {
         app.settings = prefs;
         app.settings_path = settings_path;
         app.apply_settings();
+        app.load_sync(unreadable);
         let task = match launch {
             Launch::Local => app.new_local(),
             Launch::Alias(name) => app.connect_alias(&name),
@@ -970,6 +995,10 @@ impl CoShell {
         passwords: Arc<dyn SecretStore>,
     ) -> Self {
         let config = SshConfig::parse("", &home);
+        let changes = Arc::default();
+        let passwords = sync::watched(passwords, &changes);
+        let mut ai = ai;
+        ai.watch(|keys| sync::watched(keys, &changes));
         let mut app = Self {
             tabs: Vec::new(),
             active: None,
@@ -988,6 +1017,7 @@ impl CoShell {
             key_import: None,
             backup: BackupPage::Idle,
             backup_seq: 0,
+            sync: Sync::off(changes),
             composing: false,
             update: None,
             update_confirm: false,
@@ -2473,6 +2503,19 @@ impl CoShell {
             | Message::BackupApply
             | Message::BackupApplied(..)
             | Message::BackupCancel) => self.update_backup(m),
+            m @ (Message::SyncTurnOn
+            | Message::SyncFolder(_)
+            | Message::SyncCode(_)
+            | Message::SyncJoin
+            | Message::SyncChecked(..)
+            | Message::SyncCancel
+            | Message::SyncCopyCode
+            | Message::SyncOff
+            | Message::SyncNow
+            | Message::SyncTick
+            | Message::SyncLooked(_)
+            | Message::SyncPlanned(_)
+            | Message::SyncDone(_)) => self.update_sync(m),
             Message::KeyCopyPublic(p) => {
                 self.notice = Some(tr("공개 키를 복사했습니다. 서버의 ~/.ssh/authorized_keys 에 붙여 넣으세요.").into());
                 iced::clipboard::write(p)
@@ -2999,6 +3042,7 @@ impl CoShell {
         } else {
             Subscription::none()
         };
+        let sync = if self.sync.is_live() { iced::time::every(sync::EVERY).map(|_| Message::SyncTick) } else { Subscription::none() };
         let stats = if self.tabs.iter().any(|t| matches!(t.phase, Phase::Live(_)) && !t.exited) {
             iced::time::every(crate::metrics::POLL_EVERY).map(|_| Message::StatsTick)
         } else {
@@ -3069,7 +3113,7 @@ impl CoShell {
             Some(_) => iced::time::every(SCROLLBAR_TICK).map(|_| Message::ScrollbarTick),
             None => Subscription::none(),
         };
-        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, stats, easing, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, starting, motion])
+        Subscription::batch([event::listen_with(on_event), tick, persist, notice, resize, menu, updates, sync, stats, easing, blocks, caret, fold, transfers, edits, follow, scrollbar, branch, starting, motion])
     }
 }
 

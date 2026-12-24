@@ -1,4 +1,4 @@
-//! Settings dialog (⌘,): a list of pages (general, shortcuts, terminal, backup, servers, SSH keys,
+//! Settings dialog (⌘,): a list of pages (general, shortcuts, terminal, sync and backup, servers, SSH keys,
 //! AI) down the left, each a form of right-aligned labels beside their controls, written
 //! straight on the dialog; the terminal page has its parts as tabs.
 
@@ -10,7 +10,7 @@ use iced::{Alignment, Length, Padding};
 use crate::app::{CoShell, Message, SettingsDraft, SettingsTab, TermTab};
 use crate::settings::{self, CursorKind, Language, Scheme};
 use crate::fonts;
-use crate::icons::{CHAT, CHECK, DOCK_TERMINAL, DOWNLOAD, GRID, KEY, MINUS, PLUG, PLUS, ZAP};
+use crate::icons::{CHAT, CHECK, DOCK_TERMINAL, GRID, KEY, MINUS, PLUG, PLUS, REFRESH, ZAP};
 use crate::theme::{self, alpha};
 use crate::form::group;
 use crate::ui::{Btn, El, Size, btn, card_style, mono, muted};
@@ -107,7 +107,7 @@ fn nav<'a>(current: SettingsTab) -> El<'a> {
         item(SettingsTab::General, tr("일반"), &GRID),
         item(SettingsTab::Shortcuts, tr("바로 가기"), &ZAP),
         item(SettingsTab::Terminal, tr("터미널"), &DOCK_TERMINAL),
-        item(SettingsTab::Backup, tr("백업"), &DOWNLOAD),
+        item(SettingsTab::Backup, tr("동기화 · 백업"), &REFRESH),
         heading(tr("연결")),
         item(SettingsTab::Servers, tr("서버"), &PLUG),
         item(SettingsTab::Keys, tr("SSH 키"), &KEY),

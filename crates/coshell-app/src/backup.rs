@@ -102,23 +102,40 @@ fn cipher(password: &str, salt: &[u8]) -> Result<Aes256Gcm, String> {
 
 /// The backup file for `payload`.
 pub fn seal(payload: &Payload, password: &str) -> Result<Vec<u8>, String> {
+    lock(MAGIC, &Zeroizing::new(serde_json::to_vec(payload).map_err(|e| e.to_string())?), password)
+}
+
+/// `text` as an encrypted file that begins with `magic`.
+pub(crate) fn lock(magic: &[u8; 10], text: &[u8], password: &str) -> Result<Vec<u8>, String> {
     let salt = <[u8; SALT]>::try_generate().map_err(|e| e.to_string())?;
     let nonce = <[u8; NONCE]>::try_generate().map_err(|e| e.to_string())?;
     let mut file = Vec::with_capacity(HEADER);
-    file.extend_from_slice(MAGIC);
+    file.extend_from_slice(magic);
     file.push(VERSION);
     file.extend_from_slice(&salt);
     file.extend_from_slice(&nonce);
-    let text = Zeroizing::new(serde_json::to_vec(payload).map_err(|e| e.to_string())?);
-    let sealed = cipher(password, &salt)?.encrypt(&Nonce::from(nonce), Sealed { msg: &text, aad: &file }).map_err(|e| e.to_string())?;
+    let sealed = cipher(password, &salt)?.encrypt(&Nonce::from(nonce), Sealed { msg: text, aad: &file }).map_err(|e| e.to_string())?;
     file.extend_from_slice(&sealed);
     Ok(file)
 }
 
 /// What a backup file holds, checked in full: nothing of it is used unless all of it is good.
 pub fn open(file: &[u8], password: &str) -> Result<Payload, String> {
-    let damaged = || tr("암호가 틀렸거나 파일이 손상되었습니다").to_string();
-    match file.strip_prefix(MAGIC).and_then(|rest| rest.first()) {
+    let mut payload: Payload = serde_json::from_slice(&unlock(MAGIC, file, password)?).map_err(|_| damaged())?;
+    for k in &payload.keys {
+        crate::keys::check_name(&k.name)?;
+    }
+    payload.settings = payload.settings.sanitize();
+    Ok(payload)
+}
+
+fn damaged() -> String {
+    tr("암호가 틀렸거나 파일이 손상되었습니다").into()
+}
+
+/// What [`lock`] was given.
+pub(crate) fn unlock(magic: &[u8; 10], file: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>, String> {
+    match file.strip_prefix(magic).and_then(|rest| rest.first()) {
         Some(&VERSION) => {}
         Some(v) if *v > VERSION => return Err(tr("더 새로운 버전의 CoShell에서 만든 백업입니다. CoShell을 업데이트하세요").into()),
         _ => return Err(tr("CoShell 백업 파일이 아닙니다").into()),
@@ -126,13 +143,7 @@ pub fn open(file: &[u8], password: &str) -> Result<Payload, String> {
     let (header, sealed) = file.split_at_checked(HEADER).ok_or_else(damaged)?;
     let (salt, nonce) = header[MAGIC.len() + 1..].split_at(SALT);
     let nonce: [u8; NONCE] = nonce.try_into().map_err(|_| damaged())?;
-    let text = Zeroizing::new(cipher(password, salt)?.decrypt(&Nonce::from(nonce), Sealed { msg: sealed, aad: header }).map_err(|_| damaged())?);
-    let mut payload: Payload = serde_json::from_slice(&text).map_err(|_| damaged())?;
-    for k in &payload.keys {
-        crate::keys::check_name(&k.name)?;
-    }
-    payload.settings = payload.settings.sanitize();
-    Ok(payload)
+    cipher(password, salt)?.decrypt(&Nonce::from(nonce), Sealed { msg: sealed, aad: header }).map(Zeroizing::new).map_err(|_| damaged())
 }
 
 /// Write a backup only its owner can read; a file already there is replaced whole or not at all.
@@ -286,13 +297,19 @@ pub fn restore(source: &Source, from: &Payload, password: &str, config_dir: &Pat
 /// Keep `file`, a backup of the state a restore is about to change; `now` in Unix seconds.
 /// Only the newest few stay.
 pub fn save_safety(dir: &Path, file: &[u8], now: u64) -> Result<PathBuf, String> {
+    save_kept(dir, SAFETY_PREFIX, SAFETY_KEPT, file, now)
+}
+
+/// Keep `file` under `prefix` and the time, with the newest `keep` of its kind.
+pub(crate) fn save_kept(dir: &Path, prefix: &str, keep: usize, file: &[u8], now: u64) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{SAFETY_PREFIX}{now}.{EXT}"));
+    // Never over one made in the same second.
+    let path = (now..).map(|n| dir.join(format!("{prefix}{n}.{EXT}"))).find(|p| !p.exists()).unwrap_or_default();
     write_file(&path, file)?;
-    let made = |p: &Path| p.file_name()?.to_str()?.strip_prefix(SAFETY_PREFIX)?.strip_suffix(EXT)?.strip_suffix('.')?.parse::<u64>().ok();
+    let made = |p: &Path| p.file_name()?.to_str()?.strip_prefix(prefix)?.strip_suffix(EXT)?.strip_suffix('.')?.parse::<u64>().ok();
     let mut old: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| Some((made(&e.path())?, e.path()))).collect();
     old.sort();
-    for (_, p) in old.iter().rev().skip(SAFETY_KEPT) {
+    for (_, p) in old.iter().rev().skip(keep) {
         let _ = std::fs::remove_file(p);
     }
     Ok(path)

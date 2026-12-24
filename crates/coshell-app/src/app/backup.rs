@@ -81,7 +81,7 @@ impl Summary {
     }
 }
 
-async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(super) async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tokio::task::spawn_blocking(work).await.map_err(|e| e.to_string())?
 }
 
@@ -90,6 +90,7 @@ impl CoShell {
     pub(super) fn reset_backup(&mut self) {
         self.backup = BackupPage::Idle;
         self.backup_seq += 1;
+        self.sync.page = SyncPage::Idle;
     }
 
     /// Everything a backup needs, as it is now.
@@ -251,14 +252,7 @@ impl CoShell {
         self.host_store.merge(payload.hosts.clone());
         let _ = self.persist_hosts(None);
         problems.extend(self.notice.take());
-        // The production lock goes by the tab's mark.
-        for t in &mut self.tabs {
-            if let Some(alias) = &t.alias
-                && payload.hosts.iter().any(|h| h.alias == *alias)
-            {
-                t.env = self.host_store.env_of(alias);
-            }
-        }
+        self.retag_tabs(|alias| payload.hosts.iter().any(|h| h.alias == alias));
         self.settings = self.settings.restored_from(&payload.settings);
         self.apply_settings();
         self.persist_settings();
