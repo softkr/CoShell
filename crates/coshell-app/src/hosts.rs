@@ -222,6 +222,16 @@ impl HostStore {
         }
     }
 
+    /// Take in `hosts`: one with an alias already here replaces it, the rest are added.
+    pub fn merge(&mut self, hosts: Vec<HostDef>) {
+        for h in hosts {
+            match self.hosts.iter_mut().find(|x| x.alias == h.alias) {
+                Some(x) => *x = h,
+                None => self.hosts.push(h),
+            }
+        }
+    }
+
     pub fn remove(&mut self, alias: &str) {
         self.hosts.retain(|h| h.alias != alias);
     }
@@ -309,5 +319,13 @@ mod tests {
         s.upsert(None, HostDef { hostname: Some("1.1.1.1".into()), ..def("old") });
         s.upsert(Some("old"), HostDef { hostname: Some("1.1.1.1".into()), ..def("new") });
         assert_eq!(s.hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(), ["new"]);
+    }
+
+    #[test]
+    fn merge_replaces_same_and_keeps_the_rest() {
+        let at = |alias: &str, addr: &str| HostDef { hostname: Some(addr.into()), ..def(alias) };
+        let mut s = HostStore { hosts: vec![at("a", "1"), at("b", "2")] };
+        s.merge(vec![at("b", "9"), at("c", "3")]);
+        assert_eq!(s.hosts, [at("a", "1"), at("b", "9"), at("c", "3")]);
     }
 }

@@ -93,6 +93,32 @@ pub fn save(dir: &Path, name: &str, private: &str, public: Option<&str>, note: &
     Ok(path)
 }
 
+/// Put a restored key in place of one with the same name, side files included.
+pub fn replace(dir: &Path, name: &str, private: &str, public: Option<&str>, note: Option<&str>) -> Result<PathBuf, String> {
+    check_name(name)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name.trim());
+    // Written beside it first (dotfiles are not listed as keys): a failure leaves the old key.
+    let tmp = dir.join(format!(".{}.{}.tmp", name.trim(), std::process::id()));
+    write_private(&tmp, private).and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| e.to_string())).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    for (ext, text) in [(PUB_EXT, public), (NOTE_EXT, note)] {
+        match text {
+            Some(t) => std::fs::write(side(&path, ext), t).map_err(|e| e.to_string())?,
+            None => {
+                let _ = std::fs::remove_file(side(&path, ext));
+            }
+        }
+    }
+    Ok(path)
+}
+
+/// The public half kept beside an imported key.
+pub fn public_beside(path: &Path) -> Option<String> {
+    std::fs::read_to_string(side(path, PUB_EXT)).ok().map(|p| p.trim().to_string())
+}
+
 #[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;

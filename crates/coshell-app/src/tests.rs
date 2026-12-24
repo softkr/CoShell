@@ -3999,3 +3999,114 @@ fn the_only_tab_can_be_closed_too() {
     // The server page takes over, under the name its line in the side panel has.
     simulator(ui::view(&app)).find("서버 관리").expect("the server page");
 }
+
+// ---------------------------------------------------------------- backup
+
+/// Two keys imported on "the other computer", one of them with a passphrase, and one in ~/.ssh.
+fn backup_source(home: &Path) -> crate::backup::Source {
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519"), TEST_KEY).unwrap();
+    let dir = home.join(".config/coshell/keys");
+    crate::keys::save(&dir, "work", TEST_KEY, Some("ssh-ed25519 AAAA"), "배포용").unwrap();
+    crate::keys::save(&dir, "locked", TEST_KEY_ENCRYPTED, None, "").unwrap();
+    let host = |alias: &str, key: String| HostDef { alias: alias.into(), hostname: Some("h".into()), identity_file: Some(key), ..HostDef::default() };
+    crate::backup::Source {
+        settings: Default::default(),
+        hosts: vec![
+            host("tilde", "~/.config/coshell/keys/work".into()),
+            host("absolute", dir.join("work").display().to_string()),
+            host("own", "~/.ssh/id_ed25519".into()),
+        ],
+        ai: ProfileStore::default(),
+        accounts: vec!["web@h:22".into(), "db@h:22".into(), "nothing@saved:22".into()],
+        keys: crate::keys::discover(home, Some(&dir)),
+        home: home.into(),
+    }
+}
+
+fn backup_passwords(home: &Path) -> MemSecrets {
+    let s = MemSecrets::default();
+    s.set("web@h:22", "web-pw").unwrap();
+    s.set("db@h:22", "db-pw").unwrap();
+    s.set(&crate::conn::passphrase_key(&home.join(".config/coshell/keys/locked")), "pw").unwrap();
+    s
+}
+
+#[test]
+fn collect_reads_saved_secrets_and_managed_keys_only() {
+    let home = tempfile::tempdir().unwrap();
+    let source = backup_source(home.path());
+    let api = MemSecrets::default();
+    api.set("openai", "sk-1").unwrap();
+    let p = crate::backup::collect(&source, &backup_passwords(home.path()), &api).unwrap();
+    let ids = |v: &[crate::backup::Secret]| v.iter().map(|s| (s.id.clone(), s.value.to_string())).collect::<Vec<_>>();
+    assert_eq!(ids(&p.passwords), [("web@h:22".to_string(), "web-pw".to_string()), ("db@h:22".into(), "db-pw".into())]);
+    // Only what the keychain holds: a profile with no key saved (or one from the environment) is left out.
+    assert_eq!(ids(&p.api_keys), [("openai".to_string(), "sk-1".to_string())]);
+    let keys: Vec<_> = p.keys.iter().map(|k| (k.name.as_str(), k.path.as_str(), k.passphrase.as_ref().map(|s| s.as_str()), k.note.as_deref())).collect();
+    assert_eq!(keys, [("locked", "~/.config/coshell/keys/locked", Some("pw"), None), ("work", "~/.config/coshell/keys/work", None, Some("배포용"))]);
+    assert_eq!(p.keys[1].private.as_str(), TEST_KEY);
+    assert_eq!(p.keys[1].public.as_deref(), Some("ssh-ed25519 AAAA"));
+    let paths: Vec<_> = p.hosts.iter().map(|h| h.identity_file.as_deref().unwrap()).collect();
+    assert_eq!(paths, ["~/.config/coshell/keys/work", "~/.config/coshell/keys/work", "~/.ssh/id_ed25519"]);
+}
+
+#[test]
+fn collect_fails_when_a_key_cannot_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    let source = backup_source(home.path());
+    std::fs::remove_file(home.path().join(".config/coshell/keys/locked")).unwrap();
+    let e = crate::backup::collect(&source, &MemSecrets::default(), &MemSecrets::default()).unwrap_err();
+    assert!(e.contains("locked"), "{e}");
+}
+
+#[test]
+fn restore_moves_keys_to_this_computers_folder() {
+    let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut p = crate::backup::collect(&backup_source(there.path()), &backup_passwords(there.path()), &MemSecrets::default()).unwrap();
+    // This computer keeps its settings elsewhere, and has an older key of the same name.
+    let dir = here.path().join("conf/keys");
+    crate::keys::save(&dir, "locked", TEST_KEY, Some("old public half"), "old note").unwrap();
+    let (passwords, api) = (MemSecrets::default(), MemSecrets::default());
+    let failed = crate::backup::restore_secrets(&mut p, &dir, here.path(), &passwords, &api);
+    assert_eq!(failed, Vec::<String>::new());
+    assert_eq!(std::fs::read_to_string(dir.join("work")).unwrap(), TEST_KEY);
+    assert_eq!(std::fs::read_to_string(dir.join("work.note")).unwrap(), "배포용");
+    assert_eq!(std::fs::read_to_string(dir.join("locked")).unwrap(), TEST_KEY_ENCRYPTED);
+    assert!(!dir.join("locked.note").exists(), "the old key's side files go with it");
+    #[cfg(unix)]
+    for k in ["work", "locked"] {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.join(k)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let paths: Vec<_> = p.hosts.iter().map(|h| h.identity_file.as_deref().unwrap()).collect();
+    assert_eq!(paths, ["~/conf/keys/work", "~/conf/keys/work", "~/.ssh/id_ed25519"]);
+    assert_eq!(
+        saved(&passwords),
+        [("db@h:22".to_string(), "db-pw".to_string()), (crate::conn::passphrase_key(&dir.join("locked")), "pw".into()), ("web@h:22".into(), "web-pw".into())]
+    );
+}
+
+#[test]
+fn restore_reports_failures_and_goes_on() {
+    /// A keychain that will not take one of the items.
+    struct Refuses(MemSecrets, &'static str);
+    impl SecretStore for Refuses {
+        fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+            self.0.get(id)
+        }
+        fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+            if id == self.1 { Err("denied".into()) } else { self.0.set(id, secret) }
+        }
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.0.delete(id)
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut p = crate::backup::collect(&backup_source(home.path()), &backup_passwords(home.path()), &MemSecrets::default()).unwrap();
+    let passwords = Refuses(MemSecrets::default(), "web@h:22");
+    let failed = crate::backup::restore_secrets(&mut p, &home.path().join("keys"), home.path(), &passwords, &MemSecrets::default());
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains("web@h:22") && !failed[0].contains("web-pw"), "{failed:?}");
+    assert!(passwords.get("db@h:22").is_some());
+}

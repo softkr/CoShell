@@ -6,23 +6,28 @@
 //! authenticated with it. The cost is part of the version: changing it needs a new one.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, Generate, Payload as Sealed};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
-use coshell_ai::ProfileStore;
+use coshell_ai::{ProfileStore, SecretStore};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 use crate::hosts::HostDef;
 use crate::i18n::{tf, tr};
+use crate::keys::{SshKey, display_path, expand};
 use crate::settings::Settings;
 
 /// Extension of backup files.
 pub const EXT: &str = "coshell-backup";
 /// Fewest letters in a password.
 pub const MIN_PASSWORD: usize = 8;
+
+/// Backups made before a restore, kept in case it was the wrong one.
+const SAFETY_PREFIX: &str = "before-restore-";
+const SAFETY_KEPT: usize = 5;
 
 const MAGIC: &[u8; 10] = b"COSHELLBAK";
 const VERSION: u8 = 1;
@@ -156,6 +161,100 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     Ok(file)
 }
 
+/// What a backup is made from: the state at one moment, so the keychain can be read elsewhere.
+pub struct Source {
+    pub settings: Settings,
+    pub hosts: Vec<HostDef>,
+    pub ai: ProfileStore,
+    /// Keychain accounts of the servers, whether or not a password is saved.
+    pub accounts: Vec<String>,
+    pub keys: Vec<SshKey>,
+    pub home: PathBuf,
+}
+
+/// Read the saved secrets and imported keys. Slow (the keychain may ask the user): not for
+/// the UI thread. An item the keychain does not give out counts as not saved.
+pub fn collect(source: &Source, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Result<Payload, String> {
+    let saved = |store: &dyn SecretStore, id: &str| store.get(id).map(|value| Secret { id: id.into(), value });
+    let mut hosts = source.hosts.clone();
+    let mut keys = Vec::new();
+    for k in source.keys.iter().filter(|k| k.managed) {
+        let path = display_path(&k.path, &source.home);
+        let private = std::fs::read_to_string(&k.path).map_err(|e| tf("SSH 키 {0}을(를) 읽지 못했습니다: {1}", &[&k.name, &e]))?;
+        // Named one way, so that restoring finds the servers that use it.
+        for used in hosts.iter_mut().filter_map(|h| h.identity_file.as_mut()).filter(|p| expand(p, &source.home) == k.path) {
+            used.clone_from(&path);
+        }
+        keys.push(KeyItem {
+            name: k.name.clone(),
+            path,
+            private: Zeroizing::new(private),
+            public: crate::keys::public_beside(&k.path).or_else(|| k.info.public.clone()),
+            note: k.note.clone(),
+            passphrase: passwords.get(&crate::conn::passphrase_key(&k.path)),
+        });
+    }
+    Ok(Payload {
+        settings: source.settings.clone(),
+        hosts,
+        ai: source.ai.clone(),
+        passwords: source.accounts.iter().filter_map(|a| saved(passwords, a)).collect(),
+        api_keys: source.ai.profiles.iter().filter_map(|p| saved(api, &p.id)).collect(),
+        keys,
+    })
+}
+
+/// Put a backup's keys and secrets on this computer, and point its servers at where the keys
+/// are now. What could not be stored is returned, named without its contents; the rest is done.
+pub fn restore_secrets(payload: &mut Payload, keys_dir: &Path, home: &Path, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Vec<String> {
+    let mut failed = Vec::new();
+    let mut store = |to: &dyn SecretStore, id: &str, value: &str| {
+        if let Err(e) = to.set(id, value) {
+            failed.push(tf("키체인 {0}: {1}", &[&id, &e]));
+        }
+    };
+    let mut unwritten = Vec::new();
+    for k in &payload.keys {
+        let path = match crate::keys::replace(keys_dir, &k.name, &k.private, k.public.as_deref(), k.note.as_deref()) {
+            Ok(p) => p,
+            Err(e) => {
+                unwritten.push(tf("SSH 키 {0}: {1}", &[&k.name, &e]));
+                continue;
+            }
+        };
+        let here = display_path(&path, home);
+        for used in payload.hosts.iter_mut().filter_map(|h| h.identity_file.as_mut()).filter(|p| **p == k.path) {
+            used.clone_from(&here);
+        }
+        if let Some(p) = &k.passphrase {
+            store(passwords, &crate::conn::passphrase_key(&path), p);
+        }
+    }
+    for s in &payload.passwords {
+        store(passwords, &s.id, &s.value);
+    }
+    for s in &payload.api_keys {
+        store(api, &s.id, &s.value);
+    }
+    unwritten.append(&mut failed);
+    unwritten
+}
+
+/// Keep `file`, a backup of the state a restore is about to change; `now` in Unix seconds.
+/// Only the newest few stay.
+pub fn save_safety(dir: &Path, file: &[u8], now: u64) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{SAFETY_PREFIX}{now}.{EXT}"));
+    write_file(&path, file)?;
+    let made = |p: &Path| p.file_name()?.to_str()?.strip_prefix(SAFETY_PREFIX)?.strip_suffix(EXT)?.strip_suffix('.')?.parse::<u64>().ok();
+    let mut old: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| Some((made(&e.path())?, e.path()))).collect();
+    old.sort();
+    for (_, p) in old.iter().rev().skip(SAFETY_KEPT) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +355,23 @@ mod tests {
 
         std::fs::File::create(&path).unwrap().set_len(16 * 1024 * 1024 + 1).unwrap();
         assert_eq!(read_file(&path).unwrap_err(), NOT_OURS);
+    }
+
+    #[test]
+    fn safety_keeps_the_newest_five() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backups");
+        std::fs::create_dir(&backups).unwrap();
+        std::fs::write(backups.join("mine.coshell-backup"), "kept").unwrap();
+        // 9 → 10 digits: newest by time, not by spelling.
+        for now in 999_999_997..1_000_000_003 {
+            assert!(save_safety(&backups, b"x", now).unwrap().exists());
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&backups).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        let mut want: Vec<_> = (999_999_998..1_000_000_003).map(|n| format!("before-restore-{n}.coshell-backup")).collect();
+        want.push("mine.coshell-backup".into());
+        want.sort();
+        assert_eq!(names, want);
     }
 }

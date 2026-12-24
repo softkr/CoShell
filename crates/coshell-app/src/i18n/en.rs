@@ -2,6 +2,9 @@
 
 pub fn en(s: &str) -> Option<&'static str> {
     Some(match s {
+        "SSH 키 {0}을(를) 읽지 못했습니다: {1}" => "Could not read the SSH key {0}: {1}",
+        "SSH 키 {0}: {1}" => "SSH key {0}: {1}",
+        "키체인 {0}: {1}" => "Keychain {0}: {1}",
         "암호는 {0}자 이상으로 정하세요" => "Use a password of at least {0} characters",
         "암호가 틀렸거나 파일이 손상되었습니다" => "Wrong password, or the file is damaged",
         "더 새로운 버전의 CoShell에서 만든 백업입니다. CoShell을 업데이트하세요" => "This backup is from a newer version of CoShell. Update CoShell to open it",

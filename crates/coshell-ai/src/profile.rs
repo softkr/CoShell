@@ -215,6 +215,19 @@ impl ProfileStore {
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 
+    /// Take in `other`: a profile with an id already here replaces it, the rest are added.
+    pub fn merge(&mut self, other: Self) {
+        for p in other.profiles {
+            match self.profiles.iter_mut().find(|x| x.id == p.id) {
+                Some(x) => *x = p,
+                None => self.profiles.push(p),
+            }
+        }
+        if self.profiles.iter().any(|p| p.id == other.active) {
+            self.active = other.active;
+        }
+    }
+
     pub fn active(&self) -> &Profile {
         self.profiles.iter().find(|p| p.id == self.active).unwrap_or(&self.profiles[0])
     }
@@ -322,5 +335,16 @@ mod tests {
         let s = ProfileStore::default();
         assert!(s.profiles[2].is_local());
         assert!(!s.profiles[0].is_local());
+    }
+
+    #[test]
+    fn merge_replaces_same_and_keeps_the_rest() {
+        let p = |id: &str, model: &str| Profile { id: id.into(), model: model.into(), ..ProfileStore::default().profiles[0].clone() };
+        let mut s = ProfileStore { active: "a".into(), profiles: vec![p("a", "1"), p("b", "2")] };
+        s.merge(ProfileStore { active: "c".into(), profiles: vec![p("b", "9"), p("c", "3")] });
+        assert_eq!(s, ProfileStore { active: "c".into(), profiles: vec![p("a", "1"), p("b", "9"), p("c", "3")] });
+        // A backup that points nowhere does not change which one answers.
+        s.merge(ProfileStore { active: "gone".into(), profiles: Vec::new() });
+        assert_eq!((s.active.as_str(), s.profiles.len()), ("c", 3));
     }
 }
