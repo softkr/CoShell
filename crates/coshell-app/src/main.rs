@@ -6,6 +6,7 @@
 mod ai;
 mod app;
 mod assist;
+mod backup;
 mod blocks;
 mod stream;
 mod branch;

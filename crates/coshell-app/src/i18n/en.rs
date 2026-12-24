@@ -2,6 +2,10 @@
 
 pub fn en(s: &str) -> Option<&'static str> {
     Some(match s {
+        "암호는 {0}자 이상으로 정하세요" => "Use a password of at least {0} characters",
+        "암호가 틀렸거나 파일이 손상되었습니다" => "Wrong password, or the file is damaged",
+        "더 새로운 버전의 CoShell에서 만든 백업입니다. CoShell을 업데이트하세요" => "This backup is from a newer version of CoShell. Update CoShell to open it",
+        "CoShell 백업 파일이 아닙니다" => "This is not a CoShell backup file",
         "AI 대화" => "AI conversation",
         "세션" => "Sessions",
         "{0} 경유" => "via {0}",

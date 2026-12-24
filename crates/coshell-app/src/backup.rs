@@ -1,0 +1,260 @@
+//! Encrypted backups: everything CoShell keeps, secrets included, in one file that only its
+//! password opens. The way to take a setup to another computer.
+//!
+//! File: `COSHELLBAK` · version · salt · nonce · AES-256-GCM of the JSON [`Payload`], under a
+//! key that Argon2id makes from the password. All that comes before the ciphertext is
+//! authenticated with it. The cost is part of the version: changing it needs a new one.
+
+use std::io::{Read, Write};
+use std::path::Path;
+
+use aes_gcm::aead::{Aead, Generate, Payload as Sealed};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+use coshell_ai::ProfileStore;
+use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+use zeroize::Zeroizing;
+
+use crate::hosts::HostDef;
+use crate::i18n::{tf, tr};
+use crate::settings::Settings;
+
+/// Extension of backup files.
+pub const EXT: &str = "coshell-backup";
+/// Fewest letters in a password.
+pub const MIN_PASSWORD: usize = 8;
+
+const MAGIC: &[u8; 10] = b"COSHELLBAK";
+const VERSION: u8 = 1;
+const SALT: usize = 16;
+const NONCE: usize = 12;
+const HEADER: usize = MAGIC.len() + 1 + SALT + NONCE;
+/// Argon2id: memory in KiB, passes, lanes.
+const COST: (u32, u32, u32) = (64 * 1024, 3, 1);
+/// Far more than any setup takes; a bigger file is something else.
+const MAX_FILE: u64 = 16 * 1024 * 1024;
+
+/// Something from the keychain, under the account it is filed by.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Secret {
+    pub id: String,
+    pub value: Zeroizing<String>,
+}
+
+/// An SSH key imported into CoShell.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyItem {
+    pub name: String,
+    /// How servers refer to it on the computer the backup is from.
+    pub path: String,
+    pub private: Zeroizing<String>,
+    pub public: Option<String>,
+    pub note: Option<String>,
+    pub passphrase: Option<Zeroizing<String>>,
+}
+
+/// What a backup holds.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Payload {
+    pub settings: Settings,
+    pub hosts: Vec<HostDef>,
+    pub ai: ProfileStore,
+    pub passwords: Vec<Secret>,
+    pub api_keys: Vec<Secret>,
+    pub keys: Vec<KeyItem>,
+}
+
+/// It travels in messages, which are printed when debugging: never its contents.
+impl std::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Payload(..)")
+    }
+}
+
+/// The password as it is used: Hangul is one sequence of letters whichever way the system
+/// composed it.
+fn normal(password: &str) -> Zeroizing<String> {
+    Zeroizing::new(password.nfc().collect())
+}
+
+pub fn check_password(password: &str) -> Result<(), String> {
+    if normal(password).chars().count() < MIN_PASSWORD {
+        return Err(tf("암호는 {0}자 이상으로 정하세요", &[&MIN_PASSWORD]));
+    }
+    Ok(())
+}
+
+fn cipher(password: &str, salt: &[u8]) -> Result<Aes256Gcm, String> {
+    let (memory, passes, lanes) = COST;
+    let params = argon2::Params::new(memory, passes, lanes, Some(32)).map_err(|e| e.to_string())?;
+    let mut key = Zeroizing::new([0u8; 32]);
+    argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params)
+        .hash_password_into(normal(password).as_bytes(), salt, key.as_mut())
+        .map_err(|e| e.to_string())?;
+    Aes256Gcm::new_from_slice(key.as_ref()).map_err(|e| e.to_string())
+}
+
+/// The backup file for `payload`.
+pub fn seal(payload: &Payload, password: &str) -> Result<Vec<u8>, String> {
+    let salt = <[u8; SALT]>::try_generate().map_err(|e| e.to_string())?;
+    let nonce = <[u8; NONCE]>::try_generate().map_err(|e| e.to_string())?;
+    let mut file = Vec::with_capacity(HEADER);
+    file.extend_from_slice(MAGIC);
+    file.push(VERSION);
+    file.extend_from_slice(&salt);
+    file.extend_from_slice(&nonce);
+    let text = Zeroizing::new(serde_json::to_vec(payload).map_err(|e| e.to_string())?);
+    let sealed = cipher(password, &salt)?.encrypt(&Nonce::from(nonce), Sealed { msg: &text, aad: &file }).map_err(|e| e.to_string())?;
+    file.extend_from_slice(&sealed);
+    Ok(file)
+}
+
+/// What a backup file holds, checked in full: nothing of it is used unless all of it is good.
+pub fn open(file: &[u8], password: &str) -> Result<Payload, String> {
+    let damaged = || tr("암호가 틀렸거나 파일이 손상되었습니다").to_string();
+    match file.strip_prefix(MAGIC).and_then(|rest| rest.first()) {
+        Some(&VERSION) => {}
+        Some(v) if *v > VERSION => return Err(tr("더 새로운 버전의 CoShell에서 만든 백업입니다. CoShell을 업데이트하세요").into()),
+        _ => return Err(tr("CoShell 백업 파일이 아닙니다").into()),
+    }
+    let (header, sealed) = file.split_at_checked(HEADER).ok_or_else(damaged)?;
+    let (salt, nonce) = header[MAGIC.len() + 1..].split_at(SALT);
+    let nonce: [u8; NONCE] = nonce.try_into().map_err(|_| damaged())?;
+    let text = Zeroizing::new(cipher(password, salt)?.decrypt(&Nonce::from(nonce), Sealed { msg: sealed, aad: header }).map_err(|_| damaged())?);
+    let mut payload: Payload = serde_json::from_slice(&text).map_err(|_| damaged())?;
+    for k in &payload.keys {
+        crate::keys::check_name(&k.name)?;
+    }
+    payload.settings = payload.settings.sanitize();
+    Ok(payload)
+}
+
+/// Write a backup only its owner can read; a file already there is replaced whole or not at all.
+pub fn write_file(path: &Path, file: &[u8]) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = Path::new(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut out = options.open(tmp).map_err(|e| e.to_string())?;
+    let written = out.write_all(file).and_then(|()| out.sync_all());
+    drop(out);
+    written.and_then(|()| std::fs::rename(tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(tmp);
+        e.to_string()
+    })
+}
+
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    let mut file = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut file)).map_err(|e| e.to_string())?;
+    if file.len() as u64 > MAX_FILE {
+        return Err(tr("CoShell 백업 파일이 아닙니다").into());
+    }
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hosts::Env;
+
+    const BAD: &str = "암호가 틀렸거나 파일이 손상되었습니다";
+    const NOT_OURS: &str = "CoShell 백업 파일이 아닙니다";
+
+    fn sample() -> Payload {
+        let secret = |id: &str, value: &str| Secret { id: id.into(), value: Zeroizing::new(value.into()) };
+        Payload {
+            settings: Settings { font_size: 15.0, ..Settings::default() },
+            hosts: vec![HostDef {
+                alias: "web".into(),
+                env: Env::Prod,
+                name: Some("웹 서버".into()),
+                hostname: Some("203.0.113.7".into()),
+                forwards: vec!["L:15432:127.0.0.1:5432".into()],
+                ..HostDef::default()
+            }],
+            ai: ProfileStore::default(),
+            passwords: vec![secret("deploy@203.0.113.7:22", "s3cret-pw")],
+            api_keys: vec![secret("claude", "sk-ant-1")],
+            keys: vec![KeyItem {
+                name: "회사 키".into(),
+                path: "~/.config/coshell/keys/회사 키".into(),
+                private: Zeroizing::new("-----BEGIN".into()),
+                public: Some("ssh-ed25519 AAAA".into()),
+                note: Some("배포용".into()),
+                passphrase: Some(Zeroizing::new("key-pass".into())),
+            }],
+        }
+    }
+
+    #[test]
+    fn round_trips_and_hides_everything() {
+        let file = seal(&sample(), "correct horse").unwrap();
+        assert_eq!(open(&file, "correct horse").unwrap(), sample());
+        assert!(file.starts_with(b"COSHELLBAK\x01"));
+        for s in ["s3cret-pw", "203.0.113.7"] {
+            assert!(!file.windows(s.len()).any(|w| w == s.as_bytes()), "{s} is readable");
+        }
+        assert_ne!(file, seal(&sample(), "correct horse").unwrap(), "fresh salt and nonce every time");
+        assert_eq!(format!("{:?}", sample()), "Payload(..)");
+    }
+
+    #[test]
+    fn wrong_password_and_any_damage_are_refused() {
+        let file = seal(&sample(), "correct horse").unwrap();
+        assert_eq!(open(&file, "wrong horse").unwrap_err(), BAD);
+        // Salt, nonce, contents, tag.
+        for i in [11, 27, 39, file.len() - 1] {
+            let mut f = file.clone();
+            f[i] ^= 1;
+            assert_eq!(open(&f, "correct horse").unwrap_err(), BAD, "byte {i}");
+        }
+    }
+
+    #[test]
+    fn other_files_are_named_for_what_they_are() {
+        let file = seal(&sample(), "correct horse").unwrap();
+        for f in [&b""[..], b"hello", &file[..5]] {
+            assert_eq!(open(f, "x").unwrap_err(), NOT_OURS);
+        }
+        assert_eq!(open(&file[..30], "x").unwrap_err(), BAD);
+        let mut newer = file;
+        newer[10] = 2;
+        assert_eq!(open(&newer, "correct horse").unwrap_err(), "더 새로운 버전의 CoShell에서 만든 백업입니다. CoShell을 업데이트하세요");
+    }
+
+    #[test]
+    fn hangul_password_opens_however_it_was_composed() {
+        let file = seal(&sample(), "우리집비밀번호입니다").unwrap();
+        let split: String = "우리집비밀번호입니다".nfd().collect();
+        assert!(open(&file, &split).is_ok());
+        assert!(check_password(&"가나다".nfd().collect::<String>()).is_err(), "three letters however many pieces");
+        assert!(check_password("1234567").is_err());
+        assert!(check_password("12345678").is_ok());
+    }
+
+    #[test]
+    fn key_names_cannot_leave_the_key_folder() {
+        let mut p = sample();
+        p.keys[0].name = "../x".into();
+        assert!(open(&seal(&p, "correct horse").unwrap(), "correct horse").is_err());
+    }
+
+    #[test]
+    fn files_are_private_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.coshell-backup");
+        std::fs::write(&path, "older").unwrap();
+        write_file(&path, b"contents").unwrap();
+        assert_eq!(read_file(&path).unwrap(), b"contents");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left behind");
+
+        std::fs::File::create(&path).unwrap().set_len(16 * 1024 * 1024 + 1).unwrap();
+        assert_eq!(read_file(&path).unwrap_err(), NOT_OURS);
+    }
+}
