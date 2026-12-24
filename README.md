@@ -235,7 +235,7 @@ Models running on your own computer, such as with Ollama, need no key.
 3. There, ⌘, → **Backup** → **Restore backup**: pick the file and enter the same password. Check what will change, then press **Restore**.
 
 - It holds your servers, settings and AI profiles, with saved passwords, key passphrases, API keys and the SSH keys imported into CoShell. The whole file is encrypted (Argon2id, AES-256-GCM).
-- Keys in `~/.ssh` are not included; servers that use them keep only the path. Window size, the sidebar and status bar, and the AI mode stay as they are on each computer.
+- Keys in `~/.ssh` are not included; servers that use them keep only the path. Servers that are only in `~/.ssh/config` are not included either: take that file along yourself. Window size, the sidebar and status bar, and the AI mode stay as they are on each computer.
 - A server with the same alias is replaced by the backup's, and servers only on that computer stay. Deleting a server is not carried over.
 - Nothing is kept in step automatically. After changing your setup, back up and restore again.
 - **A backup cannot be opened without its password.** CoShell does not keep the password anywhere.

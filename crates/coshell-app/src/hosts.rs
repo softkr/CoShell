@@ -222,10 +222,13 @@ impl HostStore {
         }
     }
 
-    /// Take in `hosts`: one with an alias already here replaces it, the rest are added.
+    /// Take in `hosts`: one with an alias already here replaces it, the rest are added. One that
+    /// only tags a `~/.ssh/config` host of the computer it is from leaves a definition here as
+    /// it is, tags aside.
     pub fn merge(&mut self, hosts: Vec<HostDef>) {
         for h in hosts {
             match self.hosts.iter_mut().find(|x| x.alias == h.alias) {
+                Some(x) if x.is_definition() && !h.is_definition() => (x.env, x.name, x.group) = (h.env, h.name, h.group),
                 Some(x) => *x = h,
                 None => self.hosts.push(h),
             }
@@ -327,5 +330,13 @@ mod tests {
         let mut s = HostStore { hosts: vec![at("a", "1"), at("b", "2")] };
         s.merge(vec![at("b", "9"), at("c", "3")]);
         assert_eq!(s.hosts, [at("a", "1"), at("b", "9"), at("c", "3")]);
+    }
+
+    #[test]
+    fn a_tag_does_not_erase_a_definition() {
+        let mut s = HostStore { hosts: vec![HostDef { hostname: Some("10.0.0.1".into()), user: Some("deploy".into()), ..def("web") }] };
+        // On the other computer `web` is in ~/.ssh/config, and only tagged here.
+        s.merge(vec![HostDef { env: Env::Prod, group: Some("서비스".into()), ..def("web") }]);
+        assert_eq!(s.hosts, [HostDef { env: Env::Prod, group: Some("서비스".into()), hostname: Some("10.0.0.1".into()), user: Some("deploy".into()), ..def("web") }]);
     }
 }

@@ -236,6 +236,10 @@ impl ProfileStore {
 /// Where API keys are kept.
 pub trait SecretStore: Send + Sync {
     fn get(&self, id: &str) -> Option<Zeroizing<String>>;
+    /// As [`get`](Self::get), but tells "there is none" from "it was not given out" (locked, refused).
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        Ok(self.get(id))
+    }
     fn set(&self, id: &str, secret: &str) -> Result<(), String>;
     fn delete(&self, id: &str) -> Result<(), String>;
 }
@@ -251,7 +255,14 @@ impl Keychain {
 
 impl SecretStore for Keychain {
     fn get(&self, id: &str) -> Option<Zeroizing<String>> {
-        keyring::Entry::new(self.0, id).ok()?.get_password().ok().map(Zeroizing::new)
+        self.read(id).ok().flatten()
+    }
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        match keyring::Entry::new(self.0, id).and_then(|e| e.get_password()) {
+            Ok(s) => Ok(Some(Zeroizing::new(s))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
     }
     fn set(&self, id: &str, secret: &str) -> Result<(), String> {
         keyring::Entry::new(self.0, id).and_then(|e| e.set_password(secret)).map_err(|e| e.to_string())

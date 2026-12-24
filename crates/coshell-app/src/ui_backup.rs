@@ -77,6 +77,9 @@ pub fn page(app: &CoShell) -> El<'_> {
             if !summary.replaced_keys.is_empty() {
                 what = what.push(warning(tf("이 컴퓨터의 SSH 키 {0}개가 백업 내용으로 바뀝니다: {1}", &[&summary.replaced_keys.len(), &names(&summary.replaced_keys)])));
             }
+            if !summary.unlisted.is_empty() {
+                what = what.push(muted(tf("서버 {0}개는 다른 컴퓨터의 ~/.ssh/config 에 주소가 있어 이 컴퓨터의 목록에는 나타나지 않습니다: {1}", &[&summary.unlisted.len(), &names(&summary.unlisted)])));
+            }
             what = what
                 .push(muted(tr("글꼴, 색 같은 설정과 AI 프로필도 백업 내용으로 바뀝니다. 이 컴퓨터에만 있는 서버와 키는 그대로 둡니다.")))
                 .push(muted(tr("복구하기 전에 지금 상태를 같은 암호로 ~/.config/coshell/backups 에 백업해 둡니다.")));

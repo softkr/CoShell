@@ -2,6 +2,9 @@
 
 pub fn en(s: &str) -> Option<&'static str> {
     Some(match s {
+        "지금 값을 읽지 못해 바꾸지 않았습니다" => "left as it is, because its current value could not be read",
+        "키체인에서 읽지 못한 항목 {0}개는 빠졌습니다" => "left out {0} items the keychain did not give out",
+        "서버 {0}개는 다른 컴퓨터의 ~/.ssh/config 에 주소가 있어 이 컴퓨터의 목록에는 나타나지 않습니다: {1}" => "Servers whose address is in the other computer's ~/.ssh/config, so they will not be listed here ({0}): {1}",
         "백업" => "Backup",
         "백업 만들기" => "Create backup",
         "백업 복구" => "Restore backup",

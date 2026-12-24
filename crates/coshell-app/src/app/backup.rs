@@ -32,22 +32,46 @@ pub struct Summary {
     pub replaced: Vec<String>,
     /// Imported keys on this computer that it would change.
     pub replaced_keys: Vec<String>,
+    /// Servers it only tags: their address is in the other computer's `~/.ssh/config`, not here.
+    pub unlisted: Vec<String>,
+    /// How many items the keychain would not give out when the backup was made.
+    pub unread: usize,
 }
 
 impl Summary {
-    fn of(p: &Payload, here: &HostStore, keys: &[crate::keys::SshKey]) -> Self {
-        let changes = |k: &&crate::backup::KeyItem| {
-            let mine = keys.iter().find(|x| x.managed && x.name == k.name);
-            mine.is_some_and(|x| std::fs::read_to_string(&x.path).is_ok_and(|text| text.trim() != k.private.trim()))
-        };
+    /// Only the numbers.
+    fn count(p: &Payload) -> Self {
         Self {
             hosts: p.hosts.len(),
             keys: p.keys.len(),
             profiles: p.ai.profiles.len(),
             passwords: p.passwords.len() + p.keys.iter().filter(|k| k.passphrase.is_some()).count(),
             api_keys: p.api_keys.len(),
-            replaced: p.hosts.iter().filter_map(|h| here.get(&h.alias).filter(|x| *x != h)).map(|x| x.display().to_string()).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// What restoring `p` would do to `app`.
+    fn of(p: &Payload, app: &CoShell) -> Self {
+        let changes = |k: &&crate::backup::KeyItem| {
+            // Upper and lower case are one file on macOS and Windows.
+            let mine = app.keys.iter().find(|x| x.managed && x.name.to_lowercase() == k.name.to_lowercase());
+            mine.is_some_and(|x| std::fs::read_to_string(&x.path).is_ok_and(|text| text.trim() != k.private.trim()))
+        };
+        let mut after = app.host_store.clone();
+        after.merge(p.hosts.clone());
+        let config = SshConfig::parse(&format!("{}\n{}", after.to_ssh_config(), app.user_config), &app.home);
+        let changed = |h: &&HostDef| match app.host_store.get(&h.alias) {
+            Some(x) => after.get(&h.alias) != Some(x),
+            // Not ours, but in ~/.ssh/config here: would it still connect to the same place?
+            None => app.user_config_entry(&h.alias).is_some_and(|now| now != config.entry(&h.alias)),
+        };
+        let listed = config.aliases();
+        Self {
+            replaced: p.hosts.iter().filter(changed).map(|h| app.display_of(&h.alias)).collect(),
             replaced_keys: p.keys.iter().filter(changes).map(|k| k.name.clone()).collect(),
+            unlisted: p.hosts.iter().filter(|h| !listed.iter().any(|a| *a == h.alias)).map(|h| h.display().to_string()).collect(),
+            ..Self::count(p)
         }
     }
 
@@ -81,7 +105,8 @@ impl CoShell {
                 }
             }
         }
-        Source { settings: self.settings.clone(), hosts: self.host_store.hosts.clone(), ai: self.ai.store.clone(), accounts, keys: self.keys.clone(), home: self.home.clone() }
+        let api_ids = self.ai.store.profiles.iter().map(|p| p.id.clone()).collect();
+        Source { settings: self.settings.clone(), hosts: self.host_store.hosts.clone(), ai: self.ai.store.clone(), accounts, api_ids, keys: self.keys.clone(), home: self.home.clone() }
     }
 
     pub(super) fn update_backup(&mut self, m: Message) -> Task<Message> {
@@ -121,11 +146,12 @@ impl CoShell {
             }
             Message::BackupOpened(from, result) if from == seq => {
                 self.refresh_keys();
+                let summary = result.as_ref().ok().map(|p| Summary::of(p, self));
                 let BackupPage::Open { password, busy, error, .. } = &mut self.backup else { return Task::none() };
                 *busy = false;
                 match result {
                     Ok(payload) => {
-                        let summary = Summary::of(&payload, &self.host_store, &self.keys);
+                        let summary = summary.unwrap_or_default();
                         self.backup = BackupPage::Confirm { payload, password: password.clone(), summary, busy: false, error: None };
                     }
                     Err(e) => *error = Some(e),
@@ -156,9 +182,9 @@ impl CoShell {
             let Some(to) = rfd::AsyncFileDialog::new().set_file_name(format!("CoShell.{}", backup::EXT)).save_file().await else { return Ok(None) };
             let to = to.path().to_path_buf();
             off_thread(move || {
-                let payload = backup::collect(&source, passwords.as_ref(), api.as_ref())?;
+                let (payload, unread) = backup::collect(&source, passwords.as_ref(), api.as_ref())?;
                 backup::write_file(&to, &backup::seal(&payload, &password)?)?;
-                Ok(Some(Summary::of(&payload, &HostStore::default(), &[])))
+                Ok(Some(Summary { unread: unread.len(), ..Summary::count(&payload) }))
             })
             .await
         };
@@ -172,8 +198,11 @@ impl CoShell {
         };
         match (result, page) {
             (Ok(Some(s)), page) => {
-                // The numbers matter: a password the keychain did not give out is not in it.
                 self.notice = Some(tf("백업했습니다: {0}", &[&s.counts()]));
+                if let (Some(n), true) = (&mut self.notice, s.unread > 0) {
+                    n.push_str(" · ");
+                    n.push_str(&tf("키체인에서 읽지 못한 항목 {0}개는 빠졌습니다", &[&s.unread]));
+                }
                 if page.is_some() {
                     self.reset_backup();
                 }
@@ -224,7 +253,9 @@ impl CoShell {
         problems.extend(self.notice.take());
         // The production lock goes by the tab's mark.
         for t in &mut self.tabs {
-            if let Some(alias) = &t.alias {
+            if let Some(alias) = &t.alias
+                && payload.hosts.iter().any(|h| h.alias == *alias)
+            {
                 t.env = self.host_store.env_of(alias);
             }
         }

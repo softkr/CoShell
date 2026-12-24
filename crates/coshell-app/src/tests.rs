@@ -4019,6 +4019,7 @@ fn backup_source(home: &Path) -> crate::backup::Source {
         ],
         ai: ProfileStore::default(),
         accounts: vec!["web@h:22".into(), "db@h:22".into(), "nothing@saved:22".into()],
+        api_ids: vec!["claude".into(), "openai".into()],
         keys: crate::keys::discover(home, Some(&dir)),
         home: home.into(),
     }
@@ -4038,7 +4039,7 @@ fn collect_reads_saved_secrets_and_managed_keys_only() {
     let source = backup_source(home.path());
     let api = MemSecrets::default();
     api.set("openai", "sk-1").unwrap();
-    let p = crate::backup::collect(&source, &backup_passwords(home.path()), &api).unwrap();
+    let p = crate::backup::collect(&source, &backup_passwords(home.path()), &api).unwrap().0;
     let ids = |v: &[crate::backup::Secret]| v.iter().map(|s| (s.id.clone(), s.value.to_string())).collect::<Vec<_>>();
     assert_eq!(ids(&p.passwords), [("web@h:22".to_string(), "web-pw".to_string()), ("db@h:22".into(), "db-pw".into())]);
     // Only what the keychain holds: a profile with no key saved (or one from the environment) is left out.
@@ -4063,12 +4064,12 @@ fn collect_fails_when_a_key_cannot_be_read() {
 #[test]
 fn restore_moves_keys_to_this_computers_folder() {
     let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut p = crate::backup::collect(&backup_source(there.path()), &backup_passwords(there.path()), &MemSecrets::default()).unwrap();
+    let mut p = crate::backup::collect(&backup_source(there.path()), &backup_passwords(there.path()), &MemSecrets::default()).unwrap().0;
     // This computer keeps its settings elsewhere, and has an older key of the same name.
     let dir = here.path().join("conf/keys");
     crate::keys::save(&dir, "locked", TEST_KEY, Some("old public half"), "old note").unwrap();
     let (passwords, api) = (MemSecrets::default(), MemSecrets::default());
-    let failed = crate::backup::restore_secrets(&mut p, &dir, here.path(), &passwords, &api);
+    let failed = crate::backup::restore_secrets(&mut p, &[], &dir, here.path(), &passwords, &api);
     assert_eq!(failed, Vec::<String>::new());
     assert_eq!(std::fs::read_to_string(dir.join("work")).unwrap(), TEST_KEY);
     assert_eq!(std::fs::read_to_string(dir.join("work.note")).unwrap(), "배포용");
@@ -4103,9 +4104,9 @@ fn restore_reports_failures_and_goes_on() {
         }
     }
     let home = tempfile::tempdir().unwrap();
-    let mut p = crate::backup::collect(&backup_source(home.path()), &backup_passwords(home.path()), &MemSecrets::default()).unwrap();
+    let mut p = crate::backup::collect(&backup_source(home.path()), &backup_passwords(home.path()), &MemSecrets::default()).unwrap().0;
     let passwords = Refuses(MemSecrets::default(), "web@h:22");
-    let failed = crate::backup::restore_secrets(&mut p, &home.path().join("keys"), home.path(), &passwords, &MemSecrets::default());
+    let failed = crate::backup::restore_secrets(&mut p, &[], &home.path().join("keys"), home.path(), &passwords, &MemSecrets::default());
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert!(failed[0].contains("web@h:22") && !failed[0].contains("web-pw"), "{failed:?}");
     assert!(passwords.get("db@h:22").is_some());
@@ -4269,6 +4270,12 @@ fn late_results_do_not_touch_a_new_page() {
     assert!(matches!(app.backup, BackupPage::Idle));
     let _ = app.update(Message::BackupPicked(asked, Some("/tmp/b.coshell-backup".into())));
     assert!(matches!(app.backup, BackupPage::Idle));
+    // Another file being opened when the first one's contents arrive.
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/c.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("another one".into()));
+    let _ = app.update(Message::BackupOpen);
+    let _ = app.update(Message::BackupOpened(asked, Ok(Arc::new(backup_payload()))));
+    assert!(matches!(&app.backup, BackupPage::Open { file, busy: true, .. } if file.ends_with("c.coshell-backup")));
     assert_eq!(app.host_store.hosts.len(), 2);
 }
 
@@ -4288,7 +4295,7 @@ fn failed_restore_changes_nothing() {
 fn a_failed_safety_backup_stops_the_restore() {
     let (home, conf) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let source = backup_source(home.path());
-    let from = crate::backup::collect(&source, &backup_passwords(home.path()), &MemSecrets::default()).unwrap();
+    let from = crate::backup::collect(&source, &backup_passwords(home.path()), &MemSecrets::default()).unwrap().0;
     let (passwords, api) = (MemSecrets::default(), MemSecrets::default());
     let restore = || crate::backup::restore(&source, &from, "correct horse", conf.path(), 7, &passwords, &api);
 
@@ -4330,7 +4337,7 @@ fn a_setup_moves_to_another_computer() {
     }
     api.set("claude", "sk-1").unwrap();
     let file = conf.join("x.coshell-backup");
-    let payload = crate::backup::collect(&app.backup_source(), secrets.as_ref(), api.as_ref()).unwrap();
+    let payload = crate::backup::collect(&app.backup_source(), secrets.as_ref(), api.as_ref()).unwrap().0;
     crate::backup::write_file(&file, &crate::backup::seal(&payload, "correct horse").unwrap()).unwrap();
 
     // Two: settings kept elsewhere, a server of its own.
@@ -4351,4 +4358,122 @@ fn a_setup_moves_to_another_computer() {
     assert_eq!(std::fs::read_to_string(&key2).unwrap(), TEST_KEY_ENCRYPTED);
     assert!(app2.keys.iter().any(|k| k.managed && k.name == "locked"), "offered in the server editor");
     assert_eq!(app2.notice.as_deref(), Some("백업을 복구했습니다"));
+}
+
+/// A keychain that will not be read for one item, though it takes a new one.
+struct Locked(MemSecrets, &'static str);
+
+impl SecretStore for Locked {
+    fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+        self.read(id).ok().flatten()
+    }
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        if id == self.1 { Err("denied".into()) } else { Ok(self.0.get(id)) }
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+        self.0.set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.delete(id)
+    }
+}
+
+#[test]
+fn nothing_is_overwritten_that_the_safety_backup_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let secret = |id: &str, value: &str| crate::backup::Secret { id: id.into(), value: Zeroizing::new(value.into()) };
+    // `ops@gate` was saved on this computer by connecting to it: it is on no list.
+    let from = crate::backup::Payload { passwords: vec![secret("ops@gate:22", "theirs"), secret("db@h:22", "theirs"), secret("new@h:22", "theirs")], api_keys: vec![secret("profile-9", "theirs")], ..backup_payload() };
+    let passwords = Locked(MemSecrets::default(), "db@h:22");
+    let api = MemSecrets::default();
+    for (store, id) in [(&passwords.0, "ops@gate:22"), (&passwords.0, "db@h:22"), (&api, "profile-9")] {
+        store.set(id, "mine").unwrap();
+    }
+    let (_, failed) = crate::backup::restore(&app.backup_source(), &from, "correct horse", dir.path(), 7, &passwords, &api).unwrap();
+    let safety = crate::backup::open(&std::fs::read(dir.path().join("backups/before-restore-7.coshell-backup")).unwrap(), "correct horse").unwrap();
+    assert!(safety.passwords.contains(&secret("ops@gate:22", "mine")));
+    assert!(safety.api_keys.contains(&secret("profile-9", "mine")));
+    // What could not be read is left as it is, and said.
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains("db@h:22"));
+    assert_eq!(saved(&passwords.0), [("db@h:22".to_string(), "mine".to_string()), ("new@h:22".into(), "theirs".into()), ("ops@gate:22".into(), "theirs".into())]);
+}
+
+#[test]
+fn a_backup_says_what_the_keychain_did_not_give_out() {
+    let home = tempfile::tempdir().unwrap();
+    let source = backup_source(home.path());
+    let passwords = Locked(backup_passwords(home.path()), "web@h:22");
+    let (p, unread) = crate::backup::collect(&source, &passwords, &MemSecrets::default()).unwrap();
+    assert_eq!(unread, ["web@h:22"]);
+    assert_eq!(p.passwords.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let _ = app.update(Message::BackupSaved(app.backup_seq, Ok(Some(crate::app::Summary { unread: 1, ..Default::default() }))));
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("키체인에서 읽지 못한 항목 1개")), "{:?}", app.notice);
+}
+
+#[test]
+fn a_replaced_key_does_not_keep_the_old_passphrase() {
+    let home = tempfile::tempdir().unwrap();
+    let mut p = crate::backup::collect(&backup_source(home.path()), &MemSecrets::default(), &MemSecrets::default()).unwrap().0;
+    assert!(p.keys.iter().all(|k| k.passphrase.is_none()));
+    let dir = tempfile::tempdir().unwrap();
+    // `locked` is another key here; `work` is the same one, its passphrase saved only here.
+    crate::keys::save(dir.path(), "locked", TEST_KEY, None, "").unwrap();
+    crate::keys::save(dir.path(), "work", TEST_KEY, None, "").unwrap();
+    let passwords = MemSecrets::default();
+    for k in ["locked", "work"] {
+        passwords.set(&crate::conn::passphrase_key(&dir.path().join(k)), "old").unwrap();
+    }
+    crate::backup::restore_secrets(&mut p, &[], dir.path(), home.path(), &passwords, &MemSecrets::default());
+    assert_eq!(saved(&passwords), [(crate::conn::passphrase_key(&dir.path().join("work")), "old".to_string())]);
+}
+
+#[test]
+fn key_paths_under_home_are_written_for_any_system() {
+    let home = tempfile::tempdir().unwrap();
+    let mut source = backup_source(home.path());
+    source.hosts[2].identity_file = Some(home.path().join(".ssh/id_ed25519").display().to_string());
+    source.hosts[1].identity_file = Some("/opt/keys/shared".into());
+    let p = crate::backup::collect(&source, &MemSecrets::default(), &MemSecrets::default()).unwrap().0;
+    assert_eq!(p.hosts[2].identity_file.as_deref(), Some("~/.ssh/id_ed25519"));
+    assert_eq!(p.hosts[1].identity_file.as_deref(), Some("/opt/keys/shared"));
+}
+
+#[test]
+fn the_confirm_page_knows_the_ssh_config_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = "Host web\n HostName 10.1.1.1\nHost same\n HostName 10.1.1.2\n";
+    let mut app = app_with_secrets(config, HostStore::default(), Some(dir.path().join("hosts.toml")), ai_with("ollama", &[]), Arc::default());
+    crate::keys::save(&dir.path().join("keys"), "work", TEST_KEY, None, "").unwrap();
+    let tag = |alias: &str| HostDef { alias: alias.into(), env: Env::Prod, ..HostDef::default() };
+    let key = crate::backup::KeyItem { name: "Work".into(), path: "~/k".into(), private: Zeroizing::new(TEST_KEY_ENCRYPTED.into()), public: None, note: None, passphrase: None };
+    let payload = crate::backup::Payload {
+        hosts: vec![plain_host("web", "203.0.113.7", Env::None), plain_host("same", "10.1.1.2", Env::None), plain_host("new", "10.1.1.3", Env::None), tag("elsewhere"), tag("web2")],
+        keys: vec![key],
+        ..backup_payload()
+    };
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/a.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupOpen);
+    let _ = app.update(Message::BackupOpened(app.backup_seq, Ok(Arc::new(payload))));
+    let crate::app::BackupPage::Confirm { summary, .. } = &app.backup else { panic!("confirm") };
+    assert_eq!(summary.replaced, ["web"], "it will connect somewhere else");
+    assert_eq!(summary.unlisted, ["elsewhere", "web2"], "only tagged there: their address is in that computer's ~/.ssh/config");
+    assert_eq!(summary.replaced_keys, ["Work"], "the same file on macOS and Windows");
+}
+
+#[test]
+fn restore_leaves_the_lock_of_other_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let id = app.open_local();
+    let tab = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
+    // A production server taken off the list while connected.
+    (tab.alias, tab.env) = (Some("gone".into()), Env::Prod);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), Vec::new()))));
+    assert_eq!(app.tabs.iter().find(|t| t.id == id).unwrap().env, Env::Prod);
 }

@@ -163,59 +163,71 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// What a backup is made from: the state at one moment, so the keychain can be read elsewhere.
+#[derive(Clone)]
 pub struct Source {
     pub settings: Settings,
     pub hosts: Vec<HostDef>,
     pub ai: ProfileStore,
     /// Keychain accounts of the servers, whether or not a password is saved.
     pub accounts: Vec<String>,
+    /// Keychain accounts of the AI profiles' keys.
+    pub api_ids: Vec<String>,
     pub keys: Vec<SshKey>,
     pub home: PathBuf,
 }
 
 /// Read the saved secrets and imported keys. Slow (the keychain may ask the user): not for
-/// the UI thread. An item the keychain does not give out counts as not saved.
-pub fn collect(source: &Source, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Result<Payload, String> {
-    let saved = |store: &dyn SecretStore, id: &str| store.get(id).map(|value| Secret { id: id.into(), value });
+/// the UI thread. Also returns the accounts of what the keychain would not give out.
+pub fn collect(source: &Source, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Result<(Payload, Vec<String>), String> {
+    let mut unread = Vec::new();
+    let mut read = |store: &dyn SecretStore, id: &str| {
+        store.read(id).unwrap_or_else(|_| {
+            unread.push(id.to_string());
+            None
+        })
+    };
     let mut hosts = source.hosts.clone();
+    // Paths under home in the one form that means the same on every computer.
+    for p in hosts.iter_mut().filter_map(|h| h.identity_file.as_mut()) {
+        *p = display_path(&expand(p, &source.home), &source.home);
+    }
     let mut keys = Vec::new();
     for k in source.keys.iter().filter(|k| k.managed) {
         let path = display_path(&k.path, &source.home);
         let private = std::fs::read_to_string(&k.path).map_err(|e| tf("SSH 키 {0}을(를) 읽지 못했습니다: {1}", &[&k.name, &e]))?;
-        // Named one way, so that restoring finds the servers that use it.
-        for used in hosts.iter_mut().filter_map(|h| h.identity_file.as_mut()).filter(|p| expand(p, &source.home) == k.path) {
-            used.clone_from(&path);
-        }
         keys.push(KeyItem {
             name: k.name.clone(),
             path,
             private: Zeroizing::new(private),
             public: crate::keys::public_beside(&k.path).or_else(|| k.info.public.clone()),
             note: k.note.clone(),
-            passphrase: passwords.get(&crate::conn::passphrase_key(&k.path)),
+            passphrase: read(passwords, &crate::conn::passphrase_key(&k.path)),
         });
     }
-    Ok(Payload {
-        settings: source.settings.clone(),
-        hosts,
-        ai: source.ai.clone(),
-        passwords: source.accounts.iter().filter_map(|a| saved(passwords, a)).collect(),
-        api_keys: source.ai.profiles.iter().filter_map(|p| saved(api, &p.id)).collect(),
-        keys,
-    })
+    let mut saved = |store: &dyn SecretStore, ids: &[String]| ids.iter().filter_map(|id| Some(Secret { id: id.clone(), value: read(store, id)? })).collect();
+    let (passwords, api_keys) = (saved(passwords, &source.accounts), saved(api, &source.api_ids));
+    Ok((Payload { settings: source.settings.clone(), hosts, ai: source.ai.clone(), passwords, api_keys, keys }, unread))
 }
 
 /// Put a backup's keys and secrets on this computer, and point its servers at where the keys
-/// are now. What could not be stored is returned, named without its contents; the rest is done.
-pub fn restore_secrets(payload: &mut Payload, keys_dir: &Path, home: &Path, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Vec<String> {
+/// are now. `keep` are accounts to leave alone: what they hold now is not in the safety backup.
+/// What was not stored is returned, named without its contents; the rest is done.
+pub fn restore_secrets(payload: &mut Payload, keep: &[String], keys_dir: &Path, home: &Path, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Vec<String> {
     let mut failed = Vec::new();
     let mut store = |to: &dyn SecretStore, id: &str, value: &str| {
-        if let Err(e) = to.set(id, value) {
+        let done = if keep.iter().any(|k| k == id) { Err(tr("지금 값을 읽지 못해 바꾸지 않았습니다").into()) } else { to.set(id, value) };
+        if let Err(e) = done {
             failed.push(tf("키체인 {0}: {1}", &[&id, &e]));
         }
     };
     let mut unwritten = Vec::new();
     for k in &payload.keys {
+        let account = crate::conn::passphrase_key(&keys_dir.join(&k.name));
+        if keep.contains(&account) {
+            unwritten.push(tf("SSH 키 {0}: {1}", &[&k.name, &tr("지금 값을 읽지 못해 바꾸지 않았습니다")]));
+            continue;
+        }
+        let same = std::fs::read_to_string(keys_dir.join(&k.name)).is_ok_and(|old| old.trim() == k.private.trim());
         let path = match crate::keys::replace(keys_dir, &k.name, &k.private, k.public.as_deref(), k.note.as_deref()) {
             Ok(p) => p,
             Err(e) => {
@@ -227,8 +239,13 @@ pub fn restore_secrets(payload: &mut Payload, keys_dir: &Path, home: &Path, pass
         for used in payload.hosts.iter_mut().filter_map(|h| h.identity_file.as_mut()).filter(|p| **p == k.path) {
             used.clone_from(&here);
         }
-        if let Some(p) = &k.passphrase {
-            store(passwords, &crate::conn::passphrase_key(&path), p);
+        match &k.passphrase {
+            Some(p) => store(passwords, &account, p),
+            // The one saved was for the key that was here: it would be tried in vain, without asking.
+            None if !same => {
+                let _ = passwords.delete(&account);
+            }
+            None => {}
         }
     }
     for s in &payload.passwords {
@@ -245,10 +262,24 @@ pub fn restore_secrets(payload: &mut Payload, keys_dir: &Path, home: &Path, pass
 /// same password, then put the backup's keys and secrets in place. An error means nothing has
 /// changed. Returns the backup with this computer's key paths, and what could not be stored.
 pub fn restore(source: &Source, from: &Payload, password: &str, config_dir: &Path, now: u64, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Result<(Arc<Payload>, Vec<String>), String> {
-    let here = seal(&collect(source, passwords, api)?, password)?;
+    let mut source = source.clone();
+    // Also what is saved here under accounts that are on no list, where the backup has its own.
+    for (ids, theirs) in [(&mut source.accounts, &from.passwords), (&mut source.api_ids, &from.api_keys)] {
+        for s in theirs {
+            if !ids.contains(&s.id) {
+                ids.push(s.id.clone());
+            }
+        }
+    }
+    let keys_dir = config_dir.join("keys");
+    let (here, mut keep) = collect(&source, passwords, api)?;
+    // A file in the way that is no key we know: it is not in the safety backup either.
+    let known = |name: &str| source.keys.iter().any(|k| k.managed && k.name.to_lowercase() == name.to_lowercase());
+    keep.extend(from.keys.iter().map(|k| (known(&k.name), keys_dir.join(&k.name))).filter(|(known, p)| !known && p.exists()).map(|(_, p)| crate::conn::passphrase_key(&p)));
+    let here = seal(&here, password)?;
     save_safety(&config_dir.join("backups"), &here, now).map_err(|e| tf("지금 상태를 백업하지 못해 복구를 멈췄습니다: {0}", &[&e]))?;
     let mut payload = from.clone();
-    let failed = restore_secrets(&mut payload, &config_dir.join("keys"), &source.home, passwords, api);
+    let failed = restore_secrets(&mut payload, &keep, &keys_dir, &source.home, passwords, api);
     Ok((Arc::new(payload), failed))
 }
 

@@ -144,7 +144,11 @@ pub fn delete(path: &Path) -> Result<(), String> {
 /// `~/…` form for config files when the path is under home.
 pub fn display_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
-        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        // With `/` on Windows too: it works there, and the path may be taken to another system.
+        Ok(rest) if !home.as_os_str().is_empty() => {
+            let parts: Vec<_> = rest.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+            format!("~/{}", parts.join("/"))
+        }
         _ => path.display().to_string(),
     }
 }
