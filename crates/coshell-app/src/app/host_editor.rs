@@ -131,9 +131,11 @@ impl CoShell {
         let result = match (&new_key, old_key) {
             _ if ed.forget_password && ed.password.is_empty() => old_key.map_or(Ok(()), |k| self.passwords.delete(k)),
             (Some(new), _) if !ed.password.is_empty() => self.passwords.set(new, &ed.password),
-            (Some(new), Some(old)) if new != old => match self.passwords.get(old) {
-                Some(pw) => self.passwords.set(new, &pw),
-                None => Ok(()),
+            // Not given out is not "none": the old one must not be deleted then.
+            (Some(new), Some(old)) if new != old => match self.passwords.read(old) {
+                Ok(Some(pw)) => self.passwords.set(new, &pw),
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
             },
             (None, _) if !ed.password.is_empty() => Err(tr("서버 주소를 확인할 수 없습니다").into()),
             _ => Ok(()),

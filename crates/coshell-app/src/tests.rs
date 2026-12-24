@@ -4512,19 +4512,40 @@ impl Computer {
     }
     /// Another program run: only what is on disk is left.
     fn restart(self) -> Self {
-        let dir = self.dir();
-        let old = self.app;
-        let ai = Ai::new(ProfileStore::load(&dir.join("ai.toml")).unwrap(), Some(dir.join("ai.toml")), self.api.clone());
-        let (hosts, unreadable) = match HostStore::load(&dir.join("hosts.toml")) {
-            Ok(h) => (h, None),
-            Err(e) => (HostStore::default(), Some(e)),
-        };
-        let mut app = CoShell::with_parts(self.home.path().into(), String::new(), hosts, Some(dir.join("hosts.toml")), ai, "me".into(), None, self.passwords.clone());
+        let Self { home, app, passwords, api } = self;
+        let store = app.sync.store.clone();
+        drop(app);
+        let app = Self::start(home.path(), "", &passwords, &api, store);
+        Self { home, app, passwords, api }
+    }
+    /// CoShell opened once more on this computer.
+    fn second_window(&self) -> CoShell {
+        Self::start(self.home.path(), "", &self.passwords, &self.api, self.app.sync.store.clone())
+    }
+    fn start(home: &Path, ssh_config: &str, passwords: &Arc<MemSecrets>, api: &Arc<MemSecrets>, store: Arc<dyn SecretStore>) -> CoShell {
+        let dir = home.join("conf");
+        let mut unreadable = None;
+        let ai = ProfileStore::load(&dir.join("ai.toml")).unwrap_or_default();
+        let hosts = HostStore::load(&dir.join("hosts.toml")).unwrap_or_else(|e| {
+            unreadable = Some(e);
+            HostStore::default()
+        });
+        let ai = Ai::new(ai, Some(dir.join("ai.toml")), api.clone());
+        let mut app = CoShell::with_parts(home.into(), ssh_config.into(), hosts, Some(dir.join("hosts.toml")), ai, "me".into(), None, passwords.clone());
         app.settings = crate::settings::Settings::load(&dir.join("settings.toml")).unwrap();
         app.settings_path = Some(dir.join("settings.toml"));
-        app.sync.store = old.sync.store.clone();
+        app.sync.store = store;
         app.load_sync(unreadable);
-        Self { app, ..self }
+        app
+    }
+    fn with_ssh_config(mut self, text: &str) -> Self {
+        let store = self.app.sync.store.clone();
+        self.app = Self::start(self.home.path(), text, &self.passwords, &self.api, store);
+        self
+    }
+    fn undo_files(&self) -> Vec<std::path::PathBuf> {
+        let all = std::fs::read_dir(self.dir().join("backups")).into_iter().flatten().map(|e| e.unwrap().path());
+        all.filter(|p| p.to_string_lossy().contains("before-sync-")).collect()
     }
     /// As the server editor does it.
     fn put(&mut self, h: HostDef) {
@@ -4791,4 +4812,290 @@ fn turning_sync_on_and_off() {
     assert!(b.app.sync.config.is_none());
     a.tick();
     assert_eq!(a.aliases(), ["web"]);
+}
+
+#[test]
+fn a_second_window_takes_nothing_away() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let mut second = b.second_window();
+    a.put(plain_host("new", "10.0.0.2", Env::None));
+    for _ in 0..4 {
+        a.tick();
+        b.tick();
+        second.sync_blocking(false);
+    }
+    assert_eq!((a.aliases(), b.aliases()), (vec!["new", "web"], vec!["new", "web"]));
+    // It saves the list it has, which is behind; and it is the last one open.
+    second.host_store.upsert(None, plain_host("typed", "10.0.0.3", Env::None));
+    second.hosts_edited();
+    drop(second);
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["new", "typed", "web"], vec!["new", "typed", "web"]));
+    // Left alone by the first one, it goes on without taking anything away either.
+    let mut second = b.second_window();
+    second.sync_blocking(false);
+    a.put(plain_host("later", "10.0.0.4", Env::None));
+    settle(&mut a, &mut b);
+    let Computer { home, app, passwords, api } = b;
+    drop(app);
+    b = Computer { home, app: second, passwords, api };
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["later", "new", "typed", "web"], vec!["later", "new", "typed", "web"]));
+}
+
+#[test]
+fn what_could_not_be_saved_is_not_deleted_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let in_the_way = b.dir().join("hosts.toml.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+    a.put(plain_host("new", "10.0.0.2", Env::None));
+    b.put(plain_host("typed", "10.0.0.3", Env::None));
+    for _ in 0..3 {
+        a.tick();
+        b.tick();
+    }
+    assert!(b.app.sync.status.error.is_some(), "still said");
+    std::fs::remove_dir(&in_the_way).unwrap();
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert!(a.aliases().contains(&"new") && b.aliases().contains(&"new"), "{:?} {:?}", a.aliases(), b.aliases());
+}
+
+#[test]
+fn an_emptied_file_or_key_folder_is_lost_not_deleted() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    crate::keys::save(&a.dir().join("keys"), "work", TEST_KEY, None, "").unwrap();
+    a.app.settings.font_size = 17.0;
+    settle(&mut a, &mut b);
+    assert!(b.dir().join("keys/work").exists());
+    for f in ["hosts.toml", "settings.toml", "ai.toml"] {
+        std::fs::write(b.dir().join(f), "").unwrap();
+    }
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["web"], vec!["web"]));
+    assert_eq!((a.app.settings.font_size, b.app.settings.font_size), (17.0, 17.0));
+    std::fs::remove_dir_all(b.dir().join("keys")).unwrap();
+    settle(&mut a, &mut b);
+    assert!(a.dir().join("keys/work").exists() && b.dir().join("keys/work").exists());
+    // One taken out of the folder is meant.
+    crate::keys::delete(&b.dir().join("keys/work")).unwrap();
+    settle(&mut a, &mut b);
+    assert!(!a.dir().join("keys/work").exists());
+}
+
+#[test]
+fn turning_sync_on_spares_a_file_that_can_be_repaired() {
+    let folder = tempfile::tempdir().unwrap();
+    let broken = "[[host]\nalias = \"web\"";
+    let mut c = Computer::new(Vec::new());
+    std::fs::write(c.dir().join("hosts.toml"), broken).unwrap();
+    c = c.restart();
+    let _ = c.app.update(Message::SyncFolder(Some(folder.path().into())));
+    assert!(c.app.sync.config.is_none() && c.app.notice.is_some());
+    assert_eq!(std::fs::read_to_string(c.dir().join("hosts.toml")).unwrap(), broken);
+    // Nor by way of turning it off first.
+    let (_a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    std::fs::write(b.dir().join("hosts.toml"), broken).unwrap();
+    b = b.restart();
+    let _ = b.app.update(Message::SyncOff);
+    let _ = b.app.update(Message::SyncFolder(Some(folder.path().join("other"))));
+    assert_eq!(std::fs::read_to_string(b.dir().join("hosts.toml")).unwrap(), broken);
+}
+
+#[test]
+fn a_newer_password_survives_an_interrupted_exchange() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let account = "me@10.0.0.1:22";
+    a.app.passwords_for_test().set(account, "v1").unwrap();
+    a.tick();
+    b.app.sync_blocking_until_applied();
+    assert_eq!(b.passwords.get(account).unwrap().as_str(), "v1");
+    a.app.passwords_for_test().set(account, "v2").unwrap();
+    a.tick();
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.passwords.get(account).unwrap().as_str(), b.passwords.get(account).unwrap().as_str()), ("v2", "v2"));
+}
+
+/// Will not store one account.
+struct Refuses(Arc<MemSecrets>, String);
+
+impl SecretStore for Refuses {
+    fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+        self.0.get(id)
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+        if id == self.1 { Err("refused".into()) } else { self.0.set(id, secret) }
+    }
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.delete(id)
+    }
+}
+
+#[test]
+fn a_passphrase_that_was_refused_is_not_forgotten_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), Vec::new(), Vec::new());
+    let account = |c: &Computer| crate::conn::passphrase_key(&c.dir().join("keys/work"));
+    b.app.replace_passwords(Arc::new(Refuses(b.passwords.clone(), account(&b))));
+    crate::keys::save(&a.dir().join("keys"), "work", TEST_KEY_ENCRYPTED, None, "").unwrap();
+    a.app.passwords_for_test().set(&account(&a), "pw").unwrap();
+    for _ in 0..3 {
+        a.tick();
+        b.tick();
+    }
+    assert!(b.app.sync.status.error.is_some());
+    b.app.replace_passwords(b.passwords.clone());
+    settle(&mut a, &mut b);
+    assert_eq!((a.passwords.get(&account(&a)).unwrap().as_str(), b.passwords.get(&account(&b)).unwrap().as_str()), ("pw", "pw"));
+}
+
+#[test]
+fn a_tagged_ssh_config_server_and_a_listed_one_of_the_same_name_stay_apart() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = "Host web\n  HostName 192.168.0.5\n";
+    let tag = |env| HostDef { alias: "web".into(), env, ..HostDef::default() };
+    let mut a = Computer::new(vec![tag(Env::Prod)]);
+    a.app.hosts_edited();
+    a = a.with_ssh_config(config);
+    let mut b = Computer::new(vec![plain_host("web", "203.0.113.7", Env::Dev), plain_host("db", "10.0.0.2", Env::None)]);
+    let _ = a.app.update(Message::SyncFolder(Some(folder.path().into())));
+    a.tick();
+    let _ = b.app.update(Message::SyncFolder(Some(folder.path().into())));
+    let _ = b.app.update(Message::SyncCode(a.code()));
+    b.app.join_blocking();
+    settle(&mut a, &mut b);
+    assert_eq!(a.aliases(), ["db", "web"]);
+    assert_eq!(a.app.host_store.get("web"), Some(&tag(Env::Prod)), "still where ~/.ssh/config says");
+    assert_eq!(b.app.host_store.get("web"), Some(&plain_host("web", "203.0.113.7", Env::Dev)));
+    // Not tagged any more: that says nothing about the other one.
+    a.drop_host("web");
+    settle(&mut a, &mut b);
+    assert_eq!(b.app.host_store.get("web"), Some(&plain_host("web", "203.0.113.7", Env::Dev)));
+    assert_eq!(a.aliases(), ["db"]);
+    b.drop_host("web");
+    settle(&mut a, &mut b);
+    assert_eq!(b.aliases(), ["db"]);
+}
+
+#[test]
+fn the_later_edit_wins_even_if_it_is_exchanged_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    b.put(plain_host("web", "10.0.0.2", Env::None));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    a.put(plain_host("web", "10.0.0.3", Env::None));
+    a.tick();
+    b = b.restart();
+    settle(&mut a, &mut b);
+    for c in [&a, &b] {
+        assert_eq!(c.app.host_store.get("web").unwrap().hostname.as_deref(), Some("10.0.0.3"));
+    }
+}
+
+#[test]
+fn backups_made_by_sync_open_after_it_is_turned_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.drop_host("web");
+    settle(&mut a, &mut b);
+    let _ = b.app.update(Message::SyncOff);
+    let opens = |c: &Computer| {
+        let files = c.undo_files();
+        assert_eq!(files.len(), 1);
+        crate::backup::open(&std::fs::read(&files[0]).unwrap(), &c.code()).is_ok()
+    };
+    assert!(opens(&b));
+    let _ = b.app.update(Message::SettingsOpen);
+    let _ = b.app.update(Message::SettingsTab(crate::app::SettingsTab::Backup));
+    simulator(ui::view(&b.app)).find("연결 코드 복사").expect("it opens them");
+    // Another folder, another code: they go along.
+    let (old, other) = (b.code(), tempfile::tempdir().unwrap());
+    let _ = b.app.update(Message::SyncFolder(Some(other.path().into())));
+    assert_ne!(b.code(), old);
+    assert!(opens(&b));
+}
+
+#[test]
+fn turning_off_in_the_middle_stays_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.put(plain_host("new", "10.0.0.2", Env::None));
+    a.tick();
+    b.app.sync_blocking_turned_off_before_recording();
+    assert!(!b.dir().join("sync.toml").exists());
+    assert_eq!(std::fs::read_dir(folder.path().join("CoShell")).unwrap().count(), 1);
+}
+
+/// The user types a new password while the exchange is reading: at the first read of `account`.
+struct TypedMeanwhile(Arc<MemSecrets>, &'static str, std::sync::atomic::AtomicBool);
+
+impl SecretStore for TypedMeanwhile {
+    fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+        let now = self.0.get(id);
+        if id == self.1 && !self.2.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.0.set(id, "typed").unwrap();
+        }
+        now
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+        self.0.set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.delete(id)
+    }
+}
+
+#[test]
+fn a_password_typed_during_an_exchange_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let account = "me@10.0.0.1:22";
+    a.app.passwords_for_test().set(account, "v1").unwrap();
+    settle(&mut a, &mut b);
+    a.app.passwords_for_test().set(account, "v2").unwrap();
+    a.tick();
+    b.app.replace_passwords(Arc::new(TypedMeanwhile(b.passwords.clone(), account, Default::default())));
+    b.tick();
+    assert_eq!(b.passwords.get(account).unwrap().as_str(), "typed");
+    b.app.replace_passwords(b.passwords.clone());
+    settle(&mut a, &mut b);
+    assert_eq!(a.passwords.get(account).unwrap().as_str(), "typed");
+}
+
+#[test]
+fn a_password_that_cannot_be_read_is_not_dropped_when_the_address_changes() {
+    let mut c = Computer::new(vec![plain_host("web", "10.0.0.1", Env::None)]);
+    let old = "me@10.0.0.1:22";
+    c.passwords.set(old, "pw").unwrap();
+    c.app.hosts_edited();
+    let _ = c.app.update(Message::HostEdit("web".into()));
+    c.app.editor.as_mut().unwrap().def.hostname = Some("10.0.0.9".into());
+    struct Shut(Arc<MemSecrets>);
+    impl SecretStore for Shut {
+        fn get(&self, _: &str) -> Option<Zeroizing<String>> {
+            None
+        }
+        fn read(&self, _: &str) -> Result<Option<Zeroizing<String>>, String> {
+            Err("locked".into())
+        }
+        fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+            self.0.set(id, secret)
+        }
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.0.delete(id)
+        }
+    }
+    assert_eq!(c.app.editor.as_ref().unwrap().saved_password.as_deref(), Some(old));
+    c.app.replace_passwords(Arc::new(Shut(c.passwords.clone())));
+    let _ = c.app.update(Message::HostSave(false));
+    assert_eq!(c.passwords.get(old).unwrap().as_str(), "pw");
+    assert!(c.app.notice.is_some());
 }

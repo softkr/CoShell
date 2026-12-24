@@ -216,7 +216,8 @@ impl Settings {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        // On disk before it takes the old one's place, or a power loss could leave it empty.
+        std::fs::File::create(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|()| f.sync_all())).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 }

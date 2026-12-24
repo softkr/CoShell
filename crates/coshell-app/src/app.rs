@@ -3042,7 +3042,7 @@ impl CoShell {
         } else {
             Subscription::none()
         };
-        let sync = if self.sync.is_live() { iced::time::every(sync::EVERY).map(|_| Message::SyncTick) } else { Subscription::none() };
+        let sync = iced::time::every(if self.sync.config.is_some() { sync::EVERY } else { sync::EVERY_OFF }).map(|_| Message::SyncTick);
         let stats = if self.tabs.iter().any(|t| matches!(t.phase, Phase::Live(_)) && !t.exited) {
             iced::time::every(crate::metrics::POLL_EVERY).map(|_| Message::StatsTick)
         } else {

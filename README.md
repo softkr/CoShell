@@ -237,10 +237,11 @@ Servers, settings, AI profiles, saved passwords, API keys and imported SSH keys 
 3. On the other computer, **Turn on sync**, pick the same folder and paste the link code. That is needed once.
 
 - Everything in the folder is encrypted. The link code is the key: it is made by CoShell, kept in the OS keychain, and never put in the folder. Do not send it to anyone, and clear the clipboard after pasting it.
-- Changes are looked for every few seconds. How soon they arrive depends on the service that copies the folder. When both computers changed the same thing, the later change wins.
-- **Deleting a server, password or key deletes it on the other computers too.** Before anything is replaced or deleted by sync, a backup is kept in `~/.config/coshell/backups/`; restore it with **Restore backup** and the link code as its password.
+- Changes are looked for every few seconds. How soon they arrive depends on the service that copies the folder. When both computers changed the same thing, the later change wins. (A password changed while CoShell could not sync counts as changed when it next syncs.)
+- **Deleting a server, password or key deletes it on the other computers too.** Before sync replaces or deletes a server, password, key or AI profile, a backup is kept in `~/.config/coshell/backups/`; restore it with **Restore backup** and the link code as its password (**Copy link code** stays there for that, even after you turn sync off).
 - The first time a computer joins, nothing is deleted: both lists are put together, and the folder's version is used where both have the same server.
-- Window size, sidebar and status bar stay each computer's own. So do `~/.ssh` and your `~/.ssh/config`.
+- Window size, sidebar and status bar stay each computer's own. So do `~/.ssh` and your `~/.ssh/config`: a synced server never takes the place of one of the same name there.
+- If CoShell is open twice on one computer, only the first one syncs.
 - **Turn off sync** keeps everything on that computer and removes its file from the folder.
 
 ### Move to another computer

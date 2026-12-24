@@ -244,12 +244,13 @@ impl Ai {
 
     /// The AI page has something typed that is not saved.
     pub fn is_edited(&self) -> bool {
-        self.settings.as_ref().is_some_and(|s| s.draft != self.store || !s.key_input.is_empty())
+        self.settings.as_ref().is_some_and(|s| s.draft != self.store || !s.key_input.is_empty() || s.adv.error.is_some())
     }
 
-    pub fn replace(&mut self, store: ProfileStore) -> Result<(), String> {
-        self.store = store;
-        self.save_store()
+    /// Save the profiles unless the file has them already.
+    pub fn save_if_behind(&self) -> Result<(), String> {
+        let saved = self.path.as_deref().is_some_and(|p| !crate::sync::is_lost(p) && ProfileStore::load(p).as_ref() == Ok(&self.store));
+        if saved { Ok(()) } else { self.save_store() }
     }
 
     /// Take in the profiles of a backup.

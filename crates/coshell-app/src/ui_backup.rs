@@ -70,13 +70,15 @@ fn sync(app: &CoShell) -> El<'_> {
         return group(tr("동기화"), rows);
     }
     let Some(config) = &s.config else {
-        return group(
-            tr("동기화"),
-            vec![
+        let mut rows = vec![
                 muted(tr("서버, 설정, AI 프로필과 저장된 비밀번호·키를 다른 컴퓨터와 자동으로 맞춥니다. iCloud Drive나 Dropbox처럼 컴퓨터끼리 공유되는 폴더를 고르세요. 모든 내용은 암호화되어 저장됩니다.")),
                 btn(tr("동기화 켜기"), Btn::Primary, Some(Message::SyncTurnOn)),
-            ],
-        );
+        ];
+        if s.keeps_code {
+            rows.push(muted(tr("동기화가 남긴 백업(before-sync-…)은 백업 복구에서 연결 코드를 암호로 넣어 열 수 있습니다.")));
+            rows.push(btn(tr("연결 코드 복사"), Btn::Plain, Some(Message::SyncCopyCode)));
+        }
+        return group(tr("동기화"), rows);
     };
     let state = match s.status.last {
         Some(t) => tf("컴퓨터 {0}대 · {1}에 맞춤", &[&s.status.computers, &ago(t)]),

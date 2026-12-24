@@ -12,6 +12,7 @@
 //! never makes an old value look like a new change.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,6 +39,10 @@ const EXT: &str = "coshell-sync";
 /// What this computer last agreed on, next to hosts.toml.
 const STATE: &str = "state.coshell-sync";
 const CONFIG: &str = "sync.toml";
+/// What an exchange was about to store here: what is found of it later is no change of ours.
+const PENDING: &str = "pending.coshell-sync";
+/// Held by the one running CoShell that exchanges.
+const LOCK: &str = "sync.lock";
 /// Keychain service of the link code, and its account.
 pub const SERVICE: &str = "CoShell Sync";
 pub const CODE: &str = "code";
@@ -150,7 +155,8 @@ fn open_values(settings: &Settings, hosts: &[HostDef], ai: &ProfileStore, keys_d
                 _ => display_path(&path, home),
             };
         }
-        out.insert(format!("host:{}", h.alias), json(&h));
+        // Tags of a `~/.ssh/config` server say nothing about a listed one of the same name.
+        out.insert(format!("{}:{}", if h.is_definition() { "host" } else { "tag" }, h.alias), json(&h));
     }
     out.extend(ai.profiles.iter().map(|p| (format!("profile:{}", p.id), json(p))));
     out.insert("ai:active".into(), Value::from(ai.active.as_str()));
@@ -172,7 +178,7 @@ fn with_setting(settings: &Settings, field: &str, v: &Value) -> Option<Settings>
 pub fn normal(key: &str, v: &Value) -> Option<Value> {
     let (kind, name) = key.split_once(':')?;
     match kind {
-        "host" => serde_json::from_value::<HostDef>(v.clone()).ok().filter(|h| h.alias == name).map(|h| json(&h)),
+        "host" | "tag" => serde_json::from_value::<HostDef>(v.clone()).ok().filter(|h| h.alias == name && h.is_definition() == (kind == "host")).map(|h| json(&h)),
         "setting" => json(&with_setting(&Settings::default(), name, v)?).get(name).cloned(),
         "profile" => serde_json::from_value::<Profile>(v.clone()).ok().filter(|p| p.id == name).map(|p| json(&p)),
         "key" => serde_json::from_value::<KeyValue>(v.clone()).ok().filter(|_| crate::keys::check_name(name).is_ok()).map(|k| json(&k)),
@@ -182,22 +188,39 @@ pub fn normal(key: &str, v: &Value) -> Option<Value> {
     }
 }
 
-/// `last` with what has changed here since, as of `at`. What could not be read (`unread`) and
-/// what this version does not know has not changed; a setting is never deleted.
-pub fn stamp(last: &Items, now: &Values, unread: &BTreeSet<String>, at: u64, me: &str) -> Items {
-    let known = |k: &str| last.get(k).and_then(|i| i.value.as_ref()).and_then(|v| normal(k, v));
+/// `last` with what has changed here since, each `at` its time. What could not be read
+/// (`unread`) and what this version does not know, by name or by value, has not changed; a
+/// setting is never deleted.
+pub fn stamp(last: &Items, now: &Values, unread: &BTreeSet<String>, at: &dyn Fn(&str) -> u64, me: &str) -> Items {
+    let shared = |k: &str| last.get(k).and_then(|i| i.value.as_ref());
+    let known = |k: &str| shared(k).and_then(|v| normal(k, v));
     let mut out = last.clone();
     for (k, v) in now {
-        if known(k).as_ref() != Some(v) {
-            out.insert(k.clone(), Item { at, by: me.into(), value: Some(v.clone()) });
+        let before = known(k);
+        if before.as_ref() != Some(v) && (before.is_some() || shared(k).is_none()) {
+            out.insert(k.clone(), Item { at: at(k), by: me.into(), value: Some(v.clone()) });
         }
     }
     for k in last.keys().filter(|k| !now.contains_key(*k) && !unread.contains(*k) && !k.starts_with("setting:")) {
         if known(k).is_some() {
-            out.insert(k.clone(), Item { at, by: me.into(), value: None });
+            out.insert(k.clone(), Item { at: at(k), by: me.into(), value: None });
         }
     }
     out
+}
+
+/// Take into `last` what later items of `seen` say, where it is as they say here already:
+/// brought by an exchange that did not get to its end, or done the same elsewhere.
+fn catch_up(last: &mut Items, seen: &Items, here: &Values, unread: &BTreeSet<String>) {
+    for (k, i) in seen {
+        let as_said = match &i.value {
+            None => !here.contains_key(k),
+            Some(v) => here.contains_key(k) && normal(k, v).as_ref() == here.get(k),
+        };
+        if as_said && !unread.contains(k) && last.get(k).is_none_or(|l| (i.at, &i.by) > (l.at, &l.by)) {
+            last.insert(k.clone(), i.clone());
+        }
+    }
 }
 
 /// The first exchange of a computer: what is shared stands, what only it has is added, even if
@@ -257,16 +280,59 @@ impl Config {
         self.folder.join(SUBDIR).join(format!("{}.{EXT}", self.computer))
     }
 
-    /// Stop: nothing of this computer stays in the folder.
+    /// Stop: nothing of this computer stays in the folder. What cannot be removed does not
+    /// keep the rest, first of all the file that turns sync on.
     pub fn leave(&self, dir: &Path) -> Result<(), String> {
-        for f in [self.file(), dir.join(STATE), dir.join(CONFIG)] {
-            match std::fs::remove_file(f) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        let mut left = Ok(());
+        for f in [dir.join(CONFIG), dir.join(STATE), dir.join(PENDING), self.file()] {
+            match std::fs::remove_file(&f) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => left = Err(format!("{}: {e}", f.display())),
                 _ => {}
             }
         }
-        Ok(())
+        left
     }
+}
+
+/// The right to exchange for this computer, for as long as the file is kept open; `None` while
+/// another running CoShell has it.
+pub fn take_lock(dir: &Path) -> Result<Option<File>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = File::options().create(true).truncate(false).write(true).open(dir.join(LOCK)).map_err(|e| format!("{LOCK}: {e}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(format!("{LOCK}: {e}")),
+    }
+}
+
+/// Missing, or without anything in it: the app always writes something.
+pub fn is_lost(file: &Path) -> bool {
+    match std::fs::read(file) {
+        Ok(t) => t.trim_ascii().is_empty(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The backups made before another computer's changes. The link code opens them.
+fn undo_files(dir: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(dir.join("backups")).into_iter().flatten().flatten();
+    all.filter(|e| e.file_name().to_string_lossy().starts_with(SAFETY_PREFIX)).map(|e| e.path()).collect()
+}
+
+pub fn has_undo_files(dir: &Path) -> bool {
+    !undo_files(dir).is_empty()
+}
+
+/// The code changes: the backups made so far open with the new one.
+pub fn recode_undo_files(dir: &Path, old: &str, new: &str) -> Result<(), String> {
+    for f in undo_files(dir) {
+        // One that does not open has another password already.
+        if let Ok(kept) = backup::open(&backup::read_file(&f)?, old) {
+            backup::write_file(&f, &backup::seal(&kept, new)?)?;
+        }
+    }
+    Ok(())
 }
 
 /// The folder to use when `picked` was picked: not CoShell's own one inside it.
@@ -366,6 +432,8 @@ pub struct Job {
     pub api: Arc<dyn SecretStore>,
     /// Holds the link code.
     pub store: Arc<dyn SecretStore>,
+    /// Servers of this computer's own `~/.ssh/config`: none of the same name is put over them.
+    pub own: BTreeSet<String>,
     /// Milliseconds since 1970.
     pub now: u64,
 }
@@ -406,6 +474,19 @@ fn hold(items: &mut Items, last: &Items, key: &str) {
 }
 
 impl Job {
+    /// When `key` was changed here, as well as can be told: its file's time, or now.
+    fn edited(&self, key: &str) -> u64 {
+        let file = match key.split_once(':') {
+            Some(("host" | "tag", _)) => "hosts.toml".into(),
+            Some(("setting", _)) => "settings.toml".into(),
+            Some(("profile" | "ai", _)) => "ai.toml".into(),
+            Some(("key", name)) => format!("keys/{name}"),
+            _ => return self.now,
+        };
+        let time = std::fs::metadata(self.dir.join(file)).and_then(|m| m.modified()).ok();
+        time.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(self.now, |d| (d.as_millis() as u64).min(self.now))
+    }
+
     pub fn plan(mut self) -> Result<Plan, String> {
         if !self.config.folder.is_dir() {
             return Err(tf("공유 폴더를 찾을 수 없습니다: {0}", &[&self.config.folder.display()]));
@@ -471,10 +552,32 @@ impl Job {
             problems.push(tf("키체인에서 {0}개 항목을 읽지 못해 그대로 두었습니다", &[&not_given.len()]));
         }
 
-        let last = if joins { Items::new() } else { recorded.clone().unwrap_or_default() };
-        let latest = shared.values().chain(last.values()).map(|i| i.at).max().unwrap_or(0);
-        let at = self.now.max(latest.saturating_add(1));
-        let mut items = if joins { join(&shared, &here, at, &self.config.computer) } else { stamp(&last, &here, &unread, at, &self.config.computer) };
+        // A server is listed here or only tagged, not both: the other kind is not deleted.
+        for key in recorded.iter().flat_map(Items::keys).chain(shared.keys()) {
+            if let Some(alias) = key.strip_prefix("tag:")
+                && here.contains_key(&format!("host:{alias}"))
+            {
+                unread.insert(key.clone());
+            }
+        }
+
+        let latest = |items: &Items| items.values().map(|i| i.at).max().unwrap_or(0).saturating_add(1);
+        let mut last = Items::new();
+        let mut items = if joins {
+            join(&shared, &here, self.now.max(latest(&shared)), &self.config.computer)
+        } else {
+            last = recorded.clone().unwrap_or_default();
+            // The whole folder of keys gone is a loss; they come back.
+            if !keys_dir.exists() {
+                last.retain(|k, _| !k.starts_with("key:"));
+            }
+            if let Ok(pending) = read_items(&self.dir.join(PENDING), &code) {
+                catch_up(&mut last, &pending, &here, &unread);
+            }
+            catch_up(&mut last, &shared, &here, &unread);
+            let after = latest(&last);
+            stamp(&last, &here, &unread, &|k| self.edited(k).max(after), &self.config.computer)
+        };
         merge(&mut items, &shared);
 
         let mut changes = Vec::new();
@@ -489,7 +592,12 @@ impl Job {
             if want.as_ref() == here.get(&k) || (want.is_none() && k.starts_with("setting:")) {
                 continue;
             }
-            if unread.contains(&k) {
+            let not_ours = match k.split_once(':') {
+                Some(("host", alias)) => !here.contains_key(&k) && self.own.contains(alias),
+                Some(("tag", alias)) => !self.own.contains(alias) && items.get(&format!("host:{alias}")).is_some_and(|i| i.value.is_some()),
+                _ => false,
+            };
+            if not_ours || unread.contains(&k) {
                 hold(&mut items, &last, &k);
             } else {
                 changes.push((k, want));
@@ -500,9 +608,17 @@ impl Job {
             let file = backup::seal(&payload, &code)?;
             backup::save_kept(&self.dir.join("backups"), SAFETY_PREFIX, SAFETY_KEPT, &file, self.now / 1000).map_err(|e| tf("지금 상태를 백업하지 못해 동기화를 멈췄습니다: {0}", &[&e]))?;
         }
-        changes.retain(|(k, v)| match self.store_secret(k, v.as_ref(), &keys_dir) {
+        if !changes.is_empty() {
+            write_items(&self.dir.join(PENDING), &code, &items)?;
+        }
+        changes.retain(|(k, v)| match self.store_secret(k, v.as_ref(), here.get(k), &keys_dir) {
             None => true,
-            Some(Ok(())) => false,
+            // Changed by the user just now: that is the later change.
+            Some(Ok(false)) => {
+                hold(&mut items, &last, k);
+                false
+            }
+            Some(Ok(true)) => false,
             Some(Err(e)) => {
                 hold(&mut items, &last, k);
                 problems.push(tf("저장하지 못했습니다: {0} ({1})", &[&k.split_once(':').map_or("", |x| x.1), &e]));
@@ -525,16 +641,22 @@ impl Job {
         })
     }
 
-    /// `None` for what is not a secret.
-    fn store_secret(&self, key: &str, v: Option<&Value>, keys_dir: &Path) -> Option<Result<(), String>> {
-        let put = |store: &dyn SecretStore, id: &str| match v.and_then(Value::as_str) {
-            Some(s) => store.set(id, s),
-            None => store.delete(id),
+    /// `None` for what is not a secret; `false` if it is no longer the one read (`was`).
+    fn store_secret(&self, key: &str, v: Option<&Value>, was: Option<&Value>, keys_dir: &Path) -> Option<Result<bool, String>> {
+        let put = |store: &dyn SecretStore, id: &str| {
+            if store.read(id)?.as_ref().map(|s| s.as_str()) != was.and_then(Value::as_str) {
+                return Ok(false);
+            }
+            match v.and_then(Value::as_str) {
+                Some(s) => store.set(id, s),
+                None => store.delete(id),
+            }
+            .map(|()| true)
         };
         Some(match key.split_once(':')? {
             ("password", id) => put(self.passwords.as_ref(), id),
             ("apikey", id) => put(self.api.as_ref(), id),
-            ("key", name) => self.store_key(&keys_dir.join(name), name, v),
+            ("key", name) => self.store_key(&keys_dir.join(name), name, v).map(|()| true),
             _ => return None,
         })
     }
@@ -547,11 +669,16 @@ impl Job {
         };
         let k: KeyValue = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
         let dir = path.parent().unwrap_or(path);
-        crate::keys::replace(dir, name, &k.private, k.public.as_deref(), k.note.as_deref())?;
-        match &k.passphrase {
+        // The passphrase first: a key without the one it needs would look like a change made here.
+        let set = |p: Option<&str>| match p {
             Some(p) => self.passwords.set(&account, p),
             None => self.passwords.delete(&account),
-        }
+        };
+        let was = self.passwords.read(&account)?;
+        set(k.passphrase.as_deref())?;
+        crate::keys::replace(dir, name, &k.private, k.public.as_deref(), k.note.as_deref()).map(drop).inspect_err(|_| {
+            let _ = set(was.as_ref().map(|s| s.as_str()));
+        })
     }
 }
 
@@ -574,11 +701,11 @@ impl Plan {
             let (kind, name) = k.split_once(':').unwrap_or_default();
             let done = now.get(&k) == self.here.get(&k)
                 && match (kind, v) {
-                    ("host", None) => {
+                    ("host" | "tag", None) => {
                         out.hosts.remove(name);
                         true
                     }
-                    ("host", Some(v)) => serde_json::from_value::<HostDef>(v).is_ok_and(|mut h| {
+                    ("host" | "tag", Some(v)) => serde_json::from_value::<HostDef>(v).is_ok_and(|mut h| {
                         if let Some(p) = &mut h.identity_file
                             && let Some(key) = p.strip_prefix(KEY_REF).filter(|key| crate::keys::check_name(key).is_ok())
                         {
@@ -620,6 +747,10 @@ impl Plan {
     /// Record it, for the other computers and for the next exchange. The app's own files must
     /// be saved by now.
     pub fn commit(mut self) -> Result<(), String> {
+        // Turned off since: stays off.
+        if Config::load(&self.dir)?.is_none_or(|c| c.computer != self.config.computer) {
+            return Ok(());
+        }
         // Gone since (a drive taken out): not to be made anew in its place.
         print(&self.config.folder, &self.dir)?;
         if !self.published {
@@ -628,6 +759,7 @@ impl Plan {
         if !self.recorded {
             write_items(&self.dir.join(STATE), &self.code, &self.items)?;
         }
+        let _ = std::fs::remove_file(self.dir.join(PENDING));
         if self.config.rejoin {
             self.config.rejoin = false;
             self.config.save(&self.dir)?;
@@ -694,15 +826,16 @@ mod tests {
             // From a newer version: not for this one to touch.
             ("theme:x".into(), item(1, "b", Some(json!("?")))),
             ("setting:hologram".into(), item(1, "b", Some(json!(true)))),
+            ("setting:scheme".into(), item(1, "b", Some(json!("neon")))),
         ]
         .into();
-        let now = values(&[("password:a", json!("1")), ("password:b", json!("changed")), ("password:new", json!("5"))]);
-        let got = stamp(&last, &now, &["password:locked".to_string()].into(), 9, "me");
+        let now = values(&[("password:a", json!("1")), ("password:b", json!("changed")), ("password:new", json!("5")), ("setting:scheme", json!("dark"))]);
+        let got = stamp(&last, &now, &["password:locked".to_string()].into(), &|_| 9, "me");
         assert_eq!(got["password:a"], last["password:a"]);
         assert_eq!(got["password:b"], item(9, "me", Some(json!("changed"))));
         assert_eq!(got["password:new"], item(9, "me", Some(json!("5"))));
         assert_eq!(got["password:gone"], item(9, "me", None));
-        for k in ["password:locked", "theme:x", "setting:hologram"] {
+        for k in ["password:locked", "theme:x", "setting:hologram", "setting:scheme"] {
             assert_eq!(got[k], last[k], "{k}");
         }
     }

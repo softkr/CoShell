@@ -2,6 +2,9 @@
 
 pub fn en(s: &str) -> Option<&'static str> {
     Some(match s {
+        "CoShell이 하나 더 켜져 있어 그쪽에서 동기화합니다" => "CoShell is open twice; the other one syncs",
+        "CoShell이 하나 더 켜져 있습니다. 하나만 남기고 닫은 뒤 다시 시도하세요" => "CoShell is open twice. Close one and try again",
+        "동기화가 남긴 백업(before-sync-…)은 백업 복구에서 연결 코드를 암호로 넣어 열 수 있습니다." => "Backups made by sync (before-sync-…) open under Restore backup with the link code as their password.",
         "동기화 · 백업" => "Sync & Backup",
         "동기화" => "Sync",
         "동기화 켜기" => "Turn on sync",

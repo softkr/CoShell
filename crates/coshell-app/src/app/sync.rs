@@ -2,7 +2,7 @@
 //! ([`crate::sync`]), and giving what comes in to the app.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use super::backup::off_thread;
 use super::*;
@@ -11,6 +11,10 @@ use coshell_ai::ProfileStore;
 
 /// How often to look. Looking takes file sizes and times only.
 pub(super) const EVERY: Duration = Duration::from_secs(5);
+/// While off here: how often to see whether another running CoShell has turned it on.
+pub(super) const EVERY_OFF: Duration = Duration::from_secs(30);
+/// After something could not be saved.
+const RETRY: Duration = Duration::from_secs(60);
 
 pub struct Sync {
     /// Set while sync is on.
@@ -21,11 +25,17 @@ pub struct Sync {
     pub status: SyncStatus,
     /// Counts changes to the keychain ([`Watched`]).
     changes: Arc<AtomicU64>,
-    /// A file could not be read at the start: what is here is not what the user has.
-    halted: bool,
+    /// A file could not be read at the start (why): what is here is not what the user has.
+    unreadable: Option<String>,
+    /// Held while this is the CoShell that exchanges for the computer.
+    lock: Option<std::fs::File>,
+    /// Off, but the backups it made are still there, and the link code that opens them.
+    pub keeps_code: bool,
     busy: bool,
     /// As it was at the last exchange: nothing to do while it stays so.
     seen: Option<Seen>,
+    /// Something could not be saved: try again then, even if nothing changes.
+    retry: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -54,11 +64,11 @@ struct Seen {
 
 impl Sync {
     pub(super) fn off(changes: Arc<AtomicU64>) -> Self {
-        Self { config: None, store: Arc::new(Keychain(sync::SERVICE)), page: SyncPage::Idle, status: SyncStatus::default(), changes, halted: false, busy: false, seen: None }
+        Self { config: None, store: Arc::new(Keychain(sync::SERVICE)), page: SyncPage::Idle, status: SyncStatus::default(), changes, unreadable: None, lock: None, keeps_code: false, busy: false, seen: None, retry: None }
     }
 
     pub(super) fn is_live(&self) -> bool {
-        self.config.is_some() && !self.halted
+        self.config.is_some() && self.unreadable.is_none() && self.lock.is_some()
     }
 }
 
@@ -75,28 +85,69 @@ impl CoShell {
     /// Take up sync where the last run left it. `unreadable`: a file of ours that could not be read.
     pub(crate) fn load_sync(&mut self, unreadable: Option<String>) {
         let Some(dir) = self.config_dir() else { return };
+        self.sync.unreadable = unreadable.map(|e| tf("설정 파일을 읽지 못해 동기화를 멈췄습니다. 고친 뒤 앱을 다시 시작하세요: {0}", &[&e]));
         let mut config = match Config::load(&dir) {
             Ok(Some(c)) => c,
-            Ok(None) => return,
+            Ok(None) => {
+                self.sync.keeps_code = sync::has_undo_files(&dir);
+                return;
+            }
             Err(e) => {
                 self.notice = Some(e);
                 return;
             }
         };
         // Lost or unreadable is not deleted: the next exchange takes back what is shared.
-        let lost = ["hosts.toml", "settings.toml", "ai.toml"].iter().any(|f| !dir.join(f).exists());
-        if (lost || unreadable.is_some()) && !config.rejoin {
+        let lost = ["hosts.toml", "settings.toml", "ai.toml"].iter().any(|f| sync::is_lost(&dir.join(f)));
+        if (lost || self.sync.unreadable.is_some()) && !config.rejoin {
             config.rejoin = true;
             if let Err(e) = config.save(&dir) {
-                self.sync.halted = true;
-                self.sync.status.error = Some(e);
+                self.sync.unreadable.get_or_insert(e);
             }
         }
-        if let Some(e) = unreadable {
-            self.sync.halted = true;
-            self.sync.status.error = Some(tf("설정 파일을 읽지 못해 동기화를 멈췄습니다. 고친 뒤 앱을 다시 시작하세요: {0}", &[&e]));
+        self.sync.status.error = self.sync.unreadable.clone();
+        if self.sync.unreadable.is_none() {
+            match sync::take_lock(&dir) {
+                Ok(lock) => self.sync.lock = lock,
+                Err(e) => self.sync.status.error = Some(e),
+            }
         }
         self.sync.config = Some(config);
+        self.sync_hold();
+    }
+
+    /// Two running CoShells must not both exchange: each would take what only the other knows
+    /// for deleted. The one without the lock may save its lists, which are behind, over the
+    /// files, so what follows, here or at the next start, is a first exchange: nothing is deleted.
+    pub(super) fn sync_hold(&mut self) {
+        let Some(dir) = self.config_dir().filter(|_| self.sync.lock.is_none()) else { return };
+        let mut config = match Config::load(&dir) {
+            Ok(Some(c)) => c,
+            // Turned off by the other one.
+            Ok(None) => {
+                self.sync.config = None;
+                return;
+            }
+            Err(_) => return,
+        };
+        if !config.rejoin {
+            config.rejoin = true;
+            if let Err(e) = config.save(&dir) {
+                self.sync.status.error = Some(e);
+                return;
+            }
+        }
+        if self.sync.config.is_none() || self.sync.unreadable.is_some() {
+            return;
+        }
+        self.sync.status.error = match sync::take_lock(&dir) {
+            Ok(Some(lock)) => {
+                (self.sync.lock, self.sync.config, self.sync.seen) = (Some(lock), Some(config), None);
+                None
+            }
+            Ok(None) => Some(tr("CoShell이 하나 더 켜져 있어 그쪽에서 동기화합니다").into()),
+            Err(e) => Some(e),
+        };
     }
 
     /// Changes from elsewhere would get in the way of what the user is doing.
@@ -131,11 +182,13 @@ impl CoShell {
         };
         let secrets = self.sync.changes.load(Ordering::Relaxed);
         let seen = Seen { files, settings: shared_settings(&self.settings), hosts: self.host_store.clone(), ai: self.ai.store.clone(), secrets };
-        if self.sync.seen.as_ref() == Some(&seen) {
+        if self.sync.seen.as_ref() == Some(&seen) && self.sync.retry.is_none_or(|t| Instant::now() < t) {
             return None;
         }
+        self.sync.retry = None;
         self.sync.seen = Some(seen);
         self.sync.busy = true;
+        let own = SshConfig::parse(&self.user_config, &self.home).aliases().iter().map(|a| a.to_string()).collect();
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         Some(Job {
             config: self.sync.config.clone()?,
@@ -144,6 +197,7 @@ impl CoShell {
             passwords: self.passwords.clone(),
             api: self.ai.secrets(),
             store: self.sync.store.clone(),
+            own,
             now,
         })
     }
@@ -164,26 +218,21 @@ impl CoShell {
             return None;
         }
         let new = plan.apply(&self.settings, &self.host_store, &self.ai.store);
-        let notice = self.notice.take();
-        let mut failed = None;
         if new.hosts != self.host_store {
             self.host_store = new.hosts;
-            let _ = self.persist_hosts(None);
-            failed = failed.or(self.notice.take());
+            self.rebuild_config();
             self.retag_tabs(|_| true);
         }
         let restyled = new.settings != self.settings;
         if restyled {
             self.settings = new.settings;
             self.apply_settings();
-            self.persist_settings();
-            failed = failed.or(self.notice.take());
         }
         let ai_changed = new.ai != self.ai.store;
-        if ai_changed {
-            failed = failed.or(self.ai.replace(new.ai).err());
-        }
-        self.notice = notice;
+        self.ai.store = new.ai;
+        // Recorded is only what is on disk: a save that failed, now or earlier, must not look
+        // like a deletion at the next start.
+        let failed = self.save_shared().err();
         self.refresh_keys();
         // An open settings window shows what is now, or saving it would bring the old back.
         if let Some(d) = &self.settings_draft
@@ -196,6 +245,7 @@ impl CoShell {
             }
         }
         if failed.is_some() {
+            self.sync.retry = Some(Instant::now() + RETRY);
             self.sync_problem(failed);
             return None;
         }
@@ -216,10 +266,22 @@ impl CoShell {
                 }
             }
             Err(e) => {
-                self.sync.seen = None;
+                self.sync.retry = Some(Instant::now() + RETRY);
                 self.sync_problem(Some(e));
             }
         }
+    }
+
+    /// Bring the files up to what is here. Those that are stay as they are: their time tells
+    /// when something was last changed.
+    fn save_shared(&self) -> Result<(), String> {
+        if let Some(p) = self.hosts_path.as_deref().filter(|p| sync::is_lost(p) || HostStore::load(p).as_ref() != Ok(&self.host_store)) {
+            self.host_store.save(p).map_err(|e| tf("hosts.toml 저장 실패: {0}", &[&e]))?;
+        }
+        if let Some(p) = self.settings_path.as_deref().filter(|p| sync::is_lost(p) || Settings::load(p).as_ref() != Ok(&self.settings)) {
+            self.settings.save(p).map_err(|e| tf("설정 저장 실패: {0}", &[&e]))?;
+        }
+        self.ai.save_if_behind()
     }
 
     /// Kept on the page; said once when it is new.
@@ -243,21 +305,20 @@ impl CoShell {
 
     fn turn_on(&mut self, folder: PathBuf, code: &str) -> Result<(), String> {
         let dir = self.config_dir().ok_or_else(|| tr("HOME을 알 수 없어 설정을 저장할 수 없습니다").to_string())?;
-        if self.sync.halted {
-            return Err(self.sync.status.error.clone().unwrap_or_default());
+        if let Some(e) = &self.sync.unreadable {
+            return Err(e.clone());
         }
+        let lock = sync::take_lock(&dir)?.ok_or_else(|| tr("CoShell이 하나 더 켜져 있습니다. 하나만 남기고 닫은 뒤 다시 시도하세요").to_string())?;
         // All there from now on: one missing later was lost.
-        self.notice = None;
-        let _ = self.persist_hosts(None);
-        self.persist_settings();
-        if let Some(e) = self.notice.take() {
-            return Err(e);
-        }
-        self.ai.replace(self.ai.store.clone())?;
+        self.save_shared()?;
+        let old = self.sync.store.read(CODE)?;
         self.sync.store.set(CODE, code)?;
+        if let Some(old) = old.filter(|old| old.as_str() != code) {
+            sync::recode_undo_files(&dir, &old, code)?;
+        }
         let config = Config::new(folder)?;
         config.save(&dir)?;
-        self.sync.config = Some(config);
+        (self.sync.config, self.sync.lock) = (Some(config), Some(lock));
         (self.sync.page, self.sync.status, self.sync.seen) = (SyncPage::Idle, SyncStatus::default(), None);
         Ok(())
     }
@@ -325,14 +386,24 @@ impl CoShell {
                 Err(e) => self.notice = Some(e),
             },
             Message::SyncOff => {
-                let (Some(config), Some(dir)) = (self.sync.config.take(), self.config_dir()) else { return Task::none() };
-                let left = config.leave(&dir).and_then(|()| self.sync.store.delete(CODE));
-                (self.sync.status, self.sync.seen, self.sync.halted) = (SyncStatus::default(), None, false);
+                let (Some(config), Some(dir)) = (self.sync.config.clone(), self.config_dir()) else { return Task::none() };
+                let Some(_lock) = self.sync.lock.take().or_else(|| sync::take_lock(&dir).ok().flatten()) else {
+                    self.notice = Some(tr("CoShell이 하나 더 켜져 있습니다. 하나만 남기고 닫은 뒤 다시 시도하세요").into());
+                    return Task::none();
+                };
+                // The code still opens the backups sync made.
+                self.sync.keeps_code = sync::has_undo_files(&dir);
+                let mut left = config.leave(&dir);
+                if !self.sync.keeps_code {
+                    left = left.and(self.sync.store.delete(CODE));
+                }
+                (self.sync.config, self.sync.status, self.sync.seen) = (None, SyncStatus::default(), None);
                 if let Err(e) = left {
                     self.notice = Some(tf("동기화를 껐지만 지우지 못한 것이 있습니다: {0}", &[&e]));
                 }
             }
             Message::SyncNow | Message::SyncTick => {
+                self.sync_hold();
                 if matches!(m, Message::SyncNow) {
                     self.sync.seen = None;
                 }
@@ -363,6 +434,7 @@ impl CoShell {
 #[cfg(test)]
 impl CoShell {
     pub(crate) fn sync_blocking(&mut self, stop_before_applying: bool) -> bool {
+        self.sync_hold();
         let Some((folder, dir)) = self.sync_look() else { return false };
         let Some(job) = self.sync_begin(sync::print(&folder, &dir)) else { return false };
         let planned = job.plan().map(Arc::new);
@@ -375,6 +447,14 @@ impl CoShell {
 
     pub(crate) fn sync_blocking_until_applied(&mut self) {
         assert!(self.sync_blocking(true));
+    }
+
+    pub(crate) fn sync_blocking_turned_off_before_recording(&mut self) {
+        let (folder, dir) = self.sync_look().unwrap();
+        let job = self.sync_begin(sync::print(&folder, &dir)).unwrap();
+        let (plan, _) = self.sync_planned(job.plan().map(Arc::new)).unwrap();
+        let _ = self.update_sync(Message::SyncOff);
+        plan.commit().unwrap();
     }
 
     pub(crate) fn join_blocking(&mut self) {

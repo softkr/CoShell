@@ -69,7 +69,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     let n = name.trim();
     let bad = n.is_empty()
         || n.starts_with('.')
-        || n.chars().any(|c| c == '/' || c == '\\' || c.is_control())
+        || n.chars().any(|c| c == '/' || c == '\\' || c.is_control() || (cfg!(windows) && r#"<>:"|?*"#.contains(c)))
         || n.ends_with(&format!(".{PUB_EXT}"))
         || n.ends_with(&format!(".{NOTE_EXT}"));
     if bad { Err(tr("키 이름에는 / 와 맨 앞 . 을 쓸 수 없습니다").into()) } else { Ok(()) }
