@@ -147,7 +147,7 @@ Save a tunnel with the server and it opens on every connection. While connected,
 ![SSH key list: type, passphrase, note](docs/images/en/ssh-keys.png)
 
 - Lists the keys in `~/.ssh` and the ones saved in CoShell, with their type (such as ED25519) and whether they have a passphrase.
-- **Import Key** takes a file or pasted text. The public key is filled in automatically, and the passphrase is stored only in the keychain.
+- **Import Key** takes a file or pasted text. The public key is filled in automatically, and the passphrase is stored only in the keychain (and in any [encrypted backup](#move-to-another-computer) you make).
 - In the server editor you **pick a key from a list** instead of typing a path.
 - The copy button copies the public key, ready to paste into a server's `authorized_keys`.
 
@@ -162,7 +162,7 @@ Each profile has its own format (Anthropic or OpenAI), address, model and key. F
 - Extra headers, max tokens, temperature, `anthropic-version`
 - Extra JSON to merge into the request body (such as `thinking` or `reasoning_effort`)
 
-API keys are stored in the OS keychain, not in a settings file.
+API keys are stored in the OS keychain, not in a settings file. An [encrypted backup](#move-to-another-computer) you make includes them.
 
 ### Terminal essentials
 
@@ -228,6 +228,18 @@ On Windows and Linux the update button opens the release page.
 
 Models running on your own computer, such as with Ollama, need no key.
 
+### Move to another computer
+
+1. ⌘, → **Backup** → **Create backup**: choose a password and where to save the file.
+2. Take the `.coshell-backup` file to the other computer.
+3. There, ⌘, → **Backup** → **Restore backup**: pick the file and enter the same password. Check what will change, then press **Restore**.
+
+- It holds your servers, settings and AI profiles, with saved passwords, key passphrases, API keys and the SSH keys imported into CoShell. The whole file is encrypted (Argon2id, AES-256-GCM).
+- Keys in `~/.ssh` are not included; servers that use them keep only the path. Window size, the sidebar and status bar, and the AI mode stay as they are on each computer.
+- A server with the same alias is replaced by the backup's, and servers only on that computer stay. Deleting a server is not carried over.
+- Nothing is kept in step automatically. After changing your setup, back up and restore again.
+- **A backup cannot be opened without its password.** CoShell does not keep the password anywhere.
+
 ## Shortcuts
 
 These are for macOS. On Windows and Linux, press Ctrl instead of ⌘.
@@ -247,7 +259,7 @@ These are for macOS. On Windows and Linux, press Ctrl instead of ⌘.
 | ⌘F, ⌘G / ⌘⇧G | Search the output (or servers, on the server screen), step through results |
 | ⌘C / ⌘V | Copy / paste |
 | ⌘+ / ⌘− / ⌘0 | Font size |
-| ⌘, | Settings (General, Servers, SSH Keys, AI) |
+| ⌘, | Settings (General, Backup, Servers, SSH Keys, AI) |
 | ⌘-click | Open a link |
 
 Click the active tab once more to rename it.
@@ -260,7 +272,8 @@ Click the active tab once more to rename it.
 | Settings and window state | `~/.config/coshell/settings.toml` |
 | AI profiles | `~/.config/coshell/ai.toml` |
 | Imported SSH keys | `~/.config/coshell/keys/` (readable only by you, 0600) |
-| Server passwords, key passphrases, API keys | OS keychain (never saved in a file) |
+| Automatic backups made before a restore (last 5) | `~/.config/coshell/backups/` (encrypted, readable only by you) |
+| Server passwords, key passphrases, API keys | OS keychain (never saved in a file, except in an encrypted backup) |
 
 - `~/.ssh/config` and the keys in `~/.ssh` are only read. `known_hosts` is written only when you trust and save a host key.
 - Terminal output is sent to the AI only when it is the result of a command the AI ran, or when you attach it with **Attach Output** in ⌘K or press **Ask AI** on a block. Secrets are masked first.

@@ -34,6 +34,7 @@ mod terminal;
 mod theme;
 mod ui;
 mod ui_ai;
+mod ui_backup;
 mod ui_files;
 mod ui_hosts;
 mod ui_keys;

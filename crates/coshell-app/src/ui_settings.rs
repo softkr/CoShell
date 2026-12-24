@@ -1,4 +1,4 @@
-//! Settings dialog (⌘,): a list of pages (general, shortcuts, terminal, servers, SSH keys,
+//! Settings dialog (⌘,): a list of pages (general, shortcuts, terminal, backup, servers, SSH keys,
 //! AI) down the left, each a form of right-aligned labels beside their controls, written
 //! straight on the dialog; the terminal page has its parts as tabs.
 
@@ -10,7 +10,7 @@ use iced::{Alignment, Length, Padding};
 use crate::app::{CoShell, Message, SettingsDraft, SettingsTab, TermTab};
 use crate::settings::{self, CursorKind, Language, Scheme};
 use crate::fonts;
-use crate::icons::{CHAT, CHECK, DOCK_TERMINAL, GRID, KEY, MINUS, PLUG, PLUS, ZAP};
+use crate::icons::{CHAT, CHECK, DOCK_TERMINAL, DOWNLOAD, GRID, KEY, MINUS, PLUG, PLUS, ZAP};
 use crate::theme::{self, alpha};
 use crate::form::group;
 use crate::ui::{Btn, El, Size, btn, card_style, mono, muted};
@@ -107,6 +107,7 @@ fn nav<'a>(current: SettingsTab) -> El<'a> {
         item(SettingsTab::General, tr("일반"), &GRID),
         item(SettingsTab::Shortcuts, tr("바로 가기"), &ZAP),
         item(SettingsTab::Terminal, tr("터미널"), &DOCK_TERMINAL),
+        item(SettingsTab::Backup, tr("백업"), &DOWNLOAD),
         heading(tr("연결")),
         item(SettingsTab::Servers, tr("서버"), &PLUG),
         item(SettingsTab::Keys, tr("SSH 키"), &KEY),
@@ -138,6 +139,7 @@ pub fn dialog<'a>(app: &'a CoShell, d: &'a SettingsDraft) -> El<'a> {
         SettingsTab::General => framed(form(general(d))),
         SettingsTab::Shortcuts => framed(form(shortcuts())),
         SettingsTab::Terminal => column![tabs(d.term_tab), framed(form(terminal(d)))].spacing(10).into(),
+        SettingsTab::Backup => framed(form(crate::ui_backup::page(app))),
         SettingsTab::Servers => framed(container(crate::ui_servers::manage(app)).padding([14, 18])),
         SettingsTab::Keys => framed(container(crate::ui_keys::page(app)).padding([14, 18])),
         SettingsTab::Ai => match &app.ai.settings {

@@ -79,11 +79,13 @@ const LINK_ARC_TICK: Duration = Duration::from_millis(33);
 const PROMPT_WAIT_TICK: Duration = Duration::from_millis(250);
 
 mod assistant;
+mod backup;
 mod host_editor;
 mod prefs;
 mod tunnels;
 
 pub use assistant::ScreenRun;
+pub use backup::{BackupPage, Summary};
 #[cfg(test)]
 pub(crate) use assistant::watch_screen;
 
@@ -338,6 +340,7 @@ pub enum SettingsTab {
     General,
     Shortcuts,
     Terminal,
+    Backup,
     Servers,
     Keys,
     Ai,
@@ -442,6 +445,10 @@ pub struct CoShell {
     /// Keys offered in the server editor and the settings' SSH keys page.
     pub keys: Vec<crate::keys::SshKey>,
     pub key_import: Option<KeyImport>,
+    /// The settings' backup page.
+    pub backup: BackupPage,
+    /// Counts its visits: results asked for on an earlier one are not for this one.
+    pub backup_seq: u64,
     /// An input method is composing text (placeholders of multi-line editors step aside).
     pub composing: bool,
     /// A newer release, once found.
@@ -702,6 +709,21 @@ pub enum Message {
     Shortcut(Shortcut),
     SettingsOpen,
     SettingsTab(SettingsTab),
+    BackupMake,
+    BackupPassword(String),
+    BackupAgain(String),
+    /// Choose where to, then write the backup.
+    BackupSave,
+    /// Written (what is in it), or no place chosen.
+    BackupSaved(u64, Result<Option<Summary>, String>),
+    BackupPick,
+    BackupPicked(u64, Option<PathBuf>),
+    BackupOpen,
+    BackupOpened(u64, Result<Arc<crate::backup::Payload>, String>),
+    BackupApply,
+    /// Secrets are restored: the backup with this computer's key paths, and what failed.
+    BackupApplied(u64, Result<(Arc<crate::backup::Payload>, Vec<String>), String>),
+    BackupCancel,
     KeyImportOpen,
     Composing(bool),
     KeyImportClose,
@@ -964,6 +986,8 @@ impl CoShell {
             tunnel_form: TunnelForm::default(),
             keys: Vec::new(),
             key_import: None,
+            backup: BackupPage::Idle,
+            backup_seq: 0,
             composing: false,
             update: None,
             update_confirm: false,
@@ -2437,6 +2461,18 @@ impl CoShell {
             | Message::KeyImportPassphrase(_)
             | Message::KeyImportNote(_)
             | Message::KeyImportSave) => self.update_key_import(m),
+            m @ (Message::BackupMake
+            | Message::BackupPassword(_)
+            | Message::BackupAgain(_)
+            | Message::BackupSave
+            | Message::BackupSaved(..)
+            | Message::BackupPick
+            | Message::BackupPicked(..)
+            | Message::BackupOpen
+            | Message::BackupOpened(..)
+            | Message::BackupApply
+            | Message::BackupApplied(..)
+            | Message::BackupCancel) => self.update_backup(m),
             Message::KeyCopyPublic(p) => {
                 self.notice = Some(tr("공개 키를 복사했습니다. 서버의 ~/.ssh/authorized_keys 에 붙여 넣으세요.").into());
                 iced::clipboard::write(p)

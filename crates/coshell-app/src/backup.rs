@@ -7,6 +7,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use aes_gcm::aead::{Aead, Generate, Payload as Sealed};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
@@ -238,6 +239,17 @@ pub fn restore_secrets(payload: &mut Payload, keys_dir: &Path, home: &Path, pass
     }
     unwritten.append(&mut failed);
     unwritten
+}
+
+/// Everything a restore does away from the screen: back up `source`, what is here now, with the
+/// same password, then put the backup's keys and secrets in place. An error means nothing has
+/// changed. Returns the backup with this computer's key paths, and what could not be stored.
+pub fn restore(source: &Source, from: &Payload, password: &str, config_dir: &Path, now: u64, passwords: &dyn SecretStore, api: &dyn SecretStore) -> Result<(Arc<Payload>, Vec<String>), String> {
+    let here = seal(&collect(source, passwords, api)?, password)?;
+    save_safety(&config_dir.join("backups"), &here, now).map_err(|e| tf("지금 상태를 백업하지 못해 복구를 멈췄습니다: {0}", &[&e]))?;
+    let mut payload = from.clone();
+    let failed = restore_secrets(&mut payload, &config_dir.join("keys"), &source.home, passwords, api);
+    Ok((Arc::new(payload), failed))
 }
 
 /// Keep `file`, a backup of the state a restore is about to change; `now` in Unix seconds.

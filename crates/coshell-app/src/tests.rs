@@ -4110,3 +4110,245 @@ fn restore_reports_failures_and_goes_on() {
     assert!(failed[0].contains("web@h:22") && !failed[0].contains("web-pw"), "{failed:?}");
     assert!(passwords.get("db@h:22").is_some());
 }
+
+fn plain_host(alias: &str, address: &str, env: Env) -> HostDef {
+    HostDef { alias: alias.into(), hostname: Some(address.into()), env, ..HostDef::default() }
+}
+
+/// An app whose files are in `dir`, with `web` and `mine` on its server list.
+fn app_to_restore(dir: &Path, passwords: Arc<MemSecrets>) -> CoShell {
+    let hosts = HostStore { hosts: vec![plain_host("web", "10.0.0.1", Env::None), plain_host("mine", "10.0.0.2", Env::None)] };
+    let mut app = app_with_secrets("", hosts, Some(dir.join("hosts.toml")), Ai::new(store("ollama"), Some(dir.join("ai.toml")), Arc::new(MemSecrets::default())), passwords);
+    app.settings_path = Some(dir.join("settings.toml"));
+    let _ = app.update(Message::NoticeDismiss);
+    app
+}
+
+fn backup_payload() -> crate::backup::Payload {
+    crate::backup::Payload {
+        settings: crate::settings::Settings { font_size: 17.0, ..Default::default() },
+        hosts: vec![plain_host("web", "203.0.113.7", Env::Prod), plain_host("db", "203.0.113.8", Env::Dev)],
+        ai: store("claude"),
+        passwords: vec![crate::backup::Secret { id: "me@203.0.113.7:22".into(), value: Zeroizing::new("s3cret-pw".into()) }],
+        api_keys: Vec::new(),
+        keys: Vec::new(),
+    }
+}
+
+/// Settings › Backup, up to the page that says what will change.
+fn confirm_restore(app: &mut CoShell) {
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::SettingsTab(crate::app::SettingsTab::Backup));
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/a.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupOpen);
+    let _ = app.update(Message::BackupOpened(app.backup_seq, Ok(Arc::new(backup_payload()))));
+}
+
+fn shoot(app: &CoShell, name: &str) {
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        let _ = simulator(ui::view(app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join(name));
+    }
+}
+
+#[test]
+fn backup_page_checks_the_password_before_saving() {
+    use crate::app::BackupPage;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let _ = app.update(Message::SettingsOpen);
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.click("백업").expect("listed among the settings pages");
+        for m in ui.into_messages() {
+            let _ = app.update(m);
+        }
+    }
+    shoot(&app, "backup");
+    let mut ui = simulator(ui::view(&app));
+    ui.find("백업 복구").expect("restore");
+    ui.click("백업 만들기").expect("make one");
+    for m in ui.into_messages() {
+        let _ = app.update(m);
+    }
+    let problem = |app: &CoShell| match &app.backup {
+        BackupPage::Make { error, busy, .. } => (error.clone(), *busy),
+        _ => panic!("on the password form"),
+    };
+    let _ = app.update(Message::BackupPassword("1234567".into()));
+    let _ = app.update(Message::BackupAgain("1234567".into()));
+    let _ = app.update(Message::BackupSave);
+    assert_eq!(problem(&app), (Some("암호는 8자 이상으로 정하세요".into()), false));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupAgain("correct hose".into()));
+    let _ = app.update(Message::BackupSave);
+    assert_eq!(problem(&app), (Some("암호가 서로 다릅니다".into()), false));
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.find("암호가 서로 다릅니다").expect("said on the page");
+        assert!(ui.find("correct horse").is_err(), "typed out of sight");
+    }
+    shoot(&app, "backup-make");
+    let _ = app.update(Message::BackupAgain("correct horse".into()));
+    let _ = app.update(Message::BackupSave);
+    assert_eq!(problem(&app), (None, true));
+
+    // No place chosen: still here, nothing typed is lost.
+    let _ = app.update(Message::BackupSaved(app.backup_seq, Ok(None)));
+    assert!(matches!(&app.backup, BackupPage::Make { password, busy: false, .. } if password.as_str() == "correct horse"));
+    // Closing the settings forgets it.
+    let _ = app.update(Message::SettingsClose);
+    assert!(matches!(app.backup, BackupPage::Idle));
+}
+
+#[test]
+fn restore_shows_what_changes_then_applies_it() {
+    use crate::settings::Settings;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    app.settings.sidebar_width = 300.0;
+    confirm_restore(&mut app);
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.find("이 컴퓨터의 서버 1개가 백업 내용으로 바뀝니다: web").expect("which server changes");
+        assert!(ui.find("s3cret-pw").is_err());
+    }
+    shoot(&app, "backup-confirm");
+    let _ = app.update(Message::BackupApply);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), Vec::new()))));
+
+    let want = [plain_host("web", "203.0.113.7", Env::Prod), plain_host("mine", "10.0.0.2", Env::None), plain_host("db", "203.0.113.8", Env::Dev)];
+    assert_eq!(app.host_store.hosts, want);
+    assert_eq!(HostStore::load(&dir.path().join("hosts.toml")).unwrap().hosts, want);
+    assert!(app.hosts.iter().any(|h| h.alias == "db"), "listed at once");
+    assert_eq!((app.settings.font_size, app.settings.sidebar_width), (17.0, 300.0));
+    assert_eq!(Settings::load(&dir.path().join("settings.toml")).unwrap(), app.settings);
+    assert_eq!(app.ai.active().id, "claude");
+    assert_eq!(ProfileStore::load(&dir.path().join("ai.toml")).unwrap().active, "claude");
+    assert!(app.settings_draft.is_none(), "an old draft must not be saved over it");
+    assert!(app.notice.is_some());
+}
+
+#[test]
+fn restore_says_what_it_could_not_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    confirm_restore(&mut app);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), vec!["키체인 me@h:22: denied".into()]))));
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("키체인 me@h:22: denied")), "{:?}", app.notice);
+}
+
+#[test]
+fn restore_marks_open_tabs_as_production() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let id = app.open_local();
+    let tab = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
+    // Opened under a name the server no longer has.
+    (tab.alias, tab.name) = (Some("web".into()), "옛 이름".into());
+    confirm_restore(&mut app);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), Vec::new()))));
+    let tab = app.tabs.iter().find(|t| t.id == id).expect("still open");
+    assert_eq!(tab.env, Env::Prod);
+    assert!(matches!(tab.phase, Phase::Live(_)));
+}
+
+#[test]
+fn late_results_do_not_touch_a_new_page() {
+    use crate::app::BackupPage;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/a.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupOpen);
+    let asked = app.backup_seq;
+    let _ = app.update(Message::SettingsClose);
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::BackupOpened(asked, Ok(Arc::new(backup_payload()))));
+    assert!(matches!(app.backup, BackupPage::Idle));
+    let _ = app.update(Message::BackupPicked(asked, Some("/tmp/b.coshell-backup".into())));
+    assert!(matches!(app.backup, BackupPage::Idle));
+    assert_eq!(app.host_store.hosts.len(), 2);
+}
+
+#[test]
+fn failed_restore_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let (hosts, settings) = (app.host_store.clone(), app.settings.clone());
+    confirm_restore(&mut app);
+    let _ = app.update(Message::BackupApply);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Err("디스크가 가득 찼습니다".into())));
+    assert_eq!((&app.host_store, &app.settings), (&hosts, &settings));
+    simulator(ui::view(&app)).find("디스크가 가득 찼습니다").expect("said where it was asked");
+}
+
+#[test]
+fn a_failed_safety_backup_stops_the_restore() {
+    let (home, conf) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = backup_source(home.path());
+    let from = crate::backup::collect(&source, &backup_passwords(home.path()), &MemSecrets::default()).unwrap();
+    let (passwords, api) = (MemSecrets::default(), MemSecrets::default());
+    let restore = || crate::backup::restore(&source, &from, "correct horse", conf.path(), 7, &passwords, &api);
+
+    std::fs::write(conf.path().join("backups"), "a file where the folder goes").unwrap();
+    assert!(restore().is_err());
+    assert!(saved(&passwords).is_empty());
+    assert!(!conf.path().join("keys").exists());
+
+    std::fs::remove_file(conf.path().join("backups")).unwrap();
+    let (done, failed) = restore().unwrap();
+    assert_eq!(failed, Vec::<String>::new());
+    assert!(conf.path().join("keys/work").exists());
+    assert_eq!(done.hosts.len(), from.hosts.len());
+    // What was here before opens with the same password.
+    let safety = std::fs::read(conf.path().join("backups/before-restore-7.coshell-backup")).unwrap();
+    assert_eq!(crate::backup::open(&safety, "correct horse").unwrap().keys.len(), 2);
+}
+
+/// From one computer to another through the file itself.
+#[test]
+fn a_setup_moves_to_another_computer() {
+    let computer = |config: &str, hosts: Vec<HostDef>, secrets: &Arc<MemSecrets>, api: &Arc<MemSecrets>| {
+        let home = tempfile::tempdir().unwrap();
+        let conf = home.path().join(config);
+        let ai = Ai::new(store("ollama"), Some(conf.join("ai.toml")), api.clone());
+        let mut app = CoShell::with_parts(home.path().into(), "Host lab\n HostName 10.9.9.9\n User root\n".into(), HostStore { hosts }, Some(conf.join("hosts.toml")), ai, "me".into(), None, secrets.clone());
+        app.settings_path = Some(conf.join("settings.toml"));
+        (home, conf, app)
+    };
+    // One: an imported key with a passphrase, a password for a server of its own, for the jump
+    // host on the way to it (on no list) and for one from ~/.ssh/config.
+    let (secrets, api) = (Arc::new(MemSecrets::default()), Arc::new(MemSecrets::default()));
+    let db = HostDef { user: Some("deploy".into()), proxy_jump: Some("ops@gate.example".into()), identity_file: Some("~/.config/coshell/keys/locked".into()), ..plain_host("db", "10.0.0.5", Env::Prod) };
+    let (_one, conf, mut app) = computer(".config/coshell", vec![db], &secrets, &api);
+    let key = crate::keys::save(&conf.join("keys"), "locked", TEST_KEY_ENCRYPTED, None, "").unwrap();
+    secrets.set(&crate::conn::passphrase_key(&key), "pw").unwrap();
+    for (account, pw) in [("deploy@10.0.0.5:22", "a"), ("ops@gate.example:22", "b"), ("root@10.9.9.9:22", "c")] {
+        secrets.set(account, pw).unwrap();
+    }
+    api.set("claude", "sk-1").unwrap();
+    let file = conf.join("x.coshell-backup");
+    let payload = crate::backup::collect(&app.backup_source(), secrets.as_ref(), api.as_ref()).unwrap();
+    crate::backup::write_file(&file, &crate::backup::seal(&payload, "correct horse").unwrap()).unwrap();
+
+    // Two: settings kept elsewhere, a server of its own.
+    let (secrets2, api2) = (Arc::new(MemSecrets::default()), Arc::new(MemSecrets::default()));
+    let (_two, conf2, mut app2) = computer("elsewhere", vec![plain_host("mine", "10.0.0.9", Env::None)], &secrets2, &api2);
+    let opened = crate::backup::open(&crate::backup::read_file(&file).unwrap(), "correct horse").unwrap();
+    let done = crate::backup::restore(&app2.backup_source(), &opened, "correct horse", &conf2, 7, secrets2.as_ref(), api2.as_ref());
+    let _ = app2.update(Message::BackupApplied(app2.backup_seq, done));
+
+    let key2 = conf2.join("keys/locked");
+    let mut want = vec![("deploy@10.0.0.5:22".to_string(), "a".to_string()), (crate::conn::passphrase_key(&key2), "pw".into()), ("ops@gate.example:22".into(), "b".into()), ("root@10.9.9.9:22".into(), "c".into())];
+    want.sort();
+    assert_eq!(saved(&secrets2), want);
+    assert_eq!(saved(&api2), [("claude".to_string(), "sk-1".to_string())]);
+    let hosts = HostStore::load(&conf2.join("hosts.toml")).unwrap();
+    assert_eq!(hosts.hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(), ["mine", "db"]);
+    assert_eq!(hosts.get("db").unwrap().identity_file.as_deref(), Some("~/elsewhere/keys/locked"));
+    assert_eq!(std::fs::read_to_string(&key2).unwrap(), TEST_KEY_ENCRYPTED);
+    assert!(app2.keys.iter().any(|k| k.managed && k.name == "locked"), "offered in the server editor");
+    assert_eq!(app2.notice.as_deref(), Some("백업을 복구했습니다"));
+}

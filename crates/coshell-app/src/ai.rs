@@ -232,6 +232,17 @@ impl Ai {
         Self { store, path, client: Client::new(), secrets, settings: None }
     }
 
+    /// Where the API keys are kept.
+    pub fn secrets(&self) -> Arc<dyn SecretStore> {
+        self.secrets.clone()
+    }
+
+    /// Take in the profiles of a backup.
+    pub fn merge(&mut self, other: ProfileStore) -> Result<(), String> {
+        self.store.merge(other);
+        self.save_store()
+    }
+
     pub fn active(&self) -> &Profile {
         self.store.active()
     }
