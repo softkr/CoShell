@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-ai"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "futures",
  "keyring",
@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-app"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-ssh"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "coshell-term",
  "futures",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "coshell-term"
-version = "1.4.2"
+version = "1.5.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
