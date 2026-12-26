@@ -211,8 +211,21 @@ impl ProfileStore {
         open.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        open.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes())).map_err(|e| e.to_string())?;
+        open.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|()| f.sync_all())).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+
+    /// Take in `other`: a profile with an id already here replaces it, the rest are added.
+    pub fn merge(&mut self, other: Self) {
+        for p in other.profiles {
+            match self.profiles.iter_mut().find(|x| x.id == p.id) {
+                Some(x) => *x = p,
+                None => self.profiles.push(p),
+            }
+        }
+        if self.profiles.iter().any(|p| p.id == other.active) {
+            self.active = other.active;
+        }
     }
 
     pub fn active(&self) -> &Profile {
@@ -223,6 +236,10 @@ impl ProfileStore {
 /// Where API keys are kept.
 pub trait SecretStore: Send + Sync {
     fn get(&self, id: &str) -> Option<Zeroizing<String>>;
+    /// As [`get`](Self::get), but tells "there is none" from "it was not given out" (locked, refused).
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        Ok(self.get(id))
+    }
     fn set(&self, id: &str, secret: &str) -> Result<(), String>;
     fn delete(&self, id: &str) -> Result<(), String>;
 }
@@ -238,7 +255,14 @@ impl Keychain {
 
 impl SecretStore for Keychain {
     fn get(&self, id: &str) -> Option<Zeroizing<String>> {
-        keyring::Entry::new(self.0, id).ok()?.get_password().ok().map(Zeroizing::new)
+        self.read(id).ok().flatten()
+    }
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        match keyring::Entry::new(self.0, id).and_then(|e| e.get_password()) {
+            Ok(s) => Ok(Some(Zeroizing::new(s))),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
     }
     fn set(&self, id: &str, secret: &str) -> Result<(), String> {
         keyring::Entry::new(self.0, id).and_then(|e| e.set_password(secret)).map_err(|e| e.to_string())
@@ -322,5 +346,16 @@ mod tests {
         let s = ProfileStore::default();
         assert!(s.profiles[2].is_local());
         assert!(!s.profiles[0].is_local());
+    }
+
+    #[test]
+    fn merge_replaces_same_and_keeps_the_rest() {
+        let p = |id: &str, model: &str| Profile { id: id.into(), model: model.into(), ..ProfileStore::default().profiles[0].clone() };
+        let mut s = ProfileStore { active: "a".into(), profiles: vec![p("a", "1"), p("b", "2")] };
+        s.merge(ProfileStore { active: "c".into(), profiles: vec![p("b", "9"), p("c", "3")] });
+        assert_eq!(s, ProfileStore { active: "c".into(), profiles: vec![p("a", "1"), p("b", "9"), p("c", "3")] });
+        // A backup that points nowhere does not change which one answers.
+        s.merge(ProfileStore { active: "gone".into(), profiles: Vec::new() });
+        assert_eq!((s.active.as_str(), s.profiles.len()), ("c", 3));
     }
 }

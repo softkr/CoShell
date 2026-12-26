@@ -69,7 +69,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     let n = name.trim();
     let bad = n.is_empty()
         || n.starts_with('.')
-        || n.chars().any(|c| c == '/' || c == '\\' || c.is_control())
+        || n.chars().any(|c| c == '/' || c == '\\' || c.is_control() || (cfg!(windows) && r#"<>:"|?*"#.contains(c)))
         || n.ends_with(&format!(".{PUB_EXT}"))
         || n.ends_with(&format!(".{NOTE_EXT}"));
     if bad { Err(tr("키 이름에는 / 와 맨 앞 . 을 쓸 수 없습니다").into()) } else { Ok(()) }
@@ -91,6 +91,32 @@ pub fn save(dir: &Path, name: &str, private: &str, public: Option<&str>, note: &
         std::fs::write(side(&path, NOTE_EXT), note.trim()).map_err(|e| e.to_string())?;
     }
     Ok(path)
+}
+
+/// Put a restored key in place of one with the same name, side files included.
+pub fn replace(dir: &Path, name: &str, private: &str, public: Option<&str>, note: Option<&str>) -> Result<PathBuf, String> {
+    check_name(name)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name.trim());
+    // Written beside it first (dotfiles are not listed as keys): a failure leaves the old key.
+    let tmp = dir.join(format!(".{}.{}.tmp", name.trim(), std::process::id()));
+    write_private(&tmp, private).and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| e.to_string())).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    for (ext, text) in [(PUB_EXT, public), (NOTE_EXT, note)] {
+        match text {
+            Some(t) => std::fs::write(side(&path, ext), t).map_err(|e| e.to_string())?,
+            None => {
+                let _ = std::fs::remove_file(side(&path, ext));
+            }
+        }
+    }
+    Ok(path)
+}
+
+/// The public half kept beside an imported key.
+pub fn public_beside(path: &Path) -> Option<String> {
+    std::fs::read_to_string(side(path, PUB_EXT)).ok().map(|p| p.trim().to_string())
 }
 
 #[cfg(unix)]
@@ -118,7 +144,11 @@ pub fn delete(path: &Path) -> Result<(), String> {
 /// `~/…` form for config files when the path is under home.
 pub fn display_path(path: &Path, home: &Path) -> String {
     match path.strip_prefix(home) {
-        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        // With `/` on Windows too: it works there, and the path may be taken to another system.
+        Ok(rest) if !home.as_os_str().is_empty() => {
+            let parts: Vec<_> = rest.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+            format!("~/{}", parts.join("/"))
+        }
         _ => path.display().to_string(),
     }
 }

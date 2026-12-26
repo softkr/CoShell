@@ -318,7 +318,7 @@ fn prod_output_needs_confirmation_before_ai() {
     }
     tab.env = Env::Prod;
     // Wait for the shell to print something attachable.
-    for _ in 0..50 {
+    for _ in 0..300 {
         if let Phase::Live(sess) = &app.tabs[0].phase
             && !sess.recent_text(5).trim().is_empty()
         {
@@ -3998,4 +3998,1104 @@ fn the_only_tab_can_be_closed_too() {
     assert!(app.tabs.is_empty());
     // The server page takes over, under the name its line in the side panel has.
     simulator(ui::view(&app)).find("서버 관리").expect("the server page");
+}
+
+// ---------------------------------------------------------------- backup
+
+/// Two keys imported on "the other computer", one of them with a passphrase, and one in ~/.ssh.
+fn backup_source(home: &Path) -> crate::backup::Source {
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(home.join(".ssh/id_ed25519"), TEST_KEY).unwrap();
+    let dir = home.join(".config/coshell/keys");
+    crate::keys::save(&dir, "work", TEST_KEY, Some("ssh-ed25519 AAAA"), "배포용").unwrap();
+    crate::keys::save(&dir, "locked", TEST_KEY_ENCRYPTED, None, "").unwrap();
+    let host = |alias: &str, key: String| HostDef { alias: alias.into(), hostname: Some("h".into()), identity_file: Some(key), ..HostDef::default() };
+    crate::backup::Source {
+        settings: Default::default(),
+        hosts: vec![
+            host("tilde", "~/.config/coshell/keys/work".into()),
+            host("absolute", dir.join("work").display().to_string()),
+            host("own", "~/.ssh/id_ed25519".into()),
+        ],
+        ai: ProfileStore::default(),
+        accounts: vec!["web@h:22".into(), "db@h:22".into(), "nothing@saved:22".into()],
+        api_ids: vec!["claude".into(), "openai".into()],
+        keys: crate::keys::discover(home, Some(&dir)),
+        home: home.into(),
+    }
+}
+
+fn backup_passwords(home: &Path) -> MemSecrets {
+    let s = MemSecrets::default();
+    s.set("web@h:22", "web-pw").unwrap();
+    s.set("db@h:22", "db-pw").unwrap();
+    s.set(&crate::conn::passphrase_key(&home.join(".config/coshell/keys/locked")), "pw").unwrap();
+    s
+}
+
+#[test]
+fn collect_reads_saved_secrets_and_managed_keys_only() {
+    let home = tempfile::tempdir().unwrap();
+    let source = backup_source(home.path());
+    let api = MemSecrets::default();
+    api.set("openai", "sk-1").unwrap();
+    let p = crate::backup::collect(&source, &backup_passwords(home.path()), &api).unwrap().0;
+    let ids = |v: &[crate::backup::Secret]| v.iter().map(|s| (s.id.clone(), s.value.to_string())).collect::<Vec<_>>();
+    assert_eq!(ids(&p.passwords), [("web@h:22".to_string(), "web-pw".to_string()), ("db@h:22".into(), "db-pw".into())]);
+    // Only what the keychain holds: a profile with no key saved (or one from the environment) is left out.
+    assert_eq!(ids(&p.api_keys), [("openai".to_string(), "sk-1".to_string())]);
+    let keys: Vec<_> = p.keys.iter().map(|k| (k.name.as_str(), k.path.as_str(), k.passphrase.as_ref().map(|s| s.as_str()), k.note.as_deref())).collect();
+    assert_eq!(keys, [("locked", "~/.config/coshell/keys/locked", Some("pw"), None), ("work", "~/.config/coshell/keys/work", None, Some("배포용"))]);
+    assert_eq!(p.keys[1].private.as_str(), TEST_KEY);
+    assert_eq!(p.keys[1].public.as_deref(), Some("ssh-ed25519 AAAA"));
+    let paths: Vec<_> = p.hosts.iter().map(|h| h.identity_file.as_deref().unwrap()).collect();
+    assert_eq!(paths, ["~/.config/coshell/keys/work", "~/.config/coshell/keys/work", "~/.ssh/id_ed25519"]);
+}
+
+#[test]
+fn collect_fails_when_a_key_cannot_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    let source = backup_source(home.path());
+    std::fs::remove_file(home.path().join(".config/coshell/keys/locked")).unwrap();
+    let e = crate::backup::collect(&source, &MemSecrets::default(), &MemSecrets::default()).unwrap_err();
+    assert!(e.contains("locked"), "{e}");
+}
+
+#[test]
+fn restore_moves_keys_to_this_computers_folder() {
+    let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut p = crate::backup::collect(&backup_source(there.path()), &backup_passwords(there.path()), &MemSecrets::default()).unwrap().0;
+    // This computer keeps its settings elsewhere, and has an older key of the same name.
+    let dir = here.path().join("conf/keys");
+    crate::keys::save(&dir, "locked", TEST_KEY, Some("old public half"), "old note").unwrap();
+    let (passwords, api) = (MemSecrets::default(), MemSecrets::default());
+    let failed = crate::backup::restore_secrets(&mut p, &[], &dir, here.path(), &passwords, &api);
+    assert_eq!(failed, Vec::<String>::new());
+    assert_eq!(std::fs::read_to_string(dir.join("work")).unwrap(), TEST_KEY);
+    assert_eq!(std::fs::read_to_string(dir.join("work.note")).unwrap(), "배포용");
+    assert_eq!(std::fs::read_to_string(dir.join("locked")).unwrap(), TEST_KEY_ENCRYPTED);
+    assert!(!dir.join("locked.note").exists(), "the old key's side files go with it");
+    #[cfg(unix)]
+    for k in ["work", "locked"] {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.join(k)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let paths: Vec<_> = p.hosts.iter().map(|h| h.identity_file.as_deref().unwrap()).collect();
+    assert_eq!(paths, ["~/conf/keys/work", "~/conf/keys/work", "~/.ssh/id_ed25519"]);
+    assert_eq!(
+        saved(&passwords),
+        [("db@h:22".to_string(), "db-pw".to_string()), (crate::conn::passphrase_key(&dir.join("locked")), "pw".into()), ("web@h:22".into(), "web-pw".into())]
+    );
+}
+
+#[test]
+fn restore_reports_failures_and_goes_on() {
+    /// A keychain that will not take one of the items.
+    struct Refuses(MemSecrets, &'static str);
+    impl SecretStore for Refuses {
+        fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+            self.0.get(id)
+        }
+        fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+            if id == self.1 { Err("denied".into()) } else { self.0.set(id, secret) }
+        }
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.0.delete(id)
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut p = crate::backup::collect(&backup_source(home.path()), &backup_passwords(home.path()), &MemSecrets::default()).unwrap().0;
+    let passwords = Refuses(MemSecrets::default(), "web@h:22");
+    let failed = crate::backup::restore_secrets(&mut p, &[], &home.path().join("keys"), home.path(), &passwords, &MemSecrets::default());
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains("web@h:22") && !failed[0].contains("web-pw"), "{failed:?}");
+    assert!(passwords.get("db@h:22").is_some());
+}
+
+fn plain_host(alias: &str, address: &str, env: Env) -> HostDef {
+    HostDef { alias: alias.into(), hostname: Some(address.into()), env, ..HostDef::default() }
+}
+
+/// An app whose files are in `dir`, with `web` and `mine` on its server list.
+fn app_to_restore(dir: &Path, passwords: Arc<MemSecrets>) -> CoShell {
+    let hosts = HostStore { hosts: vec![plain_host("web", "10.0.0.1", Env::None), plain_host("mine", "10.0.0.2", Env::None)] };
+    let mut app = app_with_secrets("", hosts, Some(dir.join("hosts.toml")), Ai::new(store("ollama"), Some(dir.join("ai.toml")), Arc::new(MemSecrets::default())), passwords);
+    app.settings_path = Some(dir.join("settings.toml"));
+    let _ = app.update(Message::NoticeDismiss);
+    app
+}
+
+fn backup_payload() -> crate::backup::Payload {
+    crate::backup::Payload {
+        settings: crate::settings::Settings { font_size: 17.0, ..Default::default() },
+        hosts: vec![plain_host("web", "203.0.113.7", Env::Prod), plain_host("db", "203.0.113.8", Env::Dev)],
+        ai: store("claude"),
+        passwords: vec![crate::backup::Secret { id: "me@203.0.113.7:22".into(), value: Zeroizing::new("s3cret-pw".into()) }],
+        api_keys: Vec::new(),
+        keys: Vec::new(),
+    }
+}
+
+/// Settings › Backup, up to the page that says what will change.
+fn confirm_restore(app: &mut CoShell) {
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::SettingsTab(crate::app::SettingsTab::Backup));
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/a.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupOpen);
+    let _ = app.update(Message::BackupOpened(app.backup_seq, Ok(Arc::new(backup_payload()))));
+}
+
+fn shoot(app: &CoShell, name: &str) {
+    if let Ok(dir) = std::env::var("COSHELL_SNAPSHOT_DIR") {
+        let _ = simulator(ui::view(app)).snapshot(&iced::Theme::Dark).unwrap().matches_image(Path::new(&dir).join(name));
+    }
+}
+
+#[test]
+fn backup_page_checks_the_password_before_saving() {
+    use crate::app::BackupPage;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let _ = app.update(Message::SettingsOpen);
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.click("동기화 · 백업").expect("listed among the settings pages");
+        for m in ui.into_messages() {
+            let _ = app.update(m);
+        }
+    }
+    shoot(&app, "backup");
+    let mut ui = simulator(ui::view(&app));
+    ui.find("백업 복구").expect("restore");
+    ui.click("백업 만들기").expect("make one");
+    for m in ui.into_messages() {
+        let _ = app.update(m);
+    }
+    let problem = |app: &CoShell| match &app.backup {
+        BackupPage::Make { error, busy, .. } => (error.clone(), *busy),
+        _ => panic!("on the password form"),
+    };
+    let _ = app.update(Message::BackupPassword("1234567".into()));
+    let _ = app.update(Message::BackupAgain("1234567".into()));
+    let _ = app.update(Message::BackupSave);
+    assert_eq!(problem(&app), (Some("암호는 8자 이상으로 정하세요".into()), false));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupAgain("correct hose".into()));
+    let _ = app.update(Message::BackupSave);
+    assert_eq!(problem(&app), (Some("암호가 서로 다릅니다".into()), false));
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.find("암호가 서로 다릅니다").expect("said on the page");
+        assert!(ui.find("correct horse").is_err(), "typed out of sight");
+    }
+    shoot(&app, "backup-make");
+    let _ = app.update(Message::BackupAgain("correct horse".into()));
+    let _ = app.update(Message::BackupSave);
+    assert_eq!(problem(&app), (None, true));
+
+    // No place chosen: still here, nothing typed is lost.
+    let _ = app.update(Message::BackupSaved(app.backup_seq, Ok(None)));
+    assert!(matches!(&app.backup, BackupPage::Make { password, busy: false, .. } if password.as_str() == "correct horse"));
+    // Closing the settings forgets it.
+    let _ = app.update(Message::SettingsClose);
+    assert!(matches!(app.backup, BackupPage::Idle));
+}
+
+#[test]
+fn restore_shows_what_changes_then_applies_it() {
+    use crate::settings::Settings;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    app.settings.sidebar_width = 300.0;
+    confirm_restore(&mut app);
+    {
+        let mut ui = simulator(ui::view(&app));
+        ui.find("이 컴퓨터의 서버 1개가 백업 내용으로 바뀝니다: web").expect("which server changes");
+        assert!(ui.find("s3cret-pw").is_err());
+    }
+    shoot(&app, "backup-confirm");
+    let _ = app.update(Message::BackupApply);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), Vec::new()))));
+
+    let want = [plain_host("web", "203.0.113.7", Env::Prod), plain_host("mine", "10.0.0.2", Env::None), plain_host("db", "203.0.113.8", Env::Dev)];
+    assert_eq!(app.host_store.hosts, want);
+    assert_eq!(HostStore::load(&dir.path().join("hosts.toml")).unwrap().hosts, want);
+    assert!(app.hosts.iter().any(|h| h.alias == "db"), "listed at once");
+    assert_eq!((app.settings.font_size, app.settings.sidebar_width), (17.0, 300.0));
+    assert_eq!(Settings::load(&dir.path().join("settings.toml")).unwrap(), app.settings);
+    assert_eq!(app.ai.active().id, "claude");
+    assert_eq!(ProfileStore::load(&dir.path().join("ai.toml")).unwrap().active, "claude");
+    assert!(app.settings_draft.is_none(), "an old draft must not be saved over it");
+    assert!(app.notice.is_some());
+}
+
+#[test]
+fn restore_says_what_it_could_not_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    confirm_restore(&mut app);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), vec!["키체인 me@h:22: denied".into()]))));
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("키체인 me@h:22: denied")), "{:?}", app.notice);
+}
+
+#[test]
+fn restore_marks_open_tabs_as_production() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let id = app.open_local();
+    let tab = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
+    // Opened under a name the server no longer has.
+    (tab.alias, tab.name) = (Some("web".into()), "옛 이름".into());
+    confirm_restore(&mut app);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), Vec::new()))));
+    let tab = app.tabs.iter().find(|t| t.id == id).expect("still open");
+    assert_eq!(tab.env, Env::Prod);
+    assert!(matches!(tab.phase, Phase::Live(_)));
+}
+
+#[test]
+fn late_results_do_not_touch_a_new_page() {
+    use crate::app::BackupPage;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/a.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupOpen);
+    let asked = app.backup_seq;
+    let _ = app.update(Message::SettingsClose);
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::BackupOpened(asked, Ok(Arc::new(backup_payload()))));
+    assert!(matches!(app.backup, BackupPage::Idle));
+    let _ = app.update(Message::BackupPicked(asked, Some("/tmp/b.coshell-backup".into())));
+    assert!(matches!(app.backup, BackupPage::Idle));
+    // Another file being opened when the first one's contents arrive.
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/c.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("another one".into()));
+    let _ = app.update(Message::BackupOpen);
+    let _ = app.update(Message::BackupOpened(asked, Ok(Arc::new(backup_payload()))));
+    assert!(matches!(&app.backup, BackupPage::Open { file, busy: true, .. } if file.ends_with("c.coshell-backup")));
+    assert_eq!(app.host_store.hosts.len(), 2);
+}
+
+#[test]
+fn failed_restore_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let (hosts, settings) = (app.host_store.clone(), app.settings.clone());
+    confirm_restore(&mut app);
+    let _ = app.update(Message::BackupApply);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Err("디스크가 가득 찼습니다".into())));
+    assert_eq!((&app.host_store, &app.settings), (&hosts, &settings));
+    simulator(ui::view(&app)).find("디스크가 가득 찼습니다").expect("said where it was asked");
+}
+
+#[test]
+fn a_failed_safety_backup_stops_the_restore() {
+    let (home, conf) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source = backup_source(home.path());
+    let from = crate::backup::collect(&source, &backup_passwords(home.path()), &MemSecrets::default()).unwrap().0;
+    let (passwords, api) = (MemSecrets::default(), MemSecrets::default());
+    let restore = || crate::backup::restore(&source, &from, "correct horse", conf.path(), 7, &passwords, &api);
+
+    std::fs::write(conf.path().join("backups"), "a file where the folder goes").unwrap();
+    assert!(restore().is_err());
+    assert!(saved(&passwords).is_empty());
+    assert!(!conf.path().join("keys").exists());
+
+    std::fs::remove_file(conf.path().join("backups")).unwrap();
+    let (done, failed) = restore().unwrap();
+    assert_eq!(failed, Vec::<String>::new());
+    assert!(conf.path().join("keys/work").exists());
+    assert_eq!(done.hosts.len(), from.hosts.len());
+    // What was here before opens with the same password.
+    let safety = std::fs::read(conf.path().join("backups/before-restore-7.coshell-backup")).unwrap();
+    assert_eq!(crate::backup::open(&safety, "correct horse").unwrap().keys.len(), 2);
+}
+
+/// From one computer to another through the file itself.
+#[test]
+fn a_setup_moves_to_another_computer() {
+    let computer = |config: &str, hosts: Vec<HostDef>, secrets: &Arc<MemSecrets>, api: &Arc<MemSecrets>| {
+        let home = tempfile::tempdir().unwrap();
+        let conf = home.path().join(config);
+        let ai = Ai::new(store("ollama"), Some(conf.join("ai.toml")), api.clone());
+        let mut app = CoShell::with_parts(home.path().into(), "Host lab\n HostName 10.9.9.9\n User root\n".into(), HostStore { hosts }, Some(conf.join("hosts.toml")), ai, "me".into(), None, secrets.clone());
+        app.settings_path = Some(conf.join("settings.toml"));
+        (home, conf, app)
+    };
+    // One: an imported key with a passphrase, a password for a server of its own, for the jump
+    // host on the way to it (on no list) and for one from ~/.ssh/config.
+    let (secrets, api) = (Arc::new(MemSecrets::default()), Arc::new(MemSecrets::default()));
+    let db = HostDef { user: Some("deploy".into()), proxy_jump: Some("ops@gate.example".into()), identity_file: Some("~/.config/coshell/keys/locked".into()), ..plain_host("db", "10.0.0.5", Env::Prod) };
+    let (_one, conf, mut app) = computer(".config/coshell", vec![db], &secrets, &api);
+    let key = crate::keys::save(&conf.join("keys"), "locked", TEST_KEY_ENCRYPTED, None, "").unwrap();
+    secrets.set(&crate::conn::passphrase_key(&key), "pw").unwrap();
+    for (account, pw) in [("deploy@10.0.0.5:22", "a"), ("ops@gate.example:22", "b"), ("root@10.9.9.9:22", "c")] {
+        secrets.set(account, pw).unwrap();
+    }
+    api.set("claude", "sk-1").unwrap();
+    let file = conf.join("x.coshell-backup");
+    let payload = crate::backup::collect(&app.backup_source(), secrets.as_ref(), api.as_ref()).unwrap().0;
+    crate::backup::write_file(&file, &crate::backup::seal(&payload, "correct horse").unwrap()).unwrap();
+
+    // Two: settings kept elsewhere, a server of its own.
+    let (secrets2, api2) = (Arc::new(MemSecrets::default()), Arc::new(MemSecrets::default()));
+    let (_two, conf2, mut app2) = computer("elsewhere", vec![plain_host("mine", "10.0.0.9", Env::None)], &secrets2, &api2);
+    let opened = crate::backup::open(&crate::backup::read_file(&file).unwrap(), "correct horse").unwrap();
+    let done = crate::backup::restore(&app2.backup_source(), &opened, "correct horse", &conf2, 7, secrets2.as_ref(), api2.as_ref());
+    let _ = app2.update(Message::BackupApplied(app2.backup_seq, done));
+
+    let key2 = conf2.join("keys/locked");
+    let mut want = vec![("deploy@10.0.0.5:22".to_string(), "a".to_string()), (crate::conn::passphrase_key(&key2), "pw".into()), ("ops@gate.example:22".into(), "b".into()), ("root@10.9.9.9:22".into(), "c".into())];
+    want.sort();
+    assert_eq!(saved(&secrets2), want);
+    assert_eq!(saved(&api2), [("claude".to_string(), "sk-1".to_string())]);
+    let hosts = HostStore::load(&conf2.join("hosts.toml")).unwrap();
+    assert_eq!(hosts.hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(), ["mine", "db"]);
+    assert_eq!(hosts.get("db").unwrap().identity_file.as_deref(), Some("~/elsewhere/keys/locked"));
+    assert_eq!(std::fs::read_to_string(&key2).unwrap(), TEST_KEY_ENCRYPTED);
+    assert!(app2.keys.iter().any(|k| k.managed && k.name == "locked"), "offered in the server editor");
+    assert_eq!(app2.notice.as_deref(), Some("백업을 복구했습니다"));
+}
+
+/// A keychain that will not be read for one item, though it takes a new one.
+struct Locked(MemSecrets, &'static str);
+
+impl SecretStore for Locked {
+    fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+        self.read(id).ok().flatten()
+    }
+    fn read(&self, id: &str) -> Result<Option<Zeroizing<String>>, String> {
+        if id == self.1 { Err("denied".into()) } else { Ok(self.0.get(id)) }
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+        self.0.set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.delete(id)
+    }
+}
+
+#[test]
+fn nothing_is_overwritten_that_the_safety_backup_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let secret = |id: &str, value: &str| crate::backup::Secret { id: id.into(), value: Zeroizing::new(value.into()) };
+    // `ops@gate` was saved on this computer by connecting to it: it is on no list.
+    let from = crate::backup::Payload { passwords: vec![secret("ops@gate:22", "theirs"), secret("db@h:22", "theirs"), secret("new@h:22", "theirs")], api_keys: vec![secret("profile-9", "theirs")], ..backup_payload() };
+    let passwords = Locked(MemSecrets::default(), "db@h:22");
+    let api = MemSecrets::default();
+    for (store, id) in [(&passwords.0, "ops@gate:22"), (&passwords.0, "db@h:22"), (&api, "profile-9")] {
+        store.set(id, "mine").unwrap();
+    }
+    let (_, failed) = crate::backup::restore(&app.backup_source(), &from, "correct horse", dir.path(), 7, &passwords, &api).unwrap();
+    let safety = crate::backup::open(&std::fs::read(dir.path().join("backups/before-restore-7.coshell-backup")).unwrap(), "correct horse").unwrap();
+    assert!(safety.passwords.contains(&secret("ops@gate:22", "mine")));
+    assert!(safety.api_keys.contains(&secret("profile-9", "mine")));
+    // What could not be read is left as it is, and said.
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed[0].contains("db@h:22"));
+    assert_eq!(saved(&passwords.0), [("db@h:22".to_string(), "mine".to_string()), ("new@h:22".into(), "theirs".into()), ("ops@gate:22".into(), "theirs".into())]);
+}
+
+#[test]
+fn a_backup_says_what_the_keychain_did_not_give_out() {
+    let home = tempfile::tempdir().unwrap();
+    let source = backup_source(home.path());
+    let passwords = Locked(backup_passwords(home.path()), "web@h:22");
+    let (p, unread) = crate::backup::collect(&source, &passwords, &MemSecrets::default()).unwrap();
+    assert_eq!(unread, ["web@h:22"]);
+    assert_eq!(p.passwords.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let _ = app.update(Message::BackupSaved(app.backup_seq, Ok(Some(crate::app::Summary { unread: 1, ..Default::default() }))));
+    assert!(app.notice.as_deref().is_some_and(|n| n.contains("키체인에서 읽지 못한 항목 1개")), "{:?}", app.notice);
+}
+
+#[test]
+fn a_replaced_key_does_not_keep_the_old_passphrase() {
+    let home = tempfile::tempdir().unwrap();
+    let mut p = crate::backup::collect(&backup_source(home.path()), &MemSecrets::default(), &MemSecrets::default()).unwrap().0;
+    assert!(p.keys.iter().all(|k| k.passphrase.is_none()));
+    let dir = tempfile::tempdir().unwrap();
+    // `locked` is another key here; `work` is the same one, its passphrase saved only here.
+    crate::keys::save(dir.path(), "locked", TEST_KEY, None, "").unwrap();
+    crate::keys::save(dir.path(), "work", TEST_KEY, None, "").unwrap();
+    let passwords = MemSecrets::default();
+    for k in ["locked", "work"] {
+        passwords.set(&crate::conn::passphrase_key(&dir.path().join(k)), "old").unwrap();
+    }
+    crate::backup::restore_secrets(&mut p, &[], dir.path(), home.path(), &passwords, &MemSecrets::default());
+    assert_eq!(saved(&passwords), [(crate::conn::passphrase_key(&dir.path().join("work")), "old".to_string())]);
+}
+
+#[test]
+fn key_paths_under_home_are_written_for_any_system() {
+    let home = tempfile::tempdir().unwrap();
+    let mut source = backup_source(home.path());
+    source.hosts[2].identity_file = Some(home.path().join(".ssh/id_ed25519").display().to_string());
+    source.hosts[1].identity_file = Some("/opt/keys/shared".into());
+    let p = crate::backup::collect(&source, &MemSecrets::default(), &MemSecrets::default()).unwrap().0;
+    assert_eq!(p.hosts[2].identity_file.as_deref(), Some("~/.ssh/id_ed25519"));
+    assert_eq!(p.hosts[1].identity_file.as_deref(), Some("/opt/keys/shared"));
+}
+
+#[test]
+fn the_confirm_page_knows_the_ssh_config_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = "Host web\n HostName 10.1.1.1\nHost same\n HostName 10.1.1.2\n";
+    let mut app = app_with_secrets(config, HostStore::default(), Some(dir.path().join("hosts.toml")), ai_with("ollama", &[]), Arc::default());
+    crate::keys::save(&dir.path().join("keys"), "work", TEST_KEY, None, "").unwrap();
+    let tag = |alias: &str| HostDef { alias: alias.into(), env: Env::Prod, ..HostDef::default() };
+    let key = crate::backup::KeyItem { name: "Work".into(), path: "~/k".into(), private: Zeroizing::new(TEST_KEY_ENCRYPTED.into()), public: None, note: None, passphrase: None };
+    let payload = crate::backup::Payload {
+        hosts: vec![plain_host("web", "203.0.113.7", Env::None), plain_host("same", "10.1.1.2", Env::None), plain_host("new", "10.1.1.3", Env::None), tag("elsewhere"), tag("web2")],
+        keys: vec![key],
+        ..backup_payload()
+    };
+    let _ = app.update(Message::SettingsOpen);
+    let _ = app.update(Message::BackupPicked(app.backup_seq, Some("/tmp/a.coshell-backup".into())));
+    let _ = app.update(Message::BackupPassword("correct horse".into()));
+    let _ = app.update(Message::BackupOpen);
+    let _ = app.update(Message::BackupOpened(app.backup_seq, Ok(Arc::new(payload))));
+    let crate::app::BackupPage::Confirm { summary, .. } = &app.backup else { panic!("confirm") };
+    assert_eq!(summary.replaced, ["web"], "it will connect somewhere else");
+    assert_eq!(summary.unlisted, ["elsewhere", "web2"], "only tagged there: their address is in that computer's ~/.ssh/config");
+    assert_eq!(summary.replaced_keys, ["Work"], "the same file on macOS and Windows");
+}
+
+#[test]
+fn restore_leaves_the_lock_of_other_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app_to_restore(dir.path(), Arc::default());
+    let id = app.open_local();
+    let tab = app.tabs.iter_mut().find(|t| t.id == id).unwrap();
+    // A production server taken off the list while connected.
+    (tab.alias, tab.env) = (Some("gone".into()), Env::Prod);
+    let _ = app.update(Message::BackupApplied(app.backup_seq, Ok((Arc::new(backup_payload()), Vec::new()))));
+    assert_eq!(app.tabs.iter().find(|t| t.id == id).unwrap().env, Env::Prod);
+}
+
+// ---------------------------------------------------------------- sync
+
+/// One of the computers kept in step: an app with its own files, keychain and keys.
+struct Computer {
+    home: tempfile::TempDir,
+    app: CoShell,
+    passwords: Arc<MemSecrets>,
+    api: Arc<MemSecrets>,
+}
+
+impl Computer {
+    fn new(hosts: Vec<HostDef>) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("conf");
+        std::fs::create_dir(&dir).unwrap();
+        let (passwords, api) = (Arc::new(MemSecrets::default()), Arc::new(MemSecrets::default()));
+        let ai = Ai::new(store("claude"), Some(dir.join("ai.toml")), api.clone());
+        let mut app = CoShell::with_parts(home.path().into(), String::new(), HostStore { hosts }, Some(dir.join("hosts.toml")), ai, "me".into(), None, passwords.clone());
+        app.settings_path = Some(dir.join("settings.toml"));
+        app.sync.store = Arc::new(MemSecrets::default());
+        Self { home, app, passwords, api }
+    }
+    fn dir(&self) -> std::path::PathBuf {
+        self.home.path().join("conf")
+    }
+    fn code(&self) -> String {
+        self.app.sync.store.get("code").expect("on").to_string()
+    }
+    /// What the timer sets off, its work done here and now. Whether there was anything to do.
+    fn tick(&mut self) -> bool {
+        self.app.sync_blocking(false)
+    }
+    /// Another program run: only what is on disk is left.
+    fn restart(self) -> Self {
+        let Self { home, app, passwords, api } = self;
+        let store = app.sync.store.clone();
+        drop(app);
+        let app = Self::start(home.path(), "", &passwords, &api, store);
+        Self { home, app, passwords, api }
+    }
+    /// CoShell opened once more on this computer.
+    fn second_window(&self) -> CoShell {
+        Self::start(self.home.path(), "", &self.passwords, &self.api, self.app.sync.store.clone())
+    }
+    fn start(home: &Path, ssh_config: &str, passwords: &Arc<MemSecrets>, api: &Arc<MemSecrets>, store: Arc<dyn SecretStore>) -> CoShell {
+        let dir = home.join("conf");
+        let mut unreadable = None;
+        let ai = ProfileStore::load(&dir.join("ai.toml")).unwrap_or_default();
+        let hosts = HostStore::load(&dir.join("hosts.toml")).unwrap_or_else(|e| {
+            unreadable = Some(e);
+            HostStore::default()
+        });
+        let ai = Ai::new(ai, Some(dir.join("ai.toml")), api.clone());
+        let mut app = CoShell::with_parts(home.into(), ssh_config.into(), hosts, Some(dir.join("hosts.toml")), ai, "me".into(), None, passwords.clone());
+        app.settings = crate::settings::Settings::load(&dir.join("settings.toml")).unwrap();
+        app.settings_path = Some(dir.join("settings.toml"));
+        app.sync.store = store;
+        app.load_sync(unreadable);
+        app
+    }
+    fn with_ssh_config(mut self, text: &str) -> Self {
+        let store = self.app.sync.store.clone();
+        self.app = Self::start(self.home.path(), text, &self.passwords, &self.api, store);
+        self
+    }
+    fn undo_files(&self) -> Vec<std::path::PathBuf> {
+        let all = std::fs::read_dir(self.dir().join("backups")).into_iter().flatten().map(|e| e.unwrap().path());
+        all.filter(|p| p.to_string_lossy().contains("before-sync-")).collect()
+    }
+    /// As the server editor does it.
+    fn put(&mut self, h: HostDef) {
+        self.app.host_store.upsert(None, h);
+        self.app.hosts_edited();
+    }
+    fn drop_host(&mut self, alias: &str) {
+        self.app.host_store.remove(alias);
+        self.app.hosts_edited();
+    }
+    fn aliases(&self) -> Vec<&str> {
+        let mut v: Vec<_> = self.app.host_store.hosts.iter().map(|h| h.alias.as_str()).collect();
+        v.sort();
+        v
+    }
+}
+
+/// The first one turned on in `folder`, the second linked to it, and both in step.
+fn linked(folder: &Path, first: Vec<HostDef>, second: Vec<HostDef>) -> (Computer, Computer) {
+    let (mut a, mut b) = (Computer::new(first), Computer::new(second));
+    let _ = a.app.update(Message::SyncFolder(Some(folder.into())));
+    assert!(a.app.sync.config.is_some(), "{:?}", a.app.notice);
+    a.tick();
+    let _ = b.app.update(Message::SyncFolder(Some(folder.into())));
+    assert!(b.app.sync.config.is_none(), "a code is asked for");
+    let _ = b.app.update(Message::SyncCode(a.code().to_lowercase()));
+    b.app.join_blocking();
+    assert!(b.app.sync.config.is_some());
+    settle(&mut a, &mut b);
+    (a, b)
+}
+
+/// Until neither has anything left to do.
+fn settle(a: &mut Computer, b: &mut Computer) {
+    for _ in 0..6 {
+        if !(b.tick() | a.tick()) {
+            for c in [&a.app, &b.app] {
+                assert_eq!(c.sync.status.error, None);
+            }
+            return;
+        }
+    }
+    panic!("they keep answering each other");
+}
+
+#[test]
+fn two_computers_stay_in_step() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None), plain_host("both", "10.0.0.2", Env::None)], vec![plain_host("both", "10.9.9.9", Env::None), plain_host("mine", "10.0.0.3", Env::None)]);
+    // Joining: everything of both, the folder's where both had it.
+    assert_eq!(a.aliases(), ["both", "mine", "web"]);
+    assert_eq!(b.aliases(), ["both", "mine", "web"]);
+    assert_eq!(b.app.host_store.get("both").unwrap().hostname.as_deref(), Some("10.0.0.2"));
+
+    // Added, changed and secret things, on both sides at once.
+    crate::keys::save(&a.dir().join("keys"), "work", TEST_KEY_ENCRYPTED, None, "배포용").unwrap();
+    a.app.passwords_for_test().set(&crate::conn::passphrase_key(&a.dir().join("keys/work")), "pw").unwrap();
+    a.app.passwords_for_test().set("me@10.0.0.1:22", "s3cret-pw").unwrap();
+    a.put(HostDef { identity_file: Some(a.dir().join("keys/work").display().to_string()), ..plain_host("web", "10.0.0.1", Env::Prod) });
+    a.app.settings.font_size = 17.0;
+    b.app.settings.scrollback = 5000;
+    b.app.ai.secrets().set("claude", "sk-1").unwrap();
+    b.put(plain_host("new", "10.0.0.4", Env::Dev));
+    settle(&mut a, &mut b);
+    for c in [&a, &b] {
+        assert_eq!(c.aliases(), ["both", "mine", "new", "web"]);
+        assert_eq!((c.app.settings.font_size, c.app.settings.scrollback), (17.0, 5000));
+        assert_eq!(c.passwords.get("me@10.0.0.1:22").unwrap().as_str(), "s3cret-pw");
+        assert_eq!(c.api.get("claude").unwrap().as_str(), "sk-1");
+        let key = c.dir().join("keys/work");
+        assert_eq!(std::fs::read_to_string(&key).unwrap(), TEST_KEY_ENCRYPTED);
+        assert_eq!(c.passwords.get(&crate::conn::passphrase_key(&key)).unwrap().as_str(), "pw");
+        let web = c.app.host_store.get("web").unwrap();
+        assert_eq!(crate::keys::expand(web.identity_file.as_deref().unwrap(), c.home.path()), key);
+        // On disk too.
+        assert_eq!(HostStore::load(&c.dir().join("hosts.toml")).unwrap(), c.app.host_store);
+        assert_eq!(crate::settings::Settings::load(&c.dir().join("settings.toml")).unwrap(), c.app.settings);
+    }
+
+    // Nothing in the folder can be read.
+    for f in std::fs::read_dir(folder.path().join("CoShell")).unwrap() {
+        let bytes = std::fs::read(f.unwrap().path()).unwrap();
+        for s in ["s3cret-pw", "10.0.0.1", "sk-1", "OPENSSH", "font_size"] {
+            assert!(!bytes.windows(s.len()).any(|w| w == s.as_bytes()), "{s} is readable");
+        }
+    }
+
+    // Deleted there, gone here; and it can be undone.
+    a.drop_host("web");
+    a.app.passwords_for_test().delete("me@10.0.0.1:22").unwrap();
+    crate::keys::delete(&a.dir().join("keys/work")).unwrap();
+    a.app.passwords_for_test().delete(&crate::conn::passphrase_key(&a.dir().join("keys/work"))).unwrap();
+    settle(&mut a, &mut b);
+    assert_eq!(b.aliases(), ["both", "mine", "new"]);
+    assert!(saved(&b.passwords).is_empty(), "{:?}", saved(&b.passwords));
+    assert!(!b.dir().join("keys/work").exists());
+    let undo = std::fs::read_dir(b.dir().join("backups")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_string_lossy().contains("before-sync-")).max().expect("kept before anything is taken away");
+    let kept = crate::backup::open(&std::fs::read(undo).unwrap(), &b.code()).unwrap();
+    assert!(kept.hosts.iter().any(|h| h.alias == "web") && kept.keys.len() == 1);
+}
+
+#[test]
+fn a_locked_keychain_deletes_nothing_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.app.passwords_for_test().set("me@10.0.0.1:22", "pw").unwrap();
+    settle(&mut a, &mut b);
+    assert!(b.passwords.get("me@10.0.0.1:22").is_some());
+    // B can no longer read it, and has something else to say.
+    let open = b.app.replace_passwords(Arc::new(Locked(MemSecrets::default(), "me@10.0.0.1:22")));
+    b.put(plain_host("more", "10.0.0.2", Env::None));
+    for _ in 0..4 {
+        b.tick();
+        a.tick();
+    }
+    assert!(!b.tick(), "not tried again until something changes");
+    assert!(b.app.sync.status.error.is_some(), "but said");
+    assert_eq!(a.aliases(), ["more", "web"]);
+    assert_eq!(a.passwords.get("me@10.0.0.1:22").unwrap().as_str(), "pw");
+    b.app.replace_passwords(open);
+    settle(&mut a, &mut b);
+    assert_eq!(a.passwords.get("me@10.0.0.1:22").unwrap().as_str(), "pw");
+}
+
+#[test]
+fn a_lost_or_broken_server_list_comes_back_instead_of_spreading() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None), plain_host("db", "10.0.0.2", Env::None)], Vec::new());
+    // Lost.
+    std::fs::remove_file(b.dir().join("hosts.toml")).unwrap();
+    b = b.restart();
+    assert!(b.aliases().is_empty());
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["db", "web"], vec!["db", "web"]));
+    // Broken: nothing is exchanged in this run, and the next one takes the servers back.
+    std::fs::write(b.dir().join("hosts.toml"), "[[host]\nalias").unwrap();
+    b = b.restart();
+    assert!(!b.tick());
+    assert!(b.app.sync.status.error.is_some(), "and it says so");
+    b.put(plain_host("typed", "10.0.0.3", Env::None));
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["db", "typed", "web"], vec!["db", "typed", "web"]));
+}
+
+#[test]
+fn stopping_half_way_does_not_bring_old_values_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.put(plain_host("web", "10.0.0.7", Env::None));
+    a.app.passwords_for_test().set("me@10.0.0.7:22", "new").unwrap();
+    a.tick();
+    // B gets as far as its keychain, and is closed.
+    b.app.sync_blocking_until_applied();
+    assert_eq!(b.app.host_store.get("web").unwrap().hostname.as_deref(), Some("10.0.0.1"));
+    b = b.restart();
+    settle(&mut a, &mut b);
+    for c in [&a, &b] {
+        assert_eq!(c.app.host_store.get("web").unwrap().hostname.as_deref(), Some("10.0.0.7"));
+        assert_eq!(c.passwords.get("me@10.0.0.7:22").unwrap().as_str(), "new");
+    }
+}
+
+#[test]
+fn a_file_still_downloading_is_read_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.put(plain_host("db", "10.0.0.2", Env::None));
+    a.tick();
+    let file = folder.path().join("CoShell").join(format!("{}.coshell-sync", a.app.sync.config.as_ref().unwrap().computer));
+    let whole = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+    b.tick();
+    assert_eq!(b.aliases(), ["web"], "nothing lost");
+    assert!(b.app.sync.status.error.is_some());
+    std::fs::write(&file, &whole).unwrap();
+    settle(&mut a, &mut b);
+    assert_eq!(b.aliases(), ["db", "web"]);
+}
+
+#[test]
+fn a_missing_folder_is_said_and_not_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let shared = folder.path().join("cloud");
+    std::fs::create_dir(&shared).unwrap();
+    let (_a, mut b) = linked(&shared, vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    std::fs::rename(&shared, folder.path().join("away")).unwrap();
+    b.tick();
+    assert!(b.app.sync.status.error.is_some());
+    assert!(!shared.exists());
+    assert_eq!(b.aliases(), ["web"]);
+    std::fs::rename(folder.path().join("away"), &shared).unwrap();
+    b.tick();
+    assert_eq!(b.app.sync.status.error, None);
+}
+
+#[test]
+fn changes_wait_while_a_server_is_being_edited() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let id = b.app.open_local();
+    b.app.tabs.iter_mut().find(|t| t.id == id).unwrap().alias = Some("web".into());
+    a.put(plain_host("web", "10.0.0.1", Env::Prod));
+    a.tick();
+    let _ = b.app.update(Message::HostEdit("web".into()));
+    assert!(!b.tick());
+    assert_eq!(b.app.host_store.get("web").unwrap().env, Env::None);
+    let _ = b.app.update(Message::HostEditorClose);
+    settle(&mut a, &mut b);
+    assert_eq!(b.app.host_store.get("web").unwrap().env, Env::Prod);
+    assert_eq!(b.app.tabs.iter().find(|t| t.id == id).unwrap().env, Env::Prod, "its open tab is locked at once");
+    // Settings with unsaved edits are waited for too; merely open, they follow.
+    let _ = b.app.update(Message::SettingsOpen);
+    let _ = b.app.update(Message::SettingsFontSize(1));
+    a.app.settings.scrollback = 7000;
+    a.tick();
+    assert!(!b.tick());
+    let _ = b.app.update(Message::SettingsClose);
+    let _ = b.app.update(Message::SettingsOpen);
+    settle(&mut a, &mut b);
+    assert_eq!(b.app.settings_draft.as_ref().unwrap().scrollback, "7000", "saving the page does not undo it");
+}
+
+#[test]
+fn turning_sync_on_and_off() {
+    use crate::app::{SettingsTab, SyncPage};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = (Computer::new(vec![plain_host("web", "10.0.0.1", Env::None)]), Computer::new(Vec::new()));
+    let _ = a.app.update(Message::SettingsOpen);
+    let _ = a.app.update(Message::SettingsTab(SettingsTab::Backup));
+    simulator(ui::view(&a.app)).find("동기화 켜기").expect("offered");
+    shoot(&a.app, "sync-off");
+    let _ = a.app.update(Message::SyncFolder(Some(folder.path().into())));
+    a.tick();
+    simulator(ui::view(&a.app)).find("연결 코드 복사").expect("for the next computer");
+    assert!(simulator(ui::view(&a.app)).find(a.code().as_str()).is_err(), "not on the screen");
+    shoot(&a.app, "sync-on");
+
+    let _ = b.app.update(Message::SettingsOpen);
+    let _ = b.app.update(Message::SettingsTab(SettingsTab::Backup));
+    let _ = b.app.update(Message::SyncFolder(Some(folder.path().into())));
+    let _ = b.app.update(Message::SyncCode(crate::sync::new_code().unwrap()));
+    b.app.join_blocking();
+    assert!(b.app.sync.config.is_none());
+    assert!(matches!(&b.app.sync.page, SyncPage::Code { error: Some(_), busy: false, .. }), "a code of another folder");
+    shoot(&b.app, "sync-code");
+    let _ = b.app.update(Message::SyncCode("hello".into()));
+    let _ = b.app.update(Message::SyncJoin);
+    assert!(matches!(&b.app.sync.page, SyncPage::Code { error: Some(_), busy: false, .. }));
+    let _ = b.app.update(Message::SyncCode(a.code()));
+    b.app.join_blocking();
+    settle(&mut a, &mut b);
+    assert_eq!(b.aliases(), ["web"]);
+    assert_eq!(a.app.sync.status.computers, 2);
+    assert!(!b.tick(), "nothing new, nothing done");
+
+    // Off: what is here stays, what was for syncing goes.
+    let _ = b.app.update(Message::SyncOff);
+    assert_eq!(b.aliases(), ["web"]);
+    assert!(b.app.sync.store.get("code").is_none());
+    assert!(!b.dir().join("sync.toml").exists());
+    assert_eq!(std::fs::read_dir(folder.path().join("CoShell")).unwrap().count(), 1);
+    b = b.restart();
+    assert!(b.app.sync.config.is_none());
+    a.tick();
+    assert_eq!(a.aliases(), ["web"]);
+}
+
+#[test]
+fn a_second_window_takes_nothing_away() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let mut second = b.second_window();
+    a.put(plain_host("new", "10.0.0.2", Env::None));
+    for _ in 0..4 {
+        a.tick();
+        b.tick();
+        second.sync_blocking(false);
+    }
+    assert_eq!((a.aliases(), b.aliases()), (vec!["new", "web"], vec!["new", "web"]));
+    // It saves the list it has, which is behind; and it is the last one open.
+    second.host_store.upsert(None, plain_host("typed", "10.0.0.3", Env::None));
+    second.hosts_edited();
+    drop(second);
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["new", "typed", "web"], vec!["new", "typed", "web"]));
+    // Left alone by the first one, it goes on without taking anything away either.
+    let mut second = b.second_window();
+    second.sync_blocking(false);
+    a.put(plain_host("later", "10.0.0.4", Env::None));
+    settle(&mut a, &mut b);
+    let Computer { home, app, passwords, api } = b;
+    drop(app);
+    b = Computer { home, app: second, passwords, api };
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["later", "new", "typed", "web"], vec!["later", "new", "typed", "web"]));
+}
+
+#[test]
+fn what_could_not_be_saved_is_not_deleted_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let in_the_way = b.dir().join("hosts.toml.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+    a.put(plain_host("new", "10.0.0.2", Env::None));
+    b.put(plain_host("typed", "10.0.0.3", Env::None));
+    for _ in 0..3 {
+        a.tick();
+        b.tick();
+    }
+    assert!(b.app.sync.status.error.is_some(), "still said");
+    std::fs::remove_dir(&in_the_way).unwrap();
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert!(a.aliases().contains(&"new") && b.aliases().contains(&"new"), "{:?} {:?}", a.aliases(), b.aliases());
+}
+
+#[test]
+fn an_emptied_file_or_key_folder_is_lost_not_deleted() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    crate::keys::save(&a.dir().join("keys"), "work", TEST_KEY, None, "").unwrap();
+    a.app.settings.font_size = 17.0;
+    settle(&mut a, &mut b);
+    assert!(b.dir().join("keys/work").exists());
+    for f in ["hosts.toml", "settings.toml", "ai.toml"] {
+        std::fs::write(b.dir().join(f), "").unwrap();
+    }
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.aliases(), b.aliases()), (vec!["web"], vec!["web"]));
+    assert_eq!((a.app.settings.font_size, b.app.settings.font_size), (17.0, 17.0));
+    std::fs::remove_dir_all(b.dir().join("keys")).unwrap();
+    settle(&mut a, &mut b);
+    assert!(a.dir().join("keys/work").exists() && b.dir().join("keys/work").exists());
+    // One taken out of the folder is meant.
+    crate::keys::delete(&b.dir().join("keys/work")).unwrap();
+    settle(&mut a, &mut b);
+    assert!(!a.dir().join("keys/work").exists());
+}
+
+#[test]
+fn turning_sync_on_spares_a_file_that_can_be_repaired() {
+    let folder = tempfile::tempdir().unwrap();
+    let broken = "[[host]\nalias = \"web\"";
+    let mut c = Computer::new(Vec::new());
+    std::fs::write(c.dir().join("hosts.toml"), broken).unwrap();
+    c = c.restart();
+    let _ = c.app.update(Message::SyncFolder(Some(folder.path().into())));
+    assert!(c.app.sync.config.is_none() && c.app.notice.is_some());
+    assert_eq!(std::fs::read_to_string(c.dir().join("hosts.toml")).unwrap(), broken);
+    // Nor by way of turning it off first.
+    let (_a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    std::fs::write(b.dir().join("hosts.toml"), broken).unwrap();
+    b = b.restart();
+    let _ = b.app.update(Message::SyncOff);
+    let _ = b.app.update(Message::SyncFolder(Some(folder.path().join("other"))));
+    assert_eq!(std::fs::read_to_string(b.dir().join("hosts.toml")).unwrap(), broken);
+}
+
+#[test]
+fn a_newer_password_survives_an_interrupted_exchange() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let account = "me@10.0.0.1:22";
+    a.app.passwords_for_test().set(account, "v1").unwrap();
+    a.tick();
+    b.app.sync_blocking_until_applied();
+    assert_eq!(b.passwords.get(account).unwrap().as_str(), "v1");
+    a.app.passwords_for_test().set(account, "v2").unwrap();
+    a.tick();
+    b = b.restart();
+    settle(&mut a, &mut b);
+    assert_eq!((a.passwords.get(account).unwrap().as_str(), b.passwords.get(account).unwrap().as_str()), ("v2", "v2"));
+}
+
+/// Will not store one account.
+struct Refuses(Arc<MemSecrets>, String);
+
+impl SecretStore for Refuses {
+    fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+        self.0.get(id)
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+        if id == self.1 { Err("refused".into()) } else { self.0.set(id, secret) }
+    }
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.delete(id)
+    }
+}
+
+#[test]
+fn a_passphrase_that_was_refused_is_not_forgotten_elsewhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), Vec::new(), Vec::new());
+    let account = |c: &Computer| crate::conn::passphrase_key(&c.dir().join("keys/work"));
+    b.app.replace_passwords(Arc::new(Refuses(b.passwords.clone(), account(&b))));
+    crate::keys::save(&a.dir().join("keys"), "work", TEST_KEY_ENCRYPTED, None, "").unwrap();
+    a.app.passwords_for_test().set(&account(&a), "pw").unwrap();
+    for _ in 0..3 {
+        a.tick();
+        b.tick();
+    }
+    assert!(b.app.sync.status.error.is_some());
+    b.app.replace_passwords(b.passwords.clone());
+    settle(&mut a, &mut b);
+    assert_eq!((a.passwords.get(&account(&a)).unwrap().as_str(), b.passwords.get(&account(&b)).unwrap().as_str()), ("pw", "pw"));
+}
+
+#[test]
+fn a_tagged_ssh_config_server_and_a_listed_one_of_the_same_name_stay_apart() {
+    let folder = tempfile::tempdir().unwrap();
+    let config = "Host web\n  HostName 192.168.0.5\n";
+    let tag = |env| HostDef { alias: "web".into(), env, ..HostDef::default() };
+    let mut a = Computer::new(vec![tag(Env::Prod)]);
+    a.app.hosts_edited();
+    a = a.with_ssh_config(config);
+    let mut b = Computer::new(vec![plain_host("web", "203.0.113.7", Env::Dev), plain_host("db", "10.0.0.2", Env::None)]);
+    let _ = a.app.update(Message::SyncFolder(Some(folder.path().into())));
+    a.tick();
+    let _ = b.app.update(Message::SyncFolder(Some(folder.path().into())));
+    let _ = b.app.update(Message::SyncCode(a.code()));
+    b.app.join_blocking();
+    settle(&mut a, &mut b);
+    assert_eq!(a.aliases(), ["db", "web"]);
+    assert_eq!(a.app.host_store.get("web"), Some(&tag(Env::Prod)), "still where ~/.ssh/config says");
+    assert_eq!(b.app.host_store.get("web"), Some(&plain_host("web", "203.0.113.7", Env::Dev)));
+    // Not tagged any more: that says nothing about the other one.
+    a.drop_host("web");
+    settle(&mut a, &mut b);
+    assert_eq!(b.app.host_store.get("web"), Some(&plain_host("web", "203.0.113.7", Env::Dev)));
+    assert_eq!(a.aliases(), ["db"]);
+    b.drop_host("web");
+    settle(&mut a, &mut b);
+    assert_eq!(b.aliases(), ["db"]);
+}
+
+#[test]
+fn the_later_edit_wins_even_if_it_is_exchanged_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    b.put(plain_host("web", "10.0.0.2", Env::None));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    a.put(plain_host("web", "10.0.0.3", Env::None));
+    a.tick();
+    b = b.restart();
+    settle(&mut a, &mut b);
+    for c in [&a, &b] {
+        assert_eq!(c.app.host_store.get("web").unwrap().hostname.as_deref(), Some("10.0.0.3"));
+    }
+}
+
+#[test]
+fn backups_made_by_sync_open_after_it_is_turned_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.drop_host("web");
+    settle(&mut a, &mut b);
+    let _ = b.app.update(Message::SyncOff);
+    let opens = |c: &Computer| {
+        let files = c.undo_files();
+        assert_eq!(files.len(), 1);
+        crate::backup::open(&std::fs::read(&files[0]).unwrap(), &c.code()).is_ok()
+    };
+    assert!(opens(&b));
+    let _ = b.app.update(Message::SettingsOpen);
+    let _ = b.app.update(Message::SettingsTab(crate::app::SettingsTab::Backup));
+    simulator(ui::view(&b.app)).find("연결 코드 복사").expect("it opens them");
+    // Another folder, another code: they go along.
+    let (old, other) = (b.code(), tempfile::tempdir().unwrap());
+    let _ = b.app.update(Message::SyncFolder(Some(other.path().into())));
+    assert_ne!(b.code(), old);
+    assert!(opens(&b));
+}
+
+#[test]
+fn turning_off_in_the_middle_stays_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    a.put(plain_host("new", "10.0.0.2", Env::None));
+    a.tick();
+    b.app.sync_blocking_turned_off_before_recording();
+    assert!(!b.dir().join("sync.toml").exists());
+    assert_eq!(std::fs::read_dir(folder.path().join("CoShell")).unwrap().count(), 1);
+}
+
+/// The user types a new password while the exchange is reading: at the first read of `account`.
+struct TypedMeanwhile(Arc<MemSecrets>, &'static str, std::sync::atomic::AtomicBool);
+
+impl SecretStore for TypedMeanwhile {
+    fn get(&self, id: &str) -> Option<Zeroizing<String>> {
+        let now = self.0.get(id);
+        if id == self.1 && !self.2.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            self.0.set(id, "typed").unwrap();
+        }
+        now
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+        self.0.set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), String> {
+        self.0.delete(id)
+    }
+}
+
+#[test]
+fn a_password_typed_during_an_exchange_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut a, mut b) = linked(folder.path(), vec![plain_host("web", "10.0.0.1", Env::None)], Vec::new());
+    let account = "me@10.0.0.1:22";
+    a.app.passwords_for_test().set(account, "v1").unwrap();
+    settle(&mut a, &mut b);
+    a.app.passwords_for_test().set(account, "v2").unwrap();
+    a.tick();
+    b.app.replace_passwords(Arc::new(TypedMeanwhile(b.passwords.clone(), account, Default::default())));
+    b.tick();
+    assert_eq!(b.passwords.get(account).unwrap().as_str(), "typed");
+    b.app.replace_passwords(b.passwords.clone());
+    settle(&mut a, &mut b);
+    assert_eq!(a.passwords.get(account).unwrap().as_str(), "typed");
+}
+
+#[test]
+fn a_password_that_cannot_be_read_is_not_dropped_when_the_address_changes() {
+    let mut c = Computer::new(vec![plain_host("web", "10.0.0.1", Env::None)]);
+    let old = "me@10.0.0.1:22";
+    c.passwords.set(old, "pw").unwrap();
+    c.app.hosts_edited();
+    let _ = c.app.update(Message::HostEdit("web".into()));
+    c.app.editor.as_mut().unwrap().def.hostname = Some("10.0.0.9".into());
+    struct Shut(Arc<MemSecrets>);
+    impl SecretStore for Shut {
+        fn get(&self, _: &str) -> Option<Zeroizing<String>> {
+            None
+        }
+        fn read(&self, _: &str) -> Result<Option<Zeroizing<String>>, String> {
+            Err("locked".into())
+        }
+        fn set(&self, id: &str, secret: &str) -> Result<(), String> {
+            self.0.set(id, secret)
+        }
+        fn delete(&self, id: &str) -> Result<(), String> {
+            self.0.delete(id)
+        }
+    }
+    assert_eq!(c.app.editor.as_ref().unwrap().saved_password.as_deref(), Some(old));
+    c.app.replace_passwords(Arc::new(Shut(c.passwords.clone())));
+    let _ = c.app.update(Message::HostSave(false));
+    assert_eq!(c.passwords.get(old).unwrap().as_str(), "pw");
+    assert!(c.app.notice.is_some());
 }

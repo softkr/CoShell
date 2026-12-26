@@ -188,6 +188,19 @@ impl Settings {
         self
     }
 
+    /// The preferences of `from`, with what this computer remembers for itself: its window and
+    /// panels, and whether the assistant may run commands (only ever turned on here).
+    pub fn restored_from(&self, from: &Self) -> Self {
+        Self {
+            window: self.window,
+            sidebar_open: self.sidebar_open,
+            sidebar_width: self.sidebar_width,
+            statusbar_open: self.statusbar_open,
+            ai_auto: self.ai_auto,
+            ..from.clone()
+        }
+    }
+
     /// Load (sanitized), or defaults when the file does not exist.
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
@@ -203,7 +216,8 @@ impl Settings {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        // On disk before it takes the old one's place, or a power loss could leave it empty.
+        std::fs::File::create(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|()| f.sync_all())).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 }
@@ -254,5 +268,29 @@ mod tests {
         let path = dir.path().join("settings.toml");
         std::fs::write(&path, "scheme = \"neon\"\n").unwrap();
         assert!(Settings::load(&path).is_err());
+    }
+
+    #[test]
+    fn restored_settings_keep_this_computers_state() {
+        let here = Settings {
+            window: WindowSize { width: 900.0, height: 600.0 },
+            sidebar_open: false,
+            sidebar_width: 300.0,
+            statusbar_open: false,
+            ai_auto: false,
+            ..Settings::default()
+        };
+        let backup = Settings {
+            font_size: 17.0,
+            scheme: Scheme::Light,
+            language: Language::En,
+            show_hidden: true,
+            scrollback: 5000,
+            ai_auto: true,
+            ..Settings::default()
+        };
+        let got = here.restored_from(&backup);
+        assert_eq!((got.font_size, got.scheme, got.language, got.show_hidden, got.scrollback), (17.0, Scheme::Light, Language::En, true, 5000));
+        assert_eq!((got.window, got.sidebar_open, got.sidebar_width, got.statusbar_open, got.ai_auto), (here.window, false, 300.0, false, false));
     }
 }

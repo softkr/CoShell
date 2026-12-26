@@ -84,6 +84,7 @@ impl CoShell {
         self.ai.settings = None;
         self.key_import = None;
         self.key_delete = None;
+        self.reset_backup();
     }
 
     /// Imported keys live next to hosts.toml.
@@ -207,6 +208,7 @@ impl CoShell {
         };
         self.settings = next.sanitize();
         self.settings_draft = None;
+        self.reset_backup();
         self.apply_settings();
         self.persist_settings();
         if let Err(e) = self.ai.save_settings() {

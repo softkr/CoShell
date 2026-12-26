@@ -200,7 +200,8 @@ impl HostStore {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+        // On disk before it takes the old one's place, or a power loss could leave it empty.
+        std::fs::File::create(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|()| f.sync_all())).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, path).map_err(|e| e.to_string())
     }
 
@@ -219,6 +220,19 @@ impl HostStore {
         // Overlays with nothing to say are not worth keeping.
         if def.is_definition() || def.env != Env::None || def.name.is_some() || def.group.is_some() {
             self.hosts.push(def);
+        }
+    }
+
+    /// Take in `hosts`: one with an alias already here replaces it, the rest are added. One that
+    /// only tags a `~/.ssh/config` host of the computer it is from leaves a definition here as
+    /// it is, tags aside.
+    pub fn merge(&mut self, hosts: Vec<HostDef>) {
+        for h in hosts {
+            match self.hosts.iter_mut().find(|x| x.alias == h.alias) {
+                Some(x) if x.is_definition() && !h.is_definition() => (x.env, x.name, x.group) = (h.env, h.name, h.group),
+                Some(x) => *x = h,
+                None => self.hosts.push(h),
+            }
         }
     }
 
@@ -309,5 +323,21 @@ mod tests {
         s.upsert(None, HostDef { hostname: Some("1.1.1.1".into()), ..def("old") });
         s.upsert(Some("old"), HostDef { hostname: Some("1.1.1.1".into()), ..def("new") });
         assert_eq!(s.hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(), ["new"]);
+    }
+
+    #[test]
+    fn merge_replaces_same_and_keeps_the_rest() {
+        let at = |alias: &str, addr: &str| HostDef { hostname: Some(addr.into()), ..def(alias) };
+        let mut s = HostStore { hosts: vec![at("a", "1"), at("b", "2")] };
+        s.merge(vec![at("b", "9"), at("c", "3")]);
+        assert_eq!(s.hosts, [at("a", "1"), at("b", "9"), at("c", "3")]);
+    }
+
+    #[test]
+    fn a_tag_does_not_erase_a_definition() {
+        let mut s = HostStore { hosts: vec![HostDef { hostname: Some("10.0.0.1".into()), user: Some("deploy".into()), ..def("web") }] };
+        // On the other computer `web` is in ~/.ssh/config, and only tagged here.
+        s.merge(vec![HostDef { env: Env::Prod, group: Some("서비스".into()), ..def("web") }]);
+        assert_eq!(s.hosts, [HostDef { env: Env::Prod, group: Some("서비스".into()), hostname: Some("10.0.0.1".into()), user: Some("deploy".into()), ..def("web") }]);
     }
 }
