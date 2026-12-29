@@ -18,6 +18,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     vec![
         // PEM private key blocks; one cut short (a line limit) is masked to the end.
         r(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)", 0),
+        // The beginning may have scrolled beyond the attachment boundary.
+        r(r"(?s)\A.*?-----END [A-Z ]*PRIVATE KEY-----", 0),
+        // Also cover interior PEM rows when both delimiters are outside the selection.
+        r(r"(?m)^[A-Za-z0-9+/]{64,}={0,2}\r?$", 0),
         // NAME=value / NAME: value / "name": "value" for secret-looking names; a quoted value
         // is taken whole, spaces and all.
         r(
@@ -68,6 +72,13 @@ pub fn mask(text: &str) -> (String, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masks_partial_key_output() {
+        let tail = format!("fragment\n-----END {}-----\nok", "PRIVATE KEY");
+        assert_eq!(mask(&tail).0, format!("{MASK}\nok"));
+        assert_eq!(mask(&"A".repeat(64)).0, MASK);
+    }
 
     #[test]
     fn masks_common_secrets() {
