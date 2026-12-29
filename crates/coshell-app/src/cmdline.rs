@@ -437,7 +437,7 @@ static SED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
 });
 /// `awk` that runs, writes or loads something.
 static AWK_ACTS: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"system|getline|close|@|print[^;}\n]*>|(?:^|[^|])\|(?:[^|]|$)").expect("awk regex"));
+    std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)system|getline|close|@|print.*>|(?:^|[^|])\|(?:[^|]|$)").expect("awk regex"));
 
 fn containers(name: &str, args: &[&str]) -> bool {
     let compose = |args: &[&str]| matches!(verb(args, &["-f", "--file", "-p", "--project-name", "--profile"]).0, "ps" | "logs" | "images" | "ls" | "top" | "version" | "port");
@@ -693,6 +693,9 @@ mod tests {
             "awk 'BEGIN{system(\"id\")}'",
             "awk '{print > \"/etc/motd\"}' x",
             "awk '{print | \"sh\"}' x",
+            "awk '{print \"a;b\" > \"/etc/motd\"}' x",
+            "awk '{print 1 \\\n> \"/etc/motd\"}' x",
+            "test -v 'a[$(id)]' && frobnicate",
             "sed -n 's/a/id/e' x",
             "sed '1w /etc/motd' x",
             "sort -o /etc/hosts x",

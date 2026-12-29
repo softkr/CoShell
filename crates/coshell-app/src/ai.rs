@@ -247,7 +247,7 @@ impl Ai {
         self.settings.as_ref().is_some_and(|s| s.draft != self.store || !s.key_input.is_empty() || s.adv.error.is_some())
     }
 
-    /// Save the profiles unless the file has them already.
+    /// Save the profiles, as they are, unless the file has them already.
     pub fn save_if_behind(&self) -> Result<(), String> {
         let saved = self.path.as_deref().is_some_and(|p| !crate::sync::is_lost(p) && ProfileStore::load(p).as_ref() == Ok(&self.store));
         if saved { Ok(()) } else { self.save_store() }
@@ -269,7 +269,7 @@ impl Ai {
 
     fn save_store(&self) -> Result<(), String> {
         match &self.path {
-            Some(p) => self.store.save(p),
+            Some(p) => self.store.write(p),
             None => Err(tr("HOME을 알 수 없어 설정을 저장할 수 없습니다").into()),
         }
     }
@@ -409,7 +409,10 @@ impl Ai {
             let _ = self.secrets.delete(id);
         }
         self.store = s.draft;
-        self.save_store()
+        match &self.path {
+            Some(p) => self.store.save(p),
+            None => self.save_store(),
+        }
     }
 
     pub fn save_key(&mut self) {

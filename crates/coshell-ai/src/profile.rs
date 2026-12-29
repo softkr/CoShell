@@ -125,12 +125,14 @@ impl Advanced {
             if matches!(name.as_str(), "host" | "cookie" | "setcookie" | "auth" | "xauth")
                 || ["authorization", "apikey", "token", "secret", "password", "credential", "subscriptionkey", "accesskey"]
                     .iter().any(|part| name.contains(part))
+                // `X-Auth-Key`, `X-Functions-Key` …; an idempotency key is no secret.
+                || (name.ends_with("key") && name != "idempotencykey")
                 || h.name.eq_ignore_ascii_case(self.auth_header.trim())
             {
                 return Err(if en {
-                    "Remove sensitive or reserved headers. Use the keychain and authentication settings for credentials.".into()
+                    format!("Remove the header {}: it is sensitive or reserved. Use the keychain and authentication settings for credentials.", h.name)
                 } else {
-                    "민감한 헤더 또는 예약 헤더를 삭제하세요. 인증 정보는 키체인과 인증 설정을 사용하세요.".into()
+                    format!("민감한 헤더 또는 예약 헤더 {}을(를) 삭제하세요. 인증 정보는 키체인과 인증 설정을 사용하세요.", h.name)
                 });
             }
             if !token_ok(&h.name) || h.value.contains(['\r', '\n']) {
@@ -157,6 +159,13 @@ impl Advanced {
 }
 
 impl Profile {
+    /// Where its requests, and the key with them, go: `https://api.anthropic.com`. `None` if the
+    /// address cannot be used.
+    pub fn origin(&self) -> Option<String> {
+        let url = reqwest::Url::parse(self.base_url.trim()).ok()?;
+        url.origin().is_tuple().then(|| url.origin().ascii_serialization())
+    }
+
     /// Local endpoints (Ollama …) usually need no key.
     pub fn is_local(&self) -> bool {
         let b = self.base_url.to_ascii_lowercase();
@@ -212,10 +221,18 @@ impl ProfileStore {
         }
     }
 
+    /// Save what the user has just edited, unless a profile of it cannot be used.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         for profile in &self.profiles {
             profile.advanced.check()?;
         }
+        self.write(path)
+    }
+
+    /// Save as it is. A profile from an older version, or from another computer, may have what
+    /// [`Advanced::check`] now refuses: it says so when it is used, and must not keep the
+    /// others from being saved meanwhile.
+    pub fn write(&self, path: &Path) -> Result<(), String> {
         let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -368,9 +385,26 @@ mod tests {
         let path = dir.path().join("ai.toml");
         for name in ["Authorization", "X-API-Key", "Cookie", "X-Auth-Token"] {
             store.profiles[0].advanced.headers = vec![Header { name: name.into(), value: "fixture".into() }];
-            assert!(store.save(&path).is_err());
+            assert!(store.save(&path).is_err_and(|e| e.contains(name)), "says which");
             assert!(!path.exists());
         }
+        for (name, ok) in [("X-Auth-Key", false), ("X-Functions-Key", false), ("Idempotency-Key", true), ("HTTP-Referer", true)] {
+            let a = Advanced { headers: vec![Header { name: name.into(), value: "fixture".into() }], ..Advanced::default() };
+            assert_eq!(a.check().is_ok(), ok, "{name}");
+        }
+        // One that is there already does not hold back the rest.
+        store.write(&path).unwrap();
+        assert_eq!(ProfileStore::load(&path).unwrap(), store);
+    }
+
+    #[test]
+    fn a_profile_sends_to_one_origin() {
+        let at = |base: &str| Profile { base_url: base.into(), ..ProfileStore::default().profiles[0].clone() }.origin();
+        assert_eq!(at("https://api.anthropic.com").as_deref(), Some("https://api.anthropic.com"));
+        assert_eq!(at(" https://API.anthropic.com:443/v1 "), at("https://api.anthropic.com"));
+        assert_ne!(at("https://api.anthropic.com.evil.example"), at("https://api.anthropic.com"));
+        assert_ne!(at("http://api.anthropic.com"), at("https://api.anthropic.com"));
+        assert_eq!(at("not a url"), None);
     }
 
     #[test]

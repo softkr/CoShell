@@ -17,11 +17,12 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     let r = |p: &str, group| Rule { re: Regex::new(p).expect("valid redaction regex"), group };
     vec![
         // PEM private key blocks; one cut short (a line limit) is masked to the end.
-        r(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)", 0),
+        r(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\z)", 0),
         // The beginning may have scrolled beyond the attachment boundary.
-        r(r"(?s)\A.*?-----END [A-Z ]*PRIVATE KEY-----", 0),
-        // Also cover interior PEM rows when both delimiters are outside the selection.
-        r(r"(?m)^[A-Za-z0-9+/]{64,}={0,2}\r?$", 0),
+        r(r"(?s)\A.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----", 0),
+        // Also cover interior PEM rows when both delimiters are outside the selection, indented
+        // as in YAML too.
+        r(r"(?m)^[ \t]*([A-Za-z0-9+/]{64,}={0,2})[ \t]*\r?$", 1),
         // NAME=value / NAME: value / "name": "value" for secret-looking names; a quoted value
         // is taken whole, spaces and all.
         r(
@@ -78,6 +79,9 @@ mod tests {
         let tail = format!("fragment\n-----END {}-----\nok", "PRIVATE KEY");
         assert_eq!(mask(&tail).0, format!("{MASK}\nok"));
         assert_eq!(mask(&"A".repeat(64)).0, MASK);
+        assert_eq!(mask(&format!("  key: |\n    {}\n", "A".repeat(64))).0, format!("  key: |\n    {MASK}\n"));
+        let pgp = format!("-----BEGIN PGP {0} BLOCK-----\n\nlQOY\n=x1\n-----END PGP {0} BLOCK-----\nok", "PRIVATE KEY");
+        assert_eq!(mask(&pgp).0, format!("{MASK}\nok"));
     }
 
     #[test]

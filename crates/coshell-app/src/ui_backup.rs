@@ -1,6 +1,6 @@
 //! Settings › Sync and backup: keep computers in step, make an encrypted backup, or restore one.
 
-use iced::widget::{Space, column, row, text};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Length};
 
 use crate::app::{BackupPage, CoShell, Message, SyncPage};
@@ -11,6 +11,8 @@ use crate::ui::{Btn, El, btn, muted};
 
 const LABEL_W: f32 = 120.0;
 const FIELD_W: f32 = 320.0;
+/// The list of servers scrolls beyond this.
+const LIST_H: f32 = 132.0;
 /// Servers named before the rest are only counted.
 const NAMES: usize = 6;
 
@@ -132,10 +134,26 @@ fn backup(app: &CoShell) -> El<'_> {
             rows.push(under(LABEL_W, actions(tr("백업 열기"), Message::BackupOpen, *busy, tr("여는 중…"))));
             group(tr("백업 복구"), rows)
         }
-        BackupPage::Confirm { summary, busy, error, .. } => {
+        BackupPage::Confirm { summary, tunnels, busy, error, .. } => {
             let mut what = column![text(summary.counts()).size(theme::FS_M).color(theme::text())].spacing(8).width(Length::Fill);
             if !summary.replaced.is_empty() {
                 what = what.push(warning(tf("이 컴퓨터의 서버 {0}개가 백업 내용으로 바뀝니다: {1}", &[&summary.replaced.len(), &names(&summary.replaced)])));
+            }
+            if !summary.connections.is_empty() {
+                // Whole, however long: what is not shown here is not looked at anywhere.
+                let list = column(summary.connections.iter().map(|c| text(c.clone()).size(theme::FS_S).color(theme::text_2()).into())).spacing(3).width(Length::Fill);
+                what = what.push(muted(tr("추가되거나 바뀌는 서버가 접속하는 곳:"))).push(container(iced::widget::scrollable(list)).max_height(LIST_H));
+            }
+            if !summary.tunnels.is_empty() {
+                what = what.push(warning(tr("접속하면 서버나 다른 컴퓨터가 이 컴퓨터를 거쳐 들어올 수 있는 터널이 있습니다. 직접 만든 것이 아니면 복구하지 마세요.").into()));
+                for t in &summary.tunnels {
+                    what = what.push(text(t.clone()).size(theme::FS_S).color(theme::text()));
+                }
+                let pick = iced::widget::checkbox(*tunnels).label(tr("이 터널도 복구")).size(theme::FS_L).text_size(theme::FS_S).style(crate::ui::check_style);
+                what = what.push(if *busy { pick } else { pick.on_toggle(Message::BackupTunnels) });
+            }
+            if !summary.moved_profiles.is_empty() {
+                what = what.push(warning(tf("AI 프로필의 서버 주소가 바뀝니다: {0}. 여기에 저장된 그 프로필의 API 키는 새 주소로 보내지 않도록 지웁니다.", &[&summary.moved_profiles.join(", ")])));
             }
             if !summary.replaced_keys.is_empty() {
                 what = what.push(warning(tf("이 컴퓨터의 SSH 키 {0}개가 백업 내용으로 바뀝니다: {1}", &[&summary.replaced_keys.len(), &names(&summary.replaced_keys)])));

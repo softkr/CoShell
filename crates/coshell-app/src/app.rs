@@ -87,6 +87,8 @@ mod tunnels;
 
 pub use assistant::ScreenRun;
 pub use backup::{BackupPage, Summary};
+#[cfg(test)]
+pub(crate) use backup::without_open_tunnels;
 pub use sync::{Sync, SyncPage};
 #[cfg(test)]
 pub(crate) use assistant::watch_screen;
@@ -726,6 +728,8 @@ pub enum Message {
     BackupPicked(u64, Option<PathBuf>),
     BackupOpen,
     BackupOpened(u64, Result<Arc<crate::backup::Payload>, String>),
+    /// Restore the tunnels that let others in too.
+    BackupTunnels(bool),
     BackupApply,
     /// Secrets are restored: the backup with this computer's key paths, and what failed.
     BackupApplied(u64, Result<(Arc<crate::backup::Payload>, Vec<String>), String>),
@@ -1078,6 +1082,11 @@ impl CoShell {
         let text = format!("{}\n{}", self.host_store.to_ssh_config(), self.user_config);
         self.config = SshConfig::parse(&text, &self.home);
         self.hosts = self.config.entries();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reload_config_for_tests(&mut self) {
+        self.rebuild_config();
     }
 
     pub(crate) fn user_config_entry(&self, alias: &str) -> Option<HostEntry> {
@@ -2523,6 +2532,7 @@ impl CoShell {
             | Message::BackupPicked(..)
             | Message::BackupOpen
             | Message::BackupOpened(..)
+            | Message::BackupTunnels(_)
             | Message::BackupApply
             | Message::BackupApplied(..)
             | Message::BackupCancel) => self.update_backup(m),

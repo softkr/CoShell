@@ -282,6 +282,12 @@ pub fn restore(source: &Source, from: &Payload, password: &str, config_dir: &Pat
             }
         }
     }
+    // And under the profiles it brings: see below.
+    for p in &from.ai.profiles {
+        if !source.api_ids.contains(&p.id) {
+            source.api_ids.push(p.id.clone());
+        }
+    }
     let keys_dir = config_dir.join("keys");
     let (here, mut keep) = collect(&source, passwords, api)?;
     // A file in the way that is no key we know: it is not in the safety backup either.
@@ -290,8 +296,28 @@ pub fn restore(source: &Source, from: &Payload, password: &str, config_dir: &Pat
     let here = seal(&here, password)?;
     save_safety(&config_dir.join("backups"), &here, now).map_err(|e| tf("지금 상태를 백업하지 못해 복구를 멈췄습니다: {0}", &[&e]))?;
     let mut payload = from.clone();
-    let failed = restore_secrets(&mut payload, &keep, &keys_dir, &source.home, passwords, api);
+    let mut failed = drop_moved_keys(&source.ai, &mut payload, &keep, api);
+    failed.extend(restore_secrets(&mut payload, &keep, &keys_dir, &source.home, passwords, api));
     Ok((Arc::new(payload), failed))
+}
+
+/// The profiles of `p` that send somewhere else than the one with the same id in `here`.
+pub fn moved_profiles<'a>(here: &'a ProfileStore, p: &'a Payload) -> impl Iterator<Item = &'a coshell_ai::Profile> {
+    p.ai.profiles.iter().filter(|p| {
+        let now = here.profiles.iter().find(|x| x.id == p.id).and_then(|x| x.origin());
+        now.is_none() || now != p.origin()
+    })
+}
+
+/// A key was given for the address its profile has here, and is filed under the profile's id
+/// alone: under a profile that now sends elsewhere it would go there. It is in the safety
+/// backup; the backup may bring one for the new address. A profile whose key would not go
+/// stays as it is.
+fn drop_moved_keys(here: &ProfileStore, payload: &mut Payload, keep: &[String], api: &dyn SecretStore) -> Vec<String> {
+    let stuck: Vec<_> = moved_profiles(here, payload).filter(|p| keep.contains(&p.id) || api.delete(&p.id).is_err()).map(|p| (p.id.clone(), p.name.clone())).collect();
+    payload.ai.profiles.retain(|p| !stuck.iter().any(|(id, _)| *id == p.id));
+    payload.api_keys.retain(|k| !stuck.iter().any(|(id, _)| *id == k.id));
+    stuck.iter().map(|(_, name)| tf("AI 프로필 {0}: 저장된 API 키를 지우지 못해 주소를 바꾸지 않았습니다", &[name])).collect()
 }
 
 /// Keep `file`, a backup of the state a restore is about to change; `now` in Unix seconds.
