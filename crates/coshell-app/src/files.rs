@@ -55,7 +55,7 @@ enum After {
     /// A file fetched for editing: open it and watch it for changes.
     Edit { remote: String, copy: EditCopy },
     /// An edited copy sent back over `remote`, in this folder.
-    Sent { dir: String, remote: String },
+    Sent { dir: String, remote: String, what: Option<SystemTime> },
 }
 
 /// The local copy of a remote file being edited, in a folder of its own that only this user can
@@ -98,8 +98,11 @@ impl EditCopy {
     }
 
     /// The upload is over: what was sent is there, or is offered again.
-    fn sent(&mut self, ok: bool) {
-        let what = self.sending.take();
+    /// `what` is the time of the save it was of: a later one may be on its way already.
+    fn sent(&mut self, what: Option<SystemTime>, ok: bool) {
+        if self.sending == what {
+            self.sending = None;
+        }
         if ok && what.is_some() {
             self.seen = what;
         }
@@ -644,11 +647,11 @@ impl CoShell {
                     Err(e) => TransferState::Failed(e),
                 };
                 let done = t.state == TransferState::Done;
-                if let After::Sent { dir, remote } = &t.after {
-                    let (dir, remote) = (dir.clone(), remote.clone());
+                if let After::Sent { dir, remote, what } = &t.after {
+                    let (dir, remote, what) = (dir.clone(), remote.clone(), *what);
                     t.after = After::Refresh(dir);
                     if let Some(e) = f.edits.iter_mut().find(|e| e.remote == remote) {
-                        e.copy.sent(done);
+                        e.copy.sent(what, done);
                     }
                 }
                 let Some(t) = f.transfers.iter_mut().find(|t| t.id == tid) else { return Task::none() };
@@ -807,11 +810,12 @@ impl CoShell {
             }
             FilesMsg::EditUpload(i) => {
                 let Some(e) = f.edits.get_mut(i) else { return Task::none() };
-                e.copy.sending = modified(&e.copy.file);
+                let what = modified(&e.copy.file);
+                e.copy.sending = what;
                 e.changed = false;
                 let (name, local, remote) = (e.name().to_string(), e.copy.file.clone(), e.remote.clone());
                 let dir = parent(&remote);
-                return self.start_transfer(id, name, true, local, remote.clone(), After::Sent { dir, remote });
+                return self.start_transfer(id, name, true, local, remote.clone(), After::Sent { dir, remote, what });
             }
             FilesMsg::EditClose(i) => {
                 if i < f.edits.len() {
@@ -861,7 +865,14 @@ mod tests {
         // On its way is not there yet; a failed upload is offered again.
         edited.sending = modified(&edited.file);
         assert!(!edited.is_to_send() && edited.is_changed());
-        edited.sent(false);
+        edited.sent(edited.sending, false);
+        assert!(edited.is_to_send());
+        // Saved and sent again before the first was through, and the second failed.
+        let first = edited.seen.map(|t| t + std::time::Duration::from_secs(1));
+        edited.sending = modified(&edited.file);
+        edited.sent(first, true);
+        assert!(!edited.is_to_send() && edited.is_changed(), "the second is still on its way");
+        edited.sent(modified(&edited.file), false);
         assert!(edited.is_to_send());
         drop(edited);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "a", "the only copy of a change stays");
@@ -870,7 +881,7 @@ mod tests {
         let mut uploaded = copy(Some("a"));
         uploaded.seen = uploaded.seen.map(|t| t - std::time::Duration::from_secs(5));
         uploaded.sending = modified(&uploaded.file);
-        uploaded.sent(true);
+        uploaded.sent(uploaded.sending, true);
         assert!(!uploaded.is_changed());
     }
 

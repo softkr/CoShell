@@ -61,31 +61,36 @@ fn config_after(p: &Payload, app: &CoShell) -> (HostStore, SshConfig) {
     (after, config)
 }
 
-/// Tunnels of `p` that are not here yet for the same server and let someone in: from the
-/// server to this side (`R`), or from the network to a port here.
+/// Tunnels that let someone in, from the server to this side (`R`) or from the network to a
+/// port here, and that no server here has to the same place yet: those `p` brings, and those
+/// that are here but would lead to another server with it.
 fn open_tunnels(p: &Payload, app: &CoShell) -> Vec<(String, ForwardSpec)> {
     let (_, after) = config_after(p, app);
     let mut out = Vec::new();
-    for h in &p.hosts {
-        let (now, then) = (app.config.entry(&h.alias), after.entry(&h.alias));
+    let here = app.hosts.iter().map(|h| &h.alias).filter(|a| !p.hosts.iter().any(|h| h.alias == **a));
+    for alias in p.hosts.iter().map(|h| &h.alias).chain(here) {
+        let (now, then) = (app.config.entry(alias), after.entry(alias));
         let same_server = (&now.hostname, now.port, &now.user, &now.proxy_jump) == (&then.hostname, then.port, &then.user, &then.proxy_jump);
-        for f in h.forwards.iter().filter_map(|f| crate::hosts::parse_forward(f).ok()) {
+        for f in then.forwards {
             if (matches!(f, ForwardSpec::Remote { .. }) || f.is_exposed()) && !(same_server && now.forwards.contains(&f)) {
-                out.push((h.alias.clone(), f));
+                out.push((alias.clone(), f));
             }
         }
     }
     out
 }
 
-/// `p` without its [`open_tunnels`].
+/// `p` without its [`open_tunnels`]. A server whose own tunnel here would follow it to another
+/// address is left out: it stays as it is.
 pub(crate) fn without_open_tunnels(p: &Payload, app: &CoShell) -> Payload {
     let open = open_tunnels(p, app);
     let mut p = p.clone();
     for h in &mut p.hosts {
         let alias = &h.alias;
-        h.forwards.retain(|f| crate::hosts::parse_forward(f).map_or(true, |f| !open.iter().any(|(a, o)| a == alias && *o == f)));
+        h.forwards.retain(|f| crate::hosts::parse_forward(f).map_or(true, |f| !open.iter().any(|(a, o)| a.eq_ignore_ascii_case(alias) && *o == f)));
     }
+    let left = open_tunnels(&p, app);
+    p.hosts.retain(|h| !left.iter().any(|(a, _)| a.eq_ignore_ascii_case(&h.alias)));
     p
 }
 
@@ -151,7 +156,7 @@ impl Summary {
                 .map(|m| format!("{} → {}", m.name, m.base_url))
                 .collect(),
             replaced_keys: p.keys.iter().filter(changes).map(|k| k.name.clone()).collect(),
-            unlisted: p.hosts.iter().filter(|h| !listed.iter().any(|a| *a == h.alias)).map(|h| h.display().to_string()).collect(),
+            unlisted: p.hosts.iter().filter(|h| !listed.contains(&h.alias)).map(|h| h.display().to_string()).collect(),
             ..Self::count(p)
         }
     }
