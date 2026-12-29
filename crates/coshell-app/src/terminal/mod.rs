@@ -406,7 +406,8 @@ impl<T> ScreenLines for coshell_term::alacritty_terminal::Term<T> {
 
 const PASTE_END: &str = "\x1b[201~";
 
-/// Bytes for pasted text; `bracketed` when the program asked for bracketed paste.
+/// Bytes for pasted text; `bracketed` when the program asked for bracketed paste. Only text is
+/// pasted: a Ctrl+C among it would end the paste and leave the rest to run as if typed.
 pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     // Never let pasted content close the bracket early: one pass leaves a marker that was
     // wrapped round another, so go on until none is left.
@@ -414,6 +415,7 @@ pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     while body.contains(PASTE_END) {
         body = body.replace(PASTE_END, "");
     }
+    body.retain(|c| !c.is_control() || matches!(c, '\r' | '\t'));
     if bracketed { format!("\x1b[200~{body}\x1b[201~") } else { body }.into_bytes()
 }
 

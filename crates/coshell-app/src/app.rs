@@ -227,6 +227,8 @@ pub struct Tab {
     pub tunnels: Vec<TunnelEntry>,
     /// Host alias this tab was opened from (saved tunnels go there).
     pub alias: Option<String>,
+    /// A `#` was typed or pasted on the line being written, so the line can be a question.
+    hash_typed: bool,
     /// Started after every successful connect (from ~/.ssh/config).
     auto_forwards: Vec<ForwardSpec>,
     /// What to reconnect to (SSH only).
@@ -1177,6 +1179,7 @@ impl CoShell {
             conn: None,
             tunnels: Vec::new(),
             alias: None,
+            hash_typed: false,
             auto_forwards: Vec::new(),
             save_passwords: Vec::new(),
             metas: Vec::new(),
@@ -1521,6 +1524,12 @@ impl CoShell {
     /// on a command records when it started, and Tab / → take the inline suggestion.
     fn terminal_input(&mut self, id: TabId, bytes: Vec<u8>) -> Task<Message> {
         self.typed_at = std::time::Instant::now();
+        let hash_typed = self.tab_mut(id).is_some_and(|t| {
+            let typed = t.hash_typed;
+            // Enter, Ctrl+C and Ctrl+U are done with the line.
+            t.hash_typed = (typed && !matches!(bytes.as_slice(), b"\r" | b"\x03" | b"\x15")) || bytes.contains(&b'#');
+            typed
+        });
         let special = matches!(bytes.as_slice(), b"\r" | b"\t" | b"\x1b[C" | b"\x1bOC" | b"#");
         let screen = if special { self.tabs.iter().find(|t| t.id == id).and_then(|t| self.screen_of(t)) } else { None };
         // `#` while a program runs (no prompt to type it on) opens the app's input for an AI question.
@@ -1531,14 +1540,19 @@ impl CoShell {
         }
         let typed = screen.and_then(|s| s.current).map(|(_, typed)| typed);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { return Task::none() };
-        let Tab { phase: Phase::Live(s), exited: false, metas, next_seq, .. } = tab else { return Task::none() };
+        let Tab { phase: Phase::Live(s), exited: false, metas, next_seq, sig, .. } = tab else { return Task::none() };
         let Some(typed) = typed else {
             s.write(&bytes);
             return Task::none();
         };
         match bytes.as_slice() {
             b"\r" => {
-                if let Some(q) = typed.trim_start().strip_prefix('#') {
+                // The line is read off the screen, where a program can print a prompt and a
+                // question of its own with the real prompt after them: that is not the user asking.
+                let printed = sig.as_ref().is_some_and(|s| match s {
+                    crate::blocks::Sig::UserHost(at) | crate::blocks::Sig::Raw(at) => typed.contains(at.trim()),
+                });
+                if let Some(q) = typed.trim_start().strip_prefix('#').filter(|_| hash_typed && !printed) {
                     // Clear the line in the shell (end, then kill to start) and ask the AI.
                     s.write(b"\x05\x15");
                     let q = q.trim().to_string();
@@ -1547,7 +1561,7 @@ impl CoShell {
                     }
                     return self.ask_from_terminal(id, q);
                 }
-                if !typed.trim().is_empty() {
+                if !typed.trim().is_empty() && !typed.trim_start().starts_with('#') {
                     metas.push(crate::blocks::Meta { seq: *next_seq, ..crate::blocks::Meta::new(&typed, crate::blocks::Source::User) });
                     *next_seq += 1;
                 }
@@ -1657,6 +1671,7 @@ impl CoShell {
             conn: None,
             tunnels: Vec::new(),
             alias: None,
+            hash_typed: false,
             auto_forwards: Vec::new(),
             save_passwords: Vec::new(),
             metas: Vec::new(),
@@ -1703,6 +1718,7 @@ impl CoShell {
             conn: None,
             tunnels: Vec::new(),
             alias: None,
+            hash_typed: false,
             auto_forwards: forwards,
             save_passwords: Vec::new(),
             metas: Vec::new(),
@@ -1735,9 +1751,11 @@ impl CoShell {
         tab.prompt = None;
         tab.conn = None;
         tab.watch = None;
+        let kept = tab.files.unsent();
         tab.files.reset();
         tab.tunnels.clear();
         tab.save_passwords.clear();
+        self.say_kept(&kept);
         let (events, driver) = conn::connect(chain, opts, self.passwords.clone());
         Task::batch([Task::run(events, move |e| Message::Conn(id, e)), Task::future(driver).discard()])
     }
@@ -1901,7 +1919,9 @@ impl CoShell {
                             tab.tunnels.clear();
                             tab.conn = None;
                             tab.watch = None;
+                            let kept = tab.files.unsent();
                             tab.files.reset();
+                            self.say_kept(&kept);
                         }
                     }
                 }
@@ -1984,6 +2004,9 @@ impl CoShell {
                 {
                     let bracketed = s.term().lock().mode().contains(coshell_term::alacritty_terminal::term::TermMode::BRACKETED_PASTE);
                     s.write(&crate::terminal::paste_bytes(&text, bracketed));
+                    if text.contains('#') && let Some(t) = self.active.and_then(|id| self.tab_mut(id)) {
+                        t.hash_typed = true;
+                    }
                 }
                 Task::none()
             }
@@ -2915,7 +2938,9 @@ impl CoShell {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
         // Dropping the tab drops pending replies (→ reject) and the session (→ disconnect).
         self.tabs[i].chat.stop();
+        let kept = self.tabs[i].files.unsent();
         self.tabs.remove(i);
+        self.say_kept(&kept);
         if self.active == Some(id) {
             self.active = self.tabs.get(i.min(self.tabs.len().saturating_sub(1))).map(|t| t.id);
             self.search = None;
