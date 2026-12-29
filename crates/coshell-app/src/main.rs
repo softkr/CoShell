@@ -10,6 +10,7 @@ mod backup;
 mod blocks;
 mod stream;
 mod branch;
+mod cmdline;
 mod metrics;
 mod conn;
 mod files;

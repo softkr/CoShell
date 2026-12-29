@@ -49,7 +49,7 @@ pub fn target_label(tab: &Tab) -> String {
         if r.is_empty() { format!("SSH {target}") } else { format!("SSH {target} (via {})", r.join(" -> ")) }
     };
     // Usually `user@host: ~/dir`, i.e. where commands will run.
-    let title: String = tab.title.chars().filter(|c| !c.is_control() && *c != '"').take(TITLE_MAX).collect();
+    let title: String = coshell_ai::redact::mask(&tab.title).0.chars().filter(|c| !c.is_control() && *c != '"').take(TITLE_MAX).collect();
     if !title.trim().is_empty() {
         label.push_str(&format!(", terminal title \"{}\"", title.trim()));
     }
@@ -160,7 +160,7 @@ pub(crate) fn mode_pick<'a>(app: &CoShell, tab: &Tab, bare: bool) -> El<'a> {
 fn mode_hint(mode: Agent) -> &'static str {
     match mode {
         Agent::Manual => tr("제안만 하고 실행은 내가 합니다"),
-        Agent::Auto => tr("변경은 바로 실행, 삭제·운영 서버는 확인"),
+        Agent::Auto => tr("변경은 바로 실행, 삭제·전송·운영 서버는 확인"),
         Agent::Full => tr("변경·삭제까지 모두 자동 실행"),
     }
 }

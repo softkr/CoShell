@@ -3485,7 +3485,7 @@ fn the_mode_menu_spells_out_each_mode_and_closes_on_pick() {
     {
         let mut ui = simulator(ui::view(&app));
         // Every choice and what it means: the menu does not leave the modes to memory.
-        for t in ["수동", "자동", "완전 허용", "제안만 하고 실행은 내가 합니다", "변경은 바로 실행, 삭제·운영 서버는 확인", "변경·삭제까지 모두 자동 실행"] {
+        for t in ["수동", "자동", "완전 허용", "제안만 하고 실행은 내가 합니다", "변경은 바로 실행, 삭제·전송·운영 서버는 확인", "변경·삭제까지 모두 자동 실행"] {
             ui.find(t).unwrap_or_else(|_| panic!("{t} missing"));
         }
     }
