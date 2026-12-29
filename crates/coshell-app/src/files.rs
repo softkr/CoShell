@@ -47,13 +47,71 @@ pub enum TransferState {
 }
 
 /// What happens once a transfer has finished.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 enum After {
     Nothing,
     /// An upload into this folder: list it again if it is still shown.
     Refresh(String),
     /// A file fetched for editing: open it and watch it for changes.
-    Edit { remote: String, local: PathBuf },
+    Edit { remote: String, copy: EditCopy },
+    /// An edited copy sent back over `remote`, in this folder.
+    Sent { dir: String, remote: String },
+}
+
+/// The local copy of a remote file being edited, in a folder of its own that only this user can
+/// open: the file may well be one that others are kept out of on the server. Gone with it,
+/// unless there are changes in it that the server does not have.
+#[derive(Debug)]
+pub struct EditCopy {
+    dir: tempfile::TempDir,
+    pub file: PathBuf,
+    /// The copy's modification time when it was last in step with the server.
+    seen: Option<SystemTime>,
+    /// The same of what is on its way there.
+    sending: Option<SystemTime>,
+}
+
+impl EditCopy {
+    fn new(name: &str) -> std::io::Result<Self> {
+        let mut dir = tempfile::Builder::new();
+        dir.prefix("coshell-edit-");
+        #[cfg(unix)]
+        dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let dir = dir.tempdir()?;
+        Ok(Self { file: dir.path().join(safe_name(name)), dir, seen: None, sending: None })
+    }
+
+    /// What is in it now is what the server has, or need not have.
+    fn in_step(&mut self) {
+        self.seen = modified(&self.file);
+    }
+
+    /// The server does not have what is in it.
+    fn is_changed(&self) -> bool {
+        let now = modified(&self.file);
+        now.is_some() && now != self.seen
+    }
+
+    /// Nor is it on its way there.
+    fn is_to_send(&self) -> bool {
+        self.is_changed() && modified(&self.file) != self.sending
+    }
+
+    /// The upload is over: what was sent is there, or is offered again.
+    fn sent(&mut self, ok: bool) {
+        let what = self.sending.take();
+        if ok && what.is_some() {
+            self.seen = what;
+        }
+    }
+}
+
+impl Drop for EditCopy {
+    fn drop(&mut self) {
+        // `seen` is empty while it is still being fetched: half a file is nobody's change.
+        let keep = self.seen.is_some() && self.is_changed();
+        self.dir.disable_cleanup(keep);
+    }
 }
 
 pub struct Transfer {
@@ -78,9 +136,7 @@ impl Transfer {
 /// A remote file opened in a local editor.
 pub struct RemoteEdit {
     pub remote: String,
-    pub local: PathBuf,
-    /// The local copy's modification time when it was last in step with the server.
-    seen: Option<SystemTime>,
+    pub copy: EditCopy,
     /// Saved locally since then: offered for upload.
     pub changed: bool,
 }
@@ -177,6 +233,11 @@ impl Files {
             t.progress.cancel();
         }
         *self = Self { follow: self.follow, ..Self::default() };
+    }
+
+    /// Local copies with changes the server does not have: they stay when the session goes.
+    pub fn unsent(&self) -> Vec<PathBuf> {
+        self.edits.iter().filter(|e| e.copy.is_changed()).map(|e| e.copy.file.clone()).collect()
     }
 
     pub fn running(&self) -> usize {
@@ -319,18 +380,41 @@ fn shell_dir(name: &str, out: &str) -> Option<String> {
 
 /// Open a file for editing. Never "run" it: a downloaded script must not start
 /// just because its type has a launcher.
+#[cfg(target_os = "macos")]
 fn open_in_editor(path: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        c.arg("-t");
-        c
-    };
-    #[cfg(target_os = "windows")]
-    let mut cmd = std::process::Command::new("notepad");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(path).spawn().map(|_| ())
+    std::process::Command::new("open").arg("-t").arg(path).spawn().map(|_| ())
+}
+
+#[cfg(target_os = "windows")]
+fn open_in_editor(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new("notepad").arg(path).spawn().map(|_| ())
+}
+
+/// As above. Not `xdg-open`: it goes by what is in the file, which is the server's to choose,
+/// and some types have a program that runs them. The desktop's text editor, else one that is here.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_in_editor(path: &Path) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let asked = Command::new("xdg-mime").args(["query", "default", "text/plain"]).stderr(Stdio::null()).output();
+    if let Some(app) = asked.ok().and_then(|o| desktop_id(&String::from_utf8_lossy(&o.stdout)))
+        && Command::new("gtk-launch").arg(&app).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    for editor in ["gnome-text-editor", "gedit", "kate", "kwrite", "xed", "mousepad", "pluma", "featherpad", "code"] {
+        match Command::new(editor).arg(path).spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            r => return r.map(|_| ()),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::NotFound, tr("텍스트 편집기를 찾지 못했습니다")))
+}
+
+/// The application `xdg-mime query default` named: one desktop file's name.
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+fn desktop_id(out: &str) -> Option<String> {
+    let id = out.trim();
+    (id.ends_with(".desktop") && !id.starts_with('-') && !id.contains(['/', '\n'])).then(|| id.to_string())
 }
 
 /// Put the cursor in the panel's question, with what is there selected.
@@ -401,6 +485,14 @@ impl CoShell {
             },
             move |r| Message::Files(id, FilesMsg::TransferDone(tid, r)),
         )
+    }
+
+    /// Say where the copies are that a session left behind ([`Files::unsent`]).
+    pub(crate) fn say_kept(&mut self, copies: &[PathBuf]) {
+        if !copies.is_empty() {
+            let at: Vec<_> = copies.iter().map(|p| p.display().to_string()).collect();
+            self.notice = Some(tf("서버에 올리지 않은 편집 파일을 남겨 두었습니다: {0}", &[&at.join(", ")]));
+        }
     }
 
     /// Send local files and folders into the folder shown.
@@ -551,7 +643,16 @@ impl CoShell {
                     Err(_) if t.progress.is_cancelled() => TransferState::Cancelled,
                     Err(e) => TransferState::Failed(e),
                 };
-                if t.state != TransferState::Done {
+                let done = t.state == TransferState::Done;
+                if let After::Sent { dir, remote } = &t.after {
+                    let (dir, remote) = (dir.clone(), remote.clone());
+                    t.after = After::Refresh(dir);
+                    if let Some(e) = f.edits.iter_mut().find(|e| e.remote == remote) {
+                        e.copy.sent(done);
+                    }
+                }
+                let Some(t) = f.transfers.iter_mut().find(|t| t.id == tid) else { return Task::none() };
+                if !done {
                     return Task::none();
                 }
                 // What arrived (or left) lights up in the list.
@@ -560,15 +661,15 @@ impl CoShell {
                 let Some(t) = f.transfers.iter_mut().find(|t| t.id == tid) else { return Task::none() };
                 match std::mem::replace(&mut t.after, After::Nothing) {
                     After::Refresh(dir) if dir == f.path => return self.list_files(id, dir),
-                    After::Edit { remote, local } => {
-                        if let Err(e) = open_in_editor(&local) {
+                    After::Edit { remote, mut copy } => {
+                        copy.in_step();
+                        if let Err(e) = open_in_editor(&copy.file) {
                             self.notice = Some(tf("편집기를 열 수 없습니다: {0}", &[&e]));
                             return Task::none();
                         }
-                        let seen = modified(&local);
                         if let Some(f) = self.files_mut(id) {
                             f.edits.retain(|e| e.remote != remote);
-                            f.edits.push(RemoteEdit { remote, local, seen, changed: false });
+                            f.edits.push(RemoteEdit { remote, copy, changed: false });
                         }
                     }
                     _ => {}
@@ -689,41 +790,33 @@ impl CoShell {
             }
             FilesMsg::Edit(name) => {
                 f.menu = None;
-                f.seq += 1;
-                // Its own folder per edit: same-named files from different places do not collide.
-                let dir = std::env::temp_dir().join("coshell-edit").join(format!("{}-{id}-{}", std::process::id(), f.seq));
-                if let Err(e) = std::fs::create_dir_all(&dir) {
-                    self.notice = Some(tf("임시 폴더를 만들 수 없습니다: {0}", &[&e]));
-                    return Task::none();
-                }
-                let local = dir.join(safe_name(&name));
+                let copy = match EditCopy::new(&name) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.notice = Some(tf("임시 폴더를 만들 수 없습니다: {0}", &[&e]));
+                        return Task::none();
+                    }
+                };
                 let remote = join(&f.path, &name);
-                return self.start_transfer(id, name, false, local.clone(), remote.clone(), After::Edit { remote, local });
+                return self.start_transfer(id, name, false, copy.file.clone(), remote.clone(), After::Edit { remote, copy });
             }
             FilesMsg::EditScan => {
                 for e in &mut f.edits {
-                    let now = modified(&e.local);
-                    if now.is_some() && now != e.seen {
-                        e.changed = true;
-                    }
+                    e.changed |= e.copy.is_to_send();
                 }
             }
             FilesMsg::EditUpload(i) => {
                 let Some(e) = f.edits.get_mut(i) else { return Task::none() };
-                e.seen = modified(&e.local);
+                e.copy.sending = modified(&e.copy.file);
                 e.changed = false;
-                let (name, local, remote) = (e.name().to_string(), e.local.clone(), e.remote.clone());
+                let (name, local, remote) = (e.name().to_string(), e.copy.file.clone(), e.remote.clone());
                 let dir = parent(&remote);
-                return self.start_transfer(id, name, true, local, remote, After::Refresh(dir));
+                return self.start_transfer(id, name, true, local, remote.clone(), After::Sent { dir, remote });
             }
             FilesMsg::EditClose(i) => {
                 if i < f.edits.len() {
-                    let e = f.edits.remove(i);
-                    // Only the copy made for this edit, in the folder made for it.
-                    let _ = std::fs::remove_file(&e.local);
-                    if let Some(dir) = e.local.parent() {
-                        let _ = std::fs::remove_dir(dir);
-                    }
+                    // Asked to: the copy goes, changed or not.
+                    f.edits.remove(i).copy.in_step();
                 }
             }
         }
@@ -734,6 +827,60 @@ impl CoShell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edited_copy_is_private_and_goes_unless_it_has_changes() {
+        let copy = |text: Option<&str>| {
+            let mut c = EditCopy::new("../.env").unwrap();
+            if let Some(t) = text {
+                std::fs::write(&c.file, t).unwrap();
+                c.in_step();
+            }
+            c
+        };
+        let a = copy(Some("SECRET=1"));
+        let dir = a.file.parent().unwrap().to_path_buf();
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&dir).unwrap().permissions()) & 0o777, 0o700);
+        assert_ne!(copy(None).file.parent(), Some(&*dir), "a folder of its own");
+        drop(a);
+        assert!(!dir.exists(), "nothing to lose: gone");
+
+        // Half fetched.
+        let half = copy(None);
+        std::fs::write(&half.file, "SEC").unwrap();
+        let dir = half.file.parent().unwrap().to_path_buf();
+        drop(half);
+        assert!(!dir.exists());
+
+        // Saved in the editor, not uploaded.
+        let mut edited = copy(Some("a"));
+        edited.seen = edited.seen.map(|t| t - std::time::Duration::from_secs(5));
+        let file = edited.file.clone();
+        assert!(edited.is_changed());
+        // On its way is not there yet; a failed upload is offered again.
+        edited.sending = modified(&edited.file);
+        assert!(!edited.is_to_send() && edited.is_changed());
+        edited.sent(false);
+        assert!(edited.is_to_send());
+        drop(edited);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a", "the only copy of a change stays");
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+
+        let mut uploaded = copy(Some("a"));
+        uploaded.seen = uploaded.seen.map(|t| t - std::time::Duration::from_secs(5));
+        uploaded.sending = modified(&uploaded.file);
+        uploaded.sent(true);
+        assert!(!uploaded.is_changed());
+    }
+
+    #[test]
+    fn only_a_desktop_file_name_is_launched() {
+        assert_eq!(desktop_id("org.gnome.TextEditor.desktop\n").as_deref(), Some("org.gnome.TextEditor.desktop"));
+        for no in ["", "\n", "gedit", "-x.desktop", "/tmp/x.desktop", "a.desktop\nb.desktop"] {
+            assert_eq!(desktop_id(no), None, "{no:?}");
+        }
+    }
 
     #[test]
     fn remote_paths() {
