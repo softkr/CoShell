@@ -1085,6 +1085,12 @@ impl CoShell {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_user_config_for_tests(&mut self, text: &str) {
+        self.user_config = text.into();
+        self.rebuild_config();
+    }
+
+    #[cfg(test)]
     pub(crate) fn reload_config_for_tests(&mut self) {
         self.rebuild_config();
     }
@@ -1559,7 +1565,9 @@ impl CoShell {
                 // The line is read off the screen, where a program can print a prompt and a
                 // question of its own with the real prompt after them: that is not the user asking.
                 let printed = sig.as_ref().is_some_and(|s| match s {
-                    crate::blocks::Sig::UserHost(at) | crate::blocks::Sig::Raw(at) => typed.contains(at.trim()),
+                    crate::blocks::Sig::UserHost(at) => typed.contains(at),
+                    // A bare `#` or `$` is in many a question.
+                    crate::blocks::Sig::Raw(at) => at.trim().chars().count() > 3 && typed.contains(at.trim()),
                 });
                 if let Some(q) = typed.trim_start().strip_prefix('#').filter(|_| hash_typed && !printed) {
                     // Clear the line in the shell (end, then kill to start) and ask the AI.

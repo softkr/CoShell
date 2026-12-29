@@ -151,6 +151,7 @@ fn backup(app: &CoShell) -> El<'_> {
                 }
                 let pick = iced::widget::checkbox(*tunnels).label(tr("이 터널도 복구")).size(theme::FS_L).text_size(theme::FS_S).style(crate::ui::check_style);
                 what = what.push(if *busy { pick } else { pick.on_toggle(Message::BackupTunnels) });
+                what = what.push(muted(tr("켜지 않으면 이 터널은 빼고 복구합니다. 여기 있던 터널이 새 주소로 이어지게 되는 서버는 바꾸지 않습니다.")));
             }
             if !summary.moved_profiles.is_empty() {
                 what = what.push(warning(tf("AI 프로필의 서버 주소가 바뀝니다: {0}. 여기에 저장된 그 프로필의 API 키는 새 주소로 보내지 않도록 지웁니다.", &[&summary.moved_profiles.join(", ")])));

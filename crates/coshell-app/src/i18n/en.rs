@@ -10,6 +10,7 @@ pub fn en(s: &str) -> Option<&'static str> {
         "내려받은 앱의 버전이 {0}이(가) 아닙니다. 설치하지 않았습니다." => "The downloaded app is not version {0}. It was not installed.",
         "추가되거나 바뀌는 서버가 접속하는 곳:" => "Where the added and changed servers connect to:",
         "접속하면 서버나 다른 컴퓨터가 이 컴퓨터를 거쳐 들어올 수 있는 터널이 있습니다. 직접 만든 것이 아니면 복구하지 마세요." => "Some tunnels let the server or other computers in through this one while you are connected. Do not restore any you did not make.",
+        "켜지 않으면 이 터널은 빼고 복구합니다. 여기 있던 터널이 새 주소로 이어지게 되는 서버는 바꾸지 않습니다." => "Unless checked, these tunnels are left out, and a server here whose own tunnel would lead to a new address is not changed.",
         "이 터널도 복구" => "Restore these tunnels too",
         "AI 프로필의 서버 주소가 바뀝니다: {0}. 여기에 저장된 그 프로필의 API 키는 새 주소로 보내지 않도록 지웁니다." => "AI profiles get another server address: {0}. The API key saved here for them is removed, so it is not sent there.",
         "AI 프로필 {0}: 저장된 API 키를 지우지 못해 주소를 바꾸지 않았습니다" => "AI profile {0}: its address was left as it is, because the saved API key could not be removed",
