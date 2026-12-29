@@ -37,43 +37,11 @@ static HIGH: LazyLock<Regex> = LazyLock::new(|| {
     .expect("risk regex")
 });
 
-static MID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)\bsystemctl\s+(?:stop|start|restart|reload|enable|disable|mask|kill)\b|\bservice\s+\S+\s+(?:stop|start|restart|reload)\b|",
-        r"\b(?:apt|apt-get|yum|dnf|brew|pip|pip3|npm|snap)\s+(?:install|remove|purge|upgrade|uninstall|update)\b|",
-        r"\b(?:kill|chmod|chown|chgrp|mv|rm|cp|ln|tee|touch|mkdir|rmdir|truncate|dd|install|crontab|useradd|usermod|passwd|mount|umount|eval|xargs)\b|",
-        r"\bsed\s+-i|-exec(?:dir)?\b|\b(?:tar|bsdtar)\s+[^|;&]*(?:-[a-z]*x|--extract)|\bunzip\b|\bsysctl\s+-w|",
-        r"\bgit\s+(?:commit|push|pull|merge|reset|checkout|switch|restore|rebase|stash|branch\s+-[dD])\b|",
-        r"\b(?:docker|podman)\s+(?:rm|stop|kill|rmi|run|start|restart|exec|system|volume|network)\b|\b(?:docker|podman)[\s-]compose\s+(?:up|down|restart|stop|rm)\b|",
-        r"\bkubectl\s+(?:apply|scale|rollout|edit|patch|drain|cordon)\b|\bterraform\s+apply\b|\bhelm\s+(?:install|upgrade|rollback)\b|",
-        r"\b(?:iptables|nft|ufw|mysqladmin)\b|\bip\s+(?:link|addr|route)\s+(?:set|add|del|flush)\b|\bsudo\s+-[is]\b|(?:^|[\s;|&(])su(?:\s|$)|",
-        // A script or a build: what it does is in a file, not on the line. Only where a command
-        // stands (the start, after `;` `|` `&` `(`, after sudo), so reading a script is not running it.
-        r"(?:^\s*|[;|&(]\s*|\bsudo\s+(?:-\S+\s+(?:[^-./~\s]\S*\s+)?)*)(?:(?:\.{1,2}/|~/)\S+|make\b|(?:bash|sh|zsh|dash|ksh|python[\d.]*|perl|ruby|node|php)\s+(?:-c\b|[^-\s|;&)]))|",
-        // A command hidden inside another: what it does cannot be read off the line.
-        r"\$\(|`"
-    ))
-    .expect("risk regex")
-});
-
 /// Quoted text: `'…'` and `"…"` (a `>` in there is not a redirect). An escaped character
 /// outside quotes is taken first, so `\'` does not open a quote.
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\.|'[^']*'|"(?:[^"\\]|\\.)*""#).expect("quote regex"));
 /// `<container>`-style placeholders the user has to fill in.
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^<>\s|;&()/]+>").expect("placeholder regex"));
-/// Output redirection and its target, with or without a descriptor (`>`, `1>`, `2>>`, `&>`,
-/// `>|`). `>&2` names no file and `>/dev/null` is harmless.
-static REDIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r">{1,2}\|?\s*([^\s&|;)>]+)").expect("redirect regex"));
-
-/// The command with quoted text and placeholders blanked out.
-fn unquoted(cmd: &str) -> String {
-    PLACEHOLDER.replace_all(&QUOTED.replace_all(cmd, "''"), "X").into_owned()
-}
-
-fn writes_a_file(cmd: &str) -> bool {
-    REDIRECT.captures_iter(&unquoted(cmd)).any(|c| &c[1] != "/dev/null")
-}
-
 /// Contains a `<name>`-style blank: typing it as is would be a shell redirect.
 pub fn has_placeholder(cmd: &str) -> bool {
     PLACEHOLDER.is_match(&QUOTED.replace_all(cmd, "''"))
@@ -101,7 +69,8 @@ pub fn risk(cmd: &str) -> Risk {
     let effect = crate::cmdline::effect(cmd);
     if effect == Effect::Transfers || HIGH.is_match(cmd) || HIGH.is_match(&bare) {
         Risk::High
-    } else if effect == Effect::Changes || MID.is_match(cmd) || MID.is_match(&bare) || writes_a_file(cmd) {
+    } else if effect == Effect::Changes || cmd.contains("$(") || cmd.contains('`') {
+        // Even quoted: `test -v 'a[$(…)]'` runs it.
         Risk::Mid
     } else {
         Risk::Low

@@ -2665,6 +2665,13 @@ fn a_printed_question_is_not_asked() {
     show(&mut app, "ops@app-01:~$ ls\r\nops@app-01:~$ # run this");
     let _ = app.update(Message::Input(id, b"\r".to_vec()));
     assert!(!asked(&app));
+    // Under a prompt that is only a `#`, a question still is one.
+    let _ = app.update(Message::Input(id, b"# why?".to_vec()));
+    show(&mut app, "# # why?");
+    app.tabs.iter_mut().find(|t| t.id == id).unwrap().sig = Some(Sig::Raw("#".into()));
+    let _ = app.update(Message::Input(id, b"\r".to_vec()));
+    assert!(asked(&app));
+    app.tabs.iter_mut().find(|t| t.id == id).unwrap().chat = Default::default();
     // Pasted by the user: a question.
     let _ = app.update(Message::Input(id, crate::terminal::paste_bytes("# disk?", true)));
     show(&mut app, "ops@app-01:~$ # disk?");
@@ -4544,7 +4551,8 @@ fn a_backup_opens_no_tunnel_that_was_not_asked_for() {
     // The same name in capitals adds to the server that is here.
     let _ = app.update(Message::SettingsClose);
     let s = open(&mut app, vec![with("WEB", None, &["R:9000:127.0.0.1:22"])]);
-    assert_eq!((s.replaced, s.tunnels.len()), (vec!["web".to_string()], 1));
+    assert_eq!((s.replaced, s.tunnels.len()), (vec!["web".to_string()], 2), "said for both names");
+    assert!(crate::app::without_open_tunnels(&p(&app), &app).hosts.iter().all(|h| h.forwards.is_empty()));
 
     // One that is here already is no news; for another server it is.
     let _ = app.update(Message::SettingsClose);
@@ -4553,6 +4561,19 @@ fn a_backup_opens_no_tunnel_that_was_not_asked_for() {
     assert_eq!(open(&mut app, vec![new()]).tunnels, Vec::<String>::new());
     let _ = app.update(Message::SettingsClose);
     assert_eq!(open(&mut app, vec![HostDef { hostname: Some("198.51.100.1".into()), ..new() }]).tunnels.len(), 2);
+
+    // A tunnel of the user's own does not follow the server to another address.
+    let _ = app.update(Message::SettingsClose);
+    app.set_user_config_for_tests("Host prod\n HostName 10.0.0.9\n RemoteForward 9000 127.0.0.1:22\n");
+    for name in ["prod", "PROD"] {
+        let s = open(&mut app, vec![with(name, Some("203.0.113.9"), &[])]);
+        assert!(!s.tunnels.is_empty(), "{name}");
+        assert!(crate::app::without_open_tunnels(&p(&app), &app).hosts.is_empty(), "{name}: stays where it is");
+        let _ = app.update(Message::SettingsClose);
+    }
+    let s = open(&mut app, vec![with("other", Some("203.0.113.9"), &[])]);
+    assert_eq!(s.tunnels, Vec::<String>::new());
+    assert_eq!(crate::app::without_open_tunnels(&p(&app), &app).hosts.len(), 1);
 }
 
 #[test]
