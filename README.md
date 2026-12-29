@@ -49,7 +49,7 @@ then copying the output back into an AI chat. CoShell removes the round trip.
 - **Select and copy.** Answers, questions and IN/OUT can be selected by dragging, just like terminal output (double-click for a word, triple-click for a line), and copied with ⌘C.
 - **Answers like a conversation.** It summarizes the result, puts it in a table when that helps, and suggests what to do next.
 - **One command at a time.** Instead of listing alternatives, it gives a single command that is ready to run, using the names you used.
-- **Dangerous commands are run by people.** Even in Auto, dangerous commands such as deleting or killing, and commands that change a production server while its lock is on, only run from the ▶ button, next to a risk badge.
+- **Dangerous commands are run by people.** Even in Auto, dangerous commands such as deleting or killing, uploads and downloads to a file, and commands that change a production server while its lock is on, only run from the ▶ button, next to a risk badge.
 - **A checkup in one step.** **AI check** in ⌘K looks at the current server's disk, memory and load right away,
   and the suggestions in a new conversation send common questions with one click.
 - **Any model.** Both the Anthropic (Claude) and the OpenAI API formats are supported,
@@ -93,8 +93,8 @@ A command and its output are shown together as **one card**. Your keys go straig
 |---|---|
 | Read-only commands (`df -h`, `ss -tlnp`) | In Auto, the AI runs them right away (in Manual, it only suggests them) |
 | Changing commands (`systemctl restart`, `apt upgrade`) | In Auto, the AI runs them. **On production servers you press ▶ and confirm once more** (production lock) |
-| Running something whose content is unknown (`./deploy.sh`, `bash x.sh`, `python3 x.py`, `make`) | Treated as a changing command |
-| Dangerous commands (`rm -rf`, `kill -9`, `DROP TABLE`) | Need two clicks everywhere. The AI runs them itself only in a Full allow tab |
+| Running something whose content is unknown (`./deploy.sh`, `bash x.sh`, `python3 x.py`, `make`), or a command not known to be read-only | Treated as a changing command |
+| Dangerous commands (`rm -rf`, `kill -9`, `DROP TABLE`) and transfers (`scp`, `curl -T`, `curl -o`, `wget`) | Need two clicks everywhere. The AI runs them itself only in a Full allow tab |
 | Commands that never end (`top`, `tail -f`, `watch`) | Never run automatically by the AI |
 | You are typing, or another program is running | The AI does not step in |
 | API keys and passwords in the output | Replaced with `••••••••` before anything is sent to the AI |
@@ -214,8 +214,8 @@ See the comments at the top of each script for details.
 ### Updates
 
 CoShell checks for a new release when it starts and every 10 minutes. When there is one, `↑ Update to 1.x.x` appears in the status bar.
-Click it to download the DMG, **check it against the SHA-256 published with the release**, replace the app and restart.
-If the hash is missing or does not match, nothing is installed.
+Click it to download the DMG, **check it against the SHA-256 published with the release and the app against CoShell's signature**, replace the app and restart.
+If the hash is missing or does not match, or the signature or version is not the expected one, nothing is installed.
 Opening **About CoShell** checks once right there, even with automatic checks turned off.
 On Windows and Linux the update button opens the release page.
 
@@ -248,7 +248,7 @@ Servers, settings, AI profiles, saved passwords, API keys and imported SSH keys 
 
 1. ⌘, → **Sync & Backup** → **Create backup**: choose a password and where to save the file.
 2. Take the `.coshell-backup` file to the other computer.
-3. There, ⌘, → **Sync & Backup** → **Restore backup**: pick the file and enter the same password. Check what will change, then press **Restore**.
+3. There, ⌘, → **Sync & Backup** → **Restore backup**: pick the file and enter the same password. Check what will change and where the servers connect to, then press **Restore**. Tunnels that would let the server or other computers in through this one are restored only if you check **Restore these tunnels too**.
 
 - It holds your servers, settings and AI profiles, with saved passwords, key passphrases, API keys and the SSH keys imported into CoShell. The whole file is encrypted (Argon2id, AES-256-GCM).
 - Keys in `~/.ssh` are not included; servers that use them keep only the path. Servers that are only in `~/.ssh/config` are not included either: take that file along yourself. Window size, the sidebar and status bar, and the AI mode stay as they are on each computer.

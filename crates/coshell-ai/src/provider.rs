@@ -56,6 +56,24 @@ pub fn models_url(profile: &Profile) -> String {
     }
 }
 
+fn checked_url(profile: &Profile, target: &str) -> Result<reqwest::Url, AiError> {
+    let invalid = || AiError::Protocol(if crate::english() {
+        "Use HTTPS (HTTP only on loopback) and the same origin as the base URL".into()
+    } else {
+        "기본 URL과 같은 프로토콜·호스트·포트를 사용하세요. HTTP는 로컬에서만 허용됩니다".into()
+    });
+    let base = reqwest::Url::parse(profile.base_url.trim()).map_err(|_| invalid())?;
+    let url = reqwest::Url::parse(target).map_err(|_| invalid())?;
+    let host = url.host_str().ok_or_else(invalid)?;
+    let local = matches!(host, "localhost" | "[::1]") || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback());
+    if url.origin() != base.origin() || !url.username().is_empty() || url.password().is_some()
+        || !(url.scheme() == "https" || (url.scheme() == "http" && local))
+    {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
@@ -70,6 +88,7 @@ impl Default for Client {
 impl Client {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(concat!("CoShell/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -77,8 +96,10 @@ impl Client {
         Self { http }
     }
 
-    fn request(&self, method: reqwest::Method, profile: &Profile, key: Option<&str>, url: String) -> reqwest::RequestBuilder {
+    fn request(&self, method: reqwest::Method, profile: &Profile, key: Option<&str>, url: String) -> Result<reqwest::RequestBuilder, AiError> {
+        let url = checked_url(profile, &url)?;
         let adv = &profile.advanced;
+        adv.check().map_err(AiError::Protocol)?;
         let mut rb = self.http.request(method, url);
         if profile.format == Format::Anthropic {
             let v = adv.anthropic_version.trim();
@@ -95,7 +116,7 @@ impl Client {
         for h in &adv.headers {
             rb = rb.header(h.name.as_str(), h.value.as_str());
         }
-        rb
+        Ok(rb)
     }
 
     /// Request body; the profile's parameters and extra JSON go on top.
@@ -148,12 +169,10 @@ impl Client {
         req: &ChatRequest,
     ) -> impl Stream<Item = Result<StreamEvent, AiError>> + Send + 'static {
         let body = Self::body(profile, req);
-        let rb = self
-            .request(reqwest::Method::POST, profile, key.as_deref(), chat_url(profile))
-            .header(reqwest::header::ACCEPT, "text/event-stream");
+        let rb = self.request(reqwest::Method::POST, profile, key.as_deref(), chat_url(profile));
         let format = profile.format;
         let start = Box::pin(async move {
-            let resp = rb.json(&body?).send().await.map_err(|e| AiError::Network(e.without_url().to_string()))?;
+            let resp = rb?.header(reqwest::header::ACCEPT, "text/event-stream").json(&body?).send().await.map_err(|e| AiError::Network(e.without_url().to_string()))?;
             Ok::<_, AiError>(Box::pin(check(resp).await?.bytes_stream()))
         });
 
@@ -211,7 +230,7 @@ impl Client {
     /// `GET /v1/models` → model ids.
     pub async fn list_models(&self, profile: &Profile, key: Option<String>) -> Result<Vec<String>, AiError> {
         let resp = self
-            .request(reqwest::Method::GET, profile, key.as_deref(), models_url(profile))
+            .request(reqwest::Method::GET, profile, key.as_deref(), models_url(profile))?
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await

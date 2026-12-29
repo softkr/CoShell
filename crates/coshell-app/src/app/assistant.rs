@@ -256,7 +256,8 @@ impl CoShell {
                 self.attach_confirm = None;
                 Task::none()
             }
-            Message::AiCopy(text) => iced::clipboard::write(text),
+            // Copied to be pasted: nothing that presses a key.
+            Message::AiCopy(text) => iced::clipboard::write(text.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")),
             Message::AgentDone(id, r) => {
                 let next = self.agent_done(id, r);
                 // The dock is the question dock again, if that is what was open.

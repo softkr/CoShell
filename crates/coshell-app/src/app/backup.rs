@@ -16,7 +16,15 @@ pub enum BackupPage {
     /// A file is chosen: its password.
     Open { file: PathBuf, password: Zeroizing<String>, busy: bool, error: Option<String> },
     /// It opened: what restoring it would do.
-    Confirm { payload: Arc<Payload>, password: Zeroizing<String>, summary: Summary, busy: bool, error: Option<String> },
+    Confirm {
+        payload: Arc<Payload>,
+        password: Zeroizing<String>,
+        summary: Summary,
+        /// Also restore the tunnels of [`Summary::tunnels`].
+        tunnels: bool,
+        busy: bool,
+        error: Option<String>,
+    },
 }
 
 /// What a backup holds, in numbers.
@@ -34,8 +42,70 @@ pub struct Summary {
     pub replaced_keys: Vec<String>,
     /// Servers it only tags: their address is in the other computer's `~/.ssh/config`, not here.
     pub unlisted: Vec<String>,
+    /// The servers it adds or changes: where they connect to, and their tunnels.
+    pub connections: Vec<String>,
+    /// New tunnels that let others in, to this computer or through it. They open by themselves
+    /// on connecting, so they are restored only when asked for.
+    pub tunnels: Vec<String>,
+    /// AI profiles that would send somewhere else, and where to.
+    pub moved_profiles: Vec<String>,
     /// How many items the keychain would not give out when the backup was made.
     pub unread: usize,
+}
+
+/// The servers as they would be with those of `p`.
+fn config_after(p: &Payload, app: &CoShell) -> (HostStore, SshConfig) {
+    let mut after = app.host_store.clone();
+    after.merge(p.hosts.clone());
+    let config = SshConfig::parse(&format!("{}\n{}", after.to_ssh_config(), app.user_config), &app.home);
+    (after, config)
+}
+
+/// Tunnels of `p` that are not here yet for the same server and let someone in: from the
+/// server to this side (`R`), or from the network to a port here.
+fn open_tunnels(p: &Payload, app: &CoShell) -> Vec<(String, ForwardSpec)> {
+    let (_, after) = config_after(p, app);
+    let mut out = Vec::new();
+    for h in &p.hosts {
+        let (now, then) = (app.config.entry(&h.alias), after.entry(&h.alias));
+        let same_server = (&now.hostname, now.port, &now.user, &now.proxy_jump) == (&then.hostname, then.port, &then.user, &then.proxy_jump);
+        for f in h.forwards.iter().filter_map(|f| crate::hosts::parse_forward(f).ok()) {
+            if (matches!(f, ForwardSpec::Remote { .. }) || f.is_exposed()) && !(same_server && now.forwards.contains(&f)) {
+                out.push((h.alias.clone(), f));
+            }
+        }
+    }
+    out
+}
+
+/// `p` without its [`open_tunnels`].
+pub(crate) fn without_open_tunnels(p: &Payload, app: &CoShell) -> Payload {
+    let open = open_tunnels(p, app);
+    let mut p = p.clone();
+    for h in &mut p.hosts {
+        let alias = &h.alias;
+        h.forwards.retain(|f| crate::hosts::parse_forward(f).map_or(true, |f| !open.iter().any(|(a, o)| a == alias && *o == f)));
+    }
+    p
+}
+
+/// `웹 서버: deploy@203.0.113.7:2222 · 경유 bastion · 터널 L:…`
+fn connection(h: &HostDef) -> String {
+    let mut s = format!("{}: ", h.display());
+    if let Some(u) = &h.user {
+        s.push_str(&format!("{u}@"));
+    }
+    s.push_str(h.hostname.as_deref().unwrap_or(&h.alias));
+    if let Some(p) = h.port {
+        s.push_str(&format!(":{p}"));
+    }
+    if let Some(j) = &h.proxy_jump {
+        s.push_str(&format!(" · {}", tf("경유 서버 {0}", &[j])));
+    }
+    if !h.forwards.is_empty() {
+        s.push_str(&format!(" · {}", tf("터널 {0}", &[&h.forwards.join(", ")])));
+    }
+    s
 }
 
 impl Summary {
@@ -58,17 +128,28 @@ impl Summary {
             let mine = app.keys.iter().find(|x| x.managed && x.name.to_lowercase() == k.name.to_lowercase());
             mine.is_some_and(|x| std::fs::read_to_string(&x.path).is_ok_and(|text| text.trim() != k.private.trim()))
         };
-        let mut after = app.host_store.clone();
-        after.merge(p.hosts.clone());
-        let config = SshConfig::parse(&format!("{}\n{}", after.to_ssh_config(), app.user_config), &app.home);
+        let (after, config) = config_after(p, app);
         let changed = |h: &&HostDef| match app.host_store.get(&h.alias) {
             Some(x) => after.get(&h.alias) != Some(x),
             // Not ours, but in ~/.ssh/config here: would it still connect to the same place?
             None => app.user_config_entry(&h.alias).is_some_and(|now| now != config.entry(&h.alias)),
         };
+        let mut replaced: Vec<&str> = p.hosts.iter().filter(changed).map(|h| h.alias.as_str()).collect();
+        // Names are matched as ssh does, upper and lower case alike: `PROD` is about `prod` too.
+        for h in app.hosts.iter().filter(|h| app.config.entry(&h.alias) != config.entry(&h.alias)) {
+            if !replaced.contains(&h.alias.as_str()) {
+                replaced.push(&h.alias);
+            }
+        }
         let listed = config.aliases();
         Self {
-            replaced: p.hosts.iter().filter(changed).map(|h| app.display_of(&h.alias)).collect(),
+            replaced: replaced.into_iter().map(|a| app.display_of(a)).collect(),
+            connections: p.hosts.iter().filter(|h| h.is_definition() && app.host_store.get(&h.alias) != Some(h)).map(connection).collect(),
+            tunnels: open_tunnels(p, app).iter().map(|(a, f)| format!("{a}: {}:{f}", f.kind())).collect(),
+            moved_profiles: backup::moved_profiles(&app.ai.store, p)
+                .filter(|m| app.ai.store.profiles.iter().any(|x| x.id == m.id))
+                .map(|m| format!("{} → {}", m.name, m.base_url))
+                .collect(),
             replaced_keys: p.keys.iter().filter(changes).map(|k| k.name.clone()).collect(),
             unlisted: p.hosts.iter().filter(|h| !listed.iter().any(|a| *a == h.alias)).map(|h| h.display().to_string()).collect(),
             ..Self::count(p)
@@ -153,9 +234,14 @@ impl CoShell {
                 match result {
                     Ok(payload) => {
                         let summary = summary.unwrap_or_default();
-                        self.backup = BackupPage::Confirm { payload, password: password.clone(), summary, busy: false, error: None };
+                        self.backup = BackupPage::Confirm { payload, password: password.clone(), summary, tunnels: false, busy: false, error: None };
                     }
                     Err(e) => *error = Some(e),
+                }
+            }
+            Message::BackupTunnels(on) => {
+                if let BackupPage::Confirm { tunnels, busy: false, .. } = &mut self.backup {
+                    *tunnels = on;
                 }
             }
             Message::BackupApply => return self.restore_backup(),
@@ -217,6 +303,10 @@ impl CoShell {
 
     fn restore_backup(&mut self) -> Task<Message> {
         let dir = self.hosts_path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        let trimmed = match &self.backup {
+            BackupPage::Confirm { payload, tunnels: false, .. } => Some(Arc::new(without_open_tunnels(payload, self))),
+            _ => None,
+        };
         let BackupPage::Confirm { payload, password, busy, error, .. } = &mut self.backup else { return Task::none() };
         if *busy {
             return Task::none();
@@ -226,7 +316,7 @@ impl CoShell {
             return Task::none();
         };
         (*busy, *error) = (true, None);
-        let (payload, password) = (payload.clone(), password.clone());
+        let (payload, password) = (trimmed.unwrap_or_else(|| payload.clone()), password.clone());
         let source = self.backup_source();
         let (passwords, api, seq) = (self.passwords.clone(), self.ai.secrets(), self.backup_seq);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());

@@ -1,6 +1,6 @@
 //! Updates: look for a newer GitHub release every few minutes and, on request,
-//! download its DMG, check it against the SHA-256 in the release notes,
-//! swap it in for the running app bundle and relaunch.
+//! download its DMG, check it against the SHA-256 in the release notes and the app in it
+//! against CoShell's signing certificate, swap it in for the running app bundle and relaunch.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,6 +16,11 @@ const LATEST: &str = "https://api.github.com/repos/softkr/CoShell/releases/lates
 pub const CHECK_EVERY: Duration = Duration::from_secs(10 * 60);
 const TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// What the app in a DMG must be signed as: CoShell's own certificate, by its SHA-1. The hash
+/// comes from the release itself, so it only tells a broken download; this also tells a release
+/// that someone else put up. A release signed with a new certificate installs only from a
+/// version that already lists it here.
+const SIGNED_BY_US: &str = r#"=identifier "app.coshell.CoShell" and certificate leaf = H"09d017ba6c4ecc3e992dd0250a43ca8c245fc6e6""#;
 /// End of the DMG built for this CPU; a release carries one per Mac CPU.
 const DMG_SUFFIX: &str = if cfg!(target_arch = "x86_64") { "-macos-x86_64.dmg" } else { "-macos-arm64.dmg" };
 
@@ -166,7 +171,7 @@ pub async fn install(release: Release, target: PathBuf) -> Result<PathBuf, Strin
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let dmg = work.join("CoShell.dmg");
     std::fs::write(&dmg, &bytes).map_err(|e| e.to_string())?;
-    let result = swap_in(&dmg, &work.join("mnt"), &target);
+    let result = swap_in(&dmg, &work.join("mnt"), &target, &release.version);
     let _ = std::fs::remove_dir_all(&work);
     result.map(|()| target)
 }
@@ -176,8 +181,22 @@ fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
     if out.status.success() { Ok(()) } else { Err(format!("{cmd}: {}", String::from_utf8_lossy(&out.stderr).trim())) }
 }
 
-/// Mount the DMG, copy its app next to `target`, then exchange them.
-fn swap_in(dmg: &Path, mount: &Path, target: &Path) -> Result<(), String> {
+/// `app` is CoShell `version`, whole and signed by us.
+fn check_app(app: &Path, version: &str) -> Result<(), String> {
+    let bad = || tr("내려받은 앱의 서명이 CoShell의 것이 아닙니다. 설치하지 않았습니다.").to_string();
+    run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), "--strict".as_ref(), "-R".as_ref(), SIGNED_BY_US.as_ref(), app.as_os_str()]).map_err(|_| bad())?;
+    // An older CoShell of ours offered as a new one.
+    let plist = app.join("Contents/Info.plist");
+    let out = std::process::Command::new("/usr/bin/plutil").args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(plist).output().map_err(|e| e.to_string())?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == version {
+        Ok(())
+    } else {
+        Err(tf("내려받은 앱의 버전이 {0}이(가) 아닙니다. 설치하지 않았습니다.", &[&version]))
+    }
+}
+
+/// Mount the DMG, copy its app next to `target`, check the copy, then exchange them.
+fn swap_in(dmg: &Path, mount: &Path, target: &Path, version: &str) -> Result<(), String> {
     let os = |p: &Path| p.as_os_str().to_owned();
     run("hdiutil", &[ "attach".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-mountpoint".as_ref(), &os(mount), &os(dmg)])?;
     let parent = target.parent().ok_or("no parent folder")?;
@@ -186,7 +205,10 @@ fn swap_in(dmg: &Path, mount: &Path, target: &Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&staged);
     let copied = run("ditto", &[&os(&mount.join("CoShell.app")), &os(&staged)]); // ditto keeps the signature
     let _ = run("hdiutil", &["detach".as_ref(), "-quiet".as_ref(), &os(mount)]);
-    copied?;
+    if let Err(e) = copied.and_then(|()| check_app(&staged, version)) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(e);
+    }
     let _ = std::fs::remove_dir_all(&old);
     std::fs::rename(target, &old).map_err(|e| tf("앱을 바꾸지 못했습니다 ({0}): {1}", &[&target.display(), &e]))?;
     if let Err(e) = std::fs::rename(&staged, target) {
@@ -305,21 +327,46 @@ mod tests {
         assert_eq!(parse_latest(&v, "0.5.0").and_then(|r| r.dmg), None);
     }
 
-    /// Real DMG, throwaway target: `COSHELL_TEST_DMG=… cargo test -p coshell-app swaps -- --ignored`.
+    /// Real DMG, throwaway target:
+    /// `COSHELL_TEST_DMG=… COSHELL_TEST_VERSION=… cargo test -p coshell-app swaps -- --ignored`.
     #[test]
     #[ignore = "mounts a DMG"]
     fn swaps_the_bundle_from_a_dmg() {
-        let Ok(dmg) = std::env::var("COSHELL_TEST_DMG") else { return };
+        let (Ok(dmg), Ok(version)) = (std::env::var("COSHELL_TEST_DMG"), std::env::var("COSHELL_TEST_VERSION")) else { return };
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("CoShell.app");
         std::fs::create_dir_all(target.join("Contents")).unwrap();
         std::fs::write(target.join("Contents/old-marker"), "").unwrap();
-        swap_in(Path::new(&dmg), &dir.path().join("mnt"), &target).unwrap();
+        let left = || dir.path().join(".CoShell-old.app").exists() || dir.path().join(".CoShell-update.app").exists();
+        assert!(swap_in(Path::new(&dmg), &dir.path().join("mnt"), &target, "999.0.0").is_err(), "not the version offered");
+        assert!(target.join("Contents/old-marker").exists() && !left(), "the old one stays");
+        swap_in(Path::new(&dmg), &dir.path().join("mnt"), &target, &version).unwrap();
         assert!(target.join("Contents/MacOS/coshell").exists(), "new bundle in place");
         assert!(!target.join("Contents/old-marker").exists(), "old one gone");
-        assert!(!dir.path().join(".CoShell-old.app").exists() && !dir.path().join(".CoShell-update.app").exists());
+        assert!(!left());
         let sig = std::process::Command::new("codesign").arg("-v").arg(&target).status().unwrap();
         assert!(sig.success(), "signature intact after the copy");
+        // Changed after it was signed.
+        std::fs::write(target.join("Contents/Resources/extra"), "x").unwrap();
+        assert!(check_app(&target, &version).is_err());
+    }
+
+    /// An app that anyone could have made: signed, but not with our certificate.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_app_signed_by_someone_else_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("CoShell.app");
+        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        std::fs::copy("/usr/bin/true", app.join("Contents/MacOS/CoShell")).unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>app.coshell.CoShell</string><key>CFBundleExecutable</key><string>CoShell</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>9.9.9</string></dict></plist>"#,
+        )
+        .unwrap();
+        run("/usr/bin/codesign", &["--force".as_ref(), "--sign".as_ref(), "-".as_ref(), app.as_os_str()]).unwrap();
+        run("/usr/bin/codesign", &["--verify".as_ref(), "--strict".as_ref(), app.as_os_str()]).expect("a valid signature of its own");
+        assert!(check_app(&app, "9.9.9").is_err());
     }
 
     /// The new app is opened only after the old process is gone, so it is one app in the Dock.
