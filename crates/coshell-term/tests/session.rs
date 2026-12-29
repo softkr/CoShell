@@ -110,6 +110,15 @@ fn throughput_200k_lines() {
 }
 
 #[test]
+fn recent_text_rejoins_wraps_and_drops_partial_first_line() {
+    let input = "a".repeat(100);
+    let (mut s, _) = session(Box::leak(input.clone().into_bytes().into_boxed_slice()));
+    wait_exit(&mut s);
+    assert_eq!(s.recent_text(10), input);
+    assert!(s.recent_text(1).is_empty());
+}
+
+#[test]
 fn recent_text_skips_blank_tail_and_limits() {
     let (mut s, _) = session("l1\r\nl2 한글\r\nl3\r\n".as_bytes());
     wait_exit(&mut s);

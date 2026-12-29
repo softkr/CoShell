@@ -305,7 +305,7 @@ impl Session {
         let grid = term.grid();
         let top = -(grid.history_size() as i32);
         let bottom = grid.screen_lines() as i32 - 1;
-        let mut lines: Vec<String> = Vec::new();
+        let mut lines = Vec::new();
         for l in (top..=bottom).rev() {
             let row = &grid[Line(l)];
             let text: String = (0..grid.columns())
@@ -313,17 +313,32 @@ impl Session {
                 .filter(|cell| !cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER))
                 .map(|cell| cell.c)
                 .collect();
-            let text = text.trim_end().to_string();
-            if lines.is_empty() && text.is_empty() {
-                continue; // blank area below the prompt
+            let wraps = row[Column(grid.columns() - 1)].flags.contains(Flags::WRAPLINE);
+            if lines.is_empty() && text.trim_end().is_empty() && !wraps {
+                continue;
             }
-            lines.push(text);
+            lines.push((text, wraps));
             if lines.len() == max_lines {
+                // Never send the suffix of a wrapped line without its identifying prefix.
+                if l > top && grid[Line(l - 1)][Column(grid.columns() - 1)].flags.contains(Flags::WRAPLINE) {
+                    while let Some((_, wraps)) = lines.pop() {
+                        if !wraps { break; }
+                    }
+                }
                 break;
             }
         }
-        lines.reverse();
-        lines.join("\n")
+        let mut out = String::new();
+        for (text, wraps) in lines.into_iter().rev() {
+            if wraps {
+                out.push_str(&text);
+            } else {
+                out.push_str(text.trim_end());
+                out.push('\n');
+            }
+        }
+        if out.ends_with('\n') { out.pop(); }
+        out
     }
 
     /// Apply user preferences: scrollback length and the default cursor shape.

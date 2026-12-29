@@ -240,7 +240,7 @@ async fn anthropic_profile_customised_path_auth_headers_and_body() {
 #[tokio::test]
 async fn openai_profile_custom_header_auth_and_full_url() {
     let (base, cap) = serve_once(200, "text/event-stream", vec![b"data: [DONE]\n\n".to_vec()]).await;
-    let mut p = profile(Format::OpenAi, "https://ignored.example");
+    let mut p = profile(Format::OpenAi, &base);
     p.advanced = Advanced {
         chat_path: format!("{base}/openai/deployments/gpt/chat/completions?api-version=2024-10-21"),
         auth: AuthStyle::Header,
@@ -255,6 +255,20 @@ async fn openai_profile_custom_header_auth_and_full_url() {
     assert_eq!(c.header("api-key"), Some("azure-key"));
     assert_eq!(c.header("authorization"), None);
     assert_eq!(c.json()["max_tokens"], 300);
+}
+
+#[test]
+fn request_policy_checks_final_url() {
+    let mut p = profile(Format::OpenAi, "https://api.example");
+    p.advanced.chat_path = "https://other.example/chat".into();
+    p.advanced.models_path = "https://api.example:8443/models".into();
+    let client = Client::new();
+    futures::executor::block_on(async {
+        for profile in [p, profile(Format::OpenAi, "http://remote.example")] {
+            assert!(matches!(collect(&client, &profile, None).await.as_slice(), [Err(AiError::Protocol(_))]));
+            assert!(matches!(client.list_models(&profile, None).await, Err(AiError::Protocol(_))));
+        }
+    });
 }
 
 #[test]
