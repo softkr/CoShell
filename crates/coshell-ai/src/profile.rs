@@ -121,6 +121,18 @@ impl Advanced {
     pub fn check(&self) -> Result<(), String> {
         let en = crate::english();
         for h in &self.headers {
+            let name = h.name.to_ascii_lowercase().replace(['-', '_'], "");
+            if matches!(name.as_str(), "host" | "cookie" | "setcookie" | "auth" | "xauth")
+                || ["authorization", "apikey", "token", "secret", "password", "credential", "subscriptionkey", "accesskey"]
+                    .iter().any(|part| name.contains(part))
+                || h.name.eq_ignore_ascii_case(self.auth_header.trim())
+            {
+                return Err(if en {
+                    "Remove sensitive or reserved headers. Use the keychain and authentication settings for credentials.".into()
+                } else {
+                    "민감한 헤더 또는 예약 헤더를 삭제하세요. 인증 정보는 키체인과 인증 설정을 사용하세요.".into()
+                });
+            }
             if !token_ok(&h.name) || h.value.contains(['\r', '\n']) {
                 return Err(if en { format!("Invalid header: {}", h.name) } else { format!("잘못된 헤더입니다: {}", h.name) });
             }
@@ -201,6 +213,9 @@ impl ProfileStore {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        for profile in &self.profiles {
+            profile.advanced.check()?;
+        }
         let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -284,8 +299,10 @@ pub enum KeySource {
 
 /// Whether `base_url` is the provider's own endpoint, the only place its env key belongs.
 fn is_providers_own(profile: &Profile) -> bool {
-    let (base, own) = (profile.base_url.trim().to_ascii_lowercase(), profile.format.default_base());
-    base.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    let Ok(own) = reqwest::Url::parse(profile.format.default_base()) else { return false };
+    [&profile.base_url, &crate::chat_url(profile), &crate::models_url(profile)].iter().all(|url| {
+        reqwest::Url::parse(url.trim()).is_ok_and(|u| u.origin() == own.origin() && u.username().is_empty() && u.password().is_none())
+    })
 }
 
 /// Key for `profile`: keychain first, then the provider's env var. The env var is the
@@ -339,6 +356,21 @@ mod tests {
         let path = dir.path().join("ai.toml");
         ProfileStore::default().save(&path).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn reject_sensitive_profile_headers_and_foreign_endpoints() {
+        let mut store = ProfileStore::default();
+        let p = &mut store.profiles[0];
+        p.advanced.models_path = "https://other.example/models".into();
+        assert!(!is_providers_own(p));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai.toml");
+        for name in ["Authorization", "X-API-Key", "Cookie", "X-Auth-Token"] {
+            store.profiles[0].advanced.headers = vec![Header { name: name.into(), value: "fixture".into() }];
+            assert!(store.save(&path).is_err());
+            assert!(!path.exists());
+        }
     }
 
     #[test]
